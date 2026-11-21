@@ -19,15 +19,22 @@
 | [03 MVP、风险与分阶段验收计划](03-mvp-validation-and-risks.md) | 技术风险、实验设计、阶段目标和量化验收 |
 | [04 Korvo-2 V3.1 介绍与 MOSS-Live 适配分析](04-korvo2-v3.1-moss-live-hardware-evaluation.md) | 当前首选研发板、80×115mm 尺寸、双麦克风 AEC、48→16 kHz 适配、首轮采购与实机验证 |
 | [05 知乎 S3 开放能力与 API 接入调研](05-zhihu-s3-open-platform-api-inventory.md) | 赛事 API 能力清单、HTTP/MCP、OAuth 鉴权、额度、限制和小七接入优先级 |
-| [06 小七知识库与长期记忆架构建议](06-knowledge-base-and-personal-memory-architecture.md) | 团队/个人文档、长期记忆、知乎托管知识源、RAG 路由和 MVP 验证 |
+| [06 小七知识库与长期记忆架构建议](06-knowledge-base-and-personal-memory-architecture.md) | 早期架构方向；个人资料来源和主动记忆需求以后续需求文档为准 |
+| [07 Meta Muse 与开源个人 Agent 项目调研](07-meta-muse-and-open-source-agent-references.md) | Meta 官方 Muse 产品设计、nanoMuse、muse-agent 的记忆发现和主动跟进机制 |
 | [知乎开放平台资料索引](zhihu-platform/README.md) | 用户上传的赛事指南与 CLI Skill 版本、资料状态和来源入口 |
 
-## 当前知识系统判断（2026-11-21）
+## 当前知识系统需求（2026-11-21）
 
-- 用户已确认知识系统同时需要文档知识库与个人长期记忆。
-- 暂定采用小七自有 RAG + 自有结构化记忆作为核心；知乎 Knowledge API 先作为可选托管/共享知识源验证。
-- 知乎搜索、全网搜索、热榜、直答、OAuth 等能力按场景接入，不默认每轮语音对话都调用。
+- 用户已确认个人资料只需支持主动上传，第一版不接入网盘、邮箱等第三方资料源。
+- 用户已确认同时需要个人文档知识库和个人长期记忆。
+- 长期记忆需要主动发现值得保存的信息，并在适当时候主动询问用户；具体询问方式后续讨论。
+- 知乎 API 作为外部知识来源，不自动变成用户个人资料或个人记忆。
+- 具体产品需求见 [个人知识库与主动记忆需求文档](../requirements/01-personal-knowledge-and-proactive-memory.md)。
 - 当前没有配置 Access Secret 或 OAuth 凭证，未调用实际 API、未查询额度、未上传资料。
+
+## 产品需求与架构建议的关系
+
+`docs/requirements/` 中的产品需求文档优先于本目录中较早形成的架构设想。当前只确定用户体验和功能边界，暂不冻结技术栈。
 
 ## 证据等级
 
