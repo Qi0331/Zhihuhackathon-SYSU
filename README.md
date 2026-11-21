@@ -16,15 +16,16 @@
 - [MOSS-Live 与云端实时语音架构](docs/research/01-moss-live-and-cloud-architecture.md)
 - [ESP32-S3 音频与硬件选型评估](docs/research/02-esp32s3-audio-hardware.md)
 - [MVP、风险与分阶段验收计划](docs/research/03-mvp-validation-and-risks.md)
+- [Korvo-2 V3.1 介绍与 MOSS-Live 适配分析（当前首选研发板）](docs/research/04-korvo2-v3.1-moss-live-hardware-evaluation.md)
 
 ## 当前技术判断（暂定）
 
 1. MOSS-Live 1.0 是首选实时语音引擎，优先使用其原生实时对话、语义打断和播放进度回执机制。
-2. ESP32-S3-N16R8（16 MB Flash、8 MB PSRAM）继续作为当前原型主控，不因音频方案调整而立即更换。
+2. 优先验证 ESP32-S3-Korvo-2 V3.1 整板音频方案；开发板本身包含 ESP32-S3、双麦克风、音频 ADC/Codec 和功放，不需要额外搭配另一块 ESP32 主板。
 3. 云端设置独立 Voice Gateway，负责设备连接、MOSS 协议适配、会话管理和播放同步。
 4. 固件以 ESP-IDF 为基础，ESP-SR 用于本地 AFE/AEC/VAD/WakeNet 能力；小智 v2.5.2 仅做组件级参考。
-5. 先用现有 INMP441 + MAX98357A 验证软件播放参考 AEC，再决定是否升级到双麦克风和独立 ADC/Codec 的参考硬件架构。
-6. 任何硬件替换都必须由实测指标驱动，不先锁定最终 BOM。
+5. 以 Korvo-2 的双麦克风 + ES7210 硬件 AEC 参考路径为当前首选研发路线；原有 INMP441 + MAX98357A 组合保留为对照/备用。
+6. 先用 Korvo-2 验证 MOSS-Live 接入、AEC 和实时打断；如果主板尺寸及接口符合产品需要，可以直接沿用整板，并非必须自研 PCB。
 
 ## 当前硬件基线
 
