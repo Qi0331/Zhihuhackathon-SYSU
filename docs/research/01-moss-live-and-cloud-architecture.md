@@ -218,3 +218,57 @@ MVP 暂不引入 Kubernetes、Kafka 或微服务拆分。
 - 设备 WSS 与 MOSS WSS 长时间并发连接稳定性。
 - 会话恢复时上下文和工具任务的一致性。
 - Opus 低码率模式相对 PCM16 的端到端收益。
+
+
+## 13. 知乎开放能力与知识工具接入
+
+用户提供的知乎 S3 资料和 `zhihu-cli-skill` 0.7.5 显示，云端可按需接入：
+- 知乎 Knowledge Base API：列出知识库、列出内容、上传单文件、RAG 检索；
+- 知乎站内搜索、全网搜索、热榜；
+- 知乎直答；
+- 问题发现与回答摘要；
+- OAuth 用户基础信息、授权用户内容/关注/收藏；
+- 额度查询。
+
+详细端点和限制见 [05 知乎开放能力与 API 接入调研](05-zhihu-s3-open-platform-api-inventory.md)。
+
+### 13.1 在 Voice Gateway 内增加 Tool Router
+
+建议在原有模块化单体中增加 Tool Router（工具路由器），不另起一套语音网关：
+
+| 适配器 | 职责 |
+|---|---|
+| Internal RAG | 检索小七自有团队/个人文档 |
+| Personal Memory | 读取/写入当前用户的结构化长期记忆 |
+| Zhihu Knowledge Adapter | 访问当前 Access Secret 可访问的知乎知识库 |
+| Zhihu Search Adapter | 知乎站内搜索 |
+| Global Search Adapter | 外部全网搜索 |
+| Zhida Adapter | 用户显式要求时调用知乎直答 |
+| Hot/Question Adapter | 热榜、问题发现和回答摘要 |
+
+MOSS-Live 仍是实时语音主引擎。知乎工具作为 MOSS 可调用的云端工具，不让 ESP32 直接访问知乎 API。
+
+### 13.2 实时语音与知识任务隔离
+
+知识检索可能比音频处理慢得多，因此：
+- 音频 RX、AEC、MOSS 音频上行、扬声器 TX 不等待知识检索。
+- 工具任务关联 user_id、session_id、turn_id 和工具调用 ID。
+- 新 turn 到来或旧 turn 被中断时，取消旧检索任务；无法取消的结果必须标记为 stale，不得注入新 turn。
+- 返回给 MOSS 的证据应限长，并包含来源标识和可用引用信息。
+- 不把“工具调用完成”当成“回答已播放”；最终音频仍走原有播放同步器。
+
+### 13.3 不要默认调用所有知乎能力
+
+- 普通闲聊：MOSS 直接回答。
+- 用户资料问题：先查当前用户有权限的自有 RAG。
+- 用户明确要求查知乎：调用 Zhihu Search。
+- 用户要求最新外部信息：调用 Global Search。
+- 用户要求热点：调用 Hot List。
+- 用户要求知乎直答/深度研究：调用 Zhida。
+- 用户要求记住偏好：调用 Personal Memory Service。
+
+### 13.4 鉴权边界
+
+Access Secret、OAuth App Key、OAuth access_token 和 MOSS API Key 都由云端保管。设备只持有小七设备身份凭证。知乎知识库 API 当前资料只说明 Access Secret 鉴权，不能推断普通用户 OAuth Token 可访问其知识库；详见 [06 知识库与长期记忆架构](06-knowledge-base-and-personal-memory-architecture.md)。
+
+当前未配置任何知乎凭证，以上仅为架构建议，尚未实测。
