@@ -248,7 +248,7 @@ AI Works 可以作为作品介绍页、静态展示或轻量前端 Demo。核心
 
 这样既能证明产品确实使用知乎 API，也能把 MOSS-Live 的自然语音和打断作为核心交互特色。
 
-## 八、小七接入优先级
+## 七、小七接入优先级
 
 ### P0：知识库能力验证
 - 查看赛事账号当前可访问的知识库。
@@ -271,7 +271,7 @@ AI Works 可以作为作品介绍页、静态展示或轻量前端 Demo。核心
 - PDF 解析、PPT 生成，等待完整官方接口文档。
 - 创作者数据分析等非核心功能。
 
-## 九、官方/原始资料入口
+## 八、官方/原始资料入口
 
 - [知乎数据开放平台](https://developer.zhihu.com/)
 - [开放平台个人中心与额度](https://developer.zhihu.com/profile)
@@ -281,7 +281,7 @@ AI Works 可以作为作品介绍页、静态展示或轻量前端 Demo。核心
 - [知乎 OAuth 授权入口](https://openapi.zhihu.com/authorize)
 - [知乎项目广场](https://www.zhihu.com/project-square)
 
-## 十、当前未完成事项
+## 九、当前未完成事项
 
 - 未安装 Skill/CLI，未执行其 setup 脚本。
 - 未取得或配置 Access Secret、App ID、App Key。
