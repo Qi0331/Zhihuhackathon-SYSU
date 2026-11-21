@@ -4,6 +4,10 @@
 
 本项目不依赖 MuSSE、iWiki 或其他既有个人知识库系统，也不把小智 ESP32 的整体业务架构作为强制基础。小智仅作为底层音频、驱动和硬件实现的参考来源。
 
+## 需求文档
+
+- [个人知识库与主动记忆需求文档（讨论稿 v0.1）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
+
 ## 当前阶段
 
 **阶段：前期技术调研与架构论证。**
@@ -19,6 +23,8 @@
 - [Korvo-2 V3.1 介绍与 MOSS-Live 适配分析（当前首选研发板）](docs/research/04-korvo2-v3.1-moss-live-hardware-evaluation.md)
 - [知乎 S3 开放能力与 API 接入调研](docs/research/05-zhihu-s3-open-platform-api-inventory.md)
 - [小七知识库与长期记忆架构建议](docs/research/06-knowledge-base-and-personal-memory-architecture.md)
+- [Meta Muse 与开源个人 Agent 项目调研](docs/research/07-meta-muse-and-open-source-agent-references.md)
+- [个人知识库与主动记忆需求文档（讨论稿）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
 - [知乎开放平台资料索引与来源摘录](docs/research/zhihu-platform/README.md)
 
 ## 当前技术判断（暂定）
@@ -29,7 +35,7 @@
 4. 固件以 ESP-IDF 为基础，ESP-SR 用于本地 AFE/AEC/VAD/WakeNet 能力；小智 v2.5.2 仅做组件级参考。
 5. 以 Korvo-2 的双麦克风 + ES7210 硬件 AEC 参考路径为当前首选研发路线；原有 INMP441 + MAX98357A 组合保留为对照/备用。
 6. 先用 Korvo-2 验证 MOSS-Live 接入、AEC 和实时打断；如果主板尺寸及接口符合产品需要，可以直接沿用整板，并非必须自研 PCB。
-7. 知识系统采用暂定混合路线：小七自有 RAG 管理团队/个人文档，自有结构化记忆服务管理长期个人记忆；知乎 Knowledge API 作为可选托管知识源，知乎搜索/全网搜索等作为实时外部知识工具。
+7. 个人资料第一版仅支持用户主动上传；小七需要个人文档知识库和可管理的长期记忆。长期记忆应能主动发现候选信息并适时向用户确认。知乎 API 作为外部知识来源，不自动导入用户私人资料。
 8. 知乎 Access Secret、OAuth App Key、用户 OAuth Token 和 MOSS API Key 均只保存在云端，不进入设备固件、前端或 Git 仓库。
 
 ## 硬件状态
