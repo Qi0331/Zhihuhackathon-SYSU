@@ -17,6 +17,7 @@
 | [01 MOSS-Live 与云端实时语音架构](01-moss-live-and-cloud-architecture.md) | 官方协议、音频格式、事件、打断、播放回执、云端网关 |
 | [02 ESP32-S3 音频与硬件选型评估](02-esp32s3-audio-hardware.md) | 现有硬件盘点、AEC 参考信号、I2S、麦克风、功放和候选硬件路线 |
 | [03 MVP、风险与分阶段验收计划](03-mvp-validation-and-risks.md) | 技术风险、实验设计、阶段目标和量化验收 |
+| [04 Korvo-2 V3.1 介绍与 MOSS-Live 适配分析](04-korvo2-v3.1-moss-live-hardware-evaluation.md) | 当前首选研发板、80×115mm 尺寸、双麦克风 AEC、48→16 kHz 适配、首轮采购与实机验证 |
 
 ## 证据等级
 
@@ -30,10 +31,11 @@
 2. MOSS 的 response.audio.stop、response.interrupted、response.audio.done 与客户端播放回执分别承担不同职责，不能混为一谈。
 3. 设备端必须独立管理麦克风采集、模型会话和扬声器播放状态。
 4. ESP-SR AFE 的 R 通道定义为播放参考信号；参考信号可以由硬件回采提供，也可以由软件从实际播放 PCM 构造，但时序和延迟必须经过验证。
-5. 当前 ESP32-S3-N16R8 主控具备足够的初步开发资源，优先保留。
-6. 现有 INMP441 + MAX98357A 可用于第一轮软件参考 AEC 实验；是否升级到双麦克风、ES7210/ES8311 等方案，取决于实测结果。
+5. 当前首选研发平台调整为 ESP32-S3-Korvo-2 V3.1；该板自带 ESP32-S3，不需再配置另一块 ESP32 主板。
+6. 优先测试 Korvo-2 的双麦克风 + ES7210 硬件 AEC 回采；原有 INMP441 + MAX98357A 方案保留为备用/对照，最终板级方案仍需实测验证。
 7. 小智 v2.5.2 的 BoxAudioCodecLite 展示了软件播放参考实现，但其输入/输出采样率相等的假设不能直接套用到 MOSS 的 16 kHz/48 kHz 音频链路。
 8. 云端需要长期运行的 Voice Gateway；MVP 阶段采用单体进程、模块化结构，不急于拆分微服务。
+9. Korvo-2 原板尺寸约 80×115mm；若整机体积和接口满足需求，可直接用于小七成品，自研 PCB 不属于必选步骤。
 
 ## 当前不做的事情
 
