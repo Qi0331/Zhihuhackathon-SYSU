@@ -18,7 +18,7 @@ MOSS-Live 1.0 是小七当前首选的原生实时语音引擎。它不是需要
 ## 2. 官方连接方式与鉴权
 
 官方接口：
-- WebSocket 地址：wss://api.mosi.cn/v1/realtime
+- WebSocket 基础地址：wss://api.mosi.cn/v1/realtime（原生 WebSocket 握手时必须通过 model 查询参数指定模型，如 wss://api.mosi.cn/v1/realtime?model=moss-live-1.0；使用 SDK 时按 SDK 的模型参数传递规则）
 - 稳定模型 ID：moss-live-1.0
 - 当前公开快照：moss-live-1.0-2026-11-02
 - API Key：通过 WebSocket 握手请求头 Authorization: Bearer <API Key> 传入。
