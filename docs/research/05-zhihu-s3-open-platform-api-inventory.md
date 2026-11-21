@@ -146,6 +146,14 @@ RecallScopes 支持：
 
 ### 3.7 OAuth 与用户数据
 
+黑客松 OAuth 基本流程：
+1. 浏览器跳转到 `https://openapi.zhihu.com/authorize`，携带登记的 redirect_uri、app_id 和 response_type=code。
+2. 用户完成知乎授权后回调；随附协议资料记录的历史实测参数名为 `authorization_code`。
+3. 后端将回调码作为 `code` 表单字段，POST 到 `https://openapi.zhihu.com/access_token`，换取 OAuth access_token。
+4. 使用 `GET https://openapi.zhihu.com/user` 获取授权用户基础信息。
+
+随附通用 OAuth 文档的示例响应包含 `expires_in: 3600`，但没有给出 refresh token、revoke 或完整过期处理协议。正式上线前必须向平台确认。
+
 必须区分三种凭证：
 
 | 凭证 | 作用 | 放置位置 |
@@ -172,10 +180,10 @@ RecallScopes 支持：
 ### 3.8 MCP 服务
 
 资料列出 4 个现成 MCP 服务：
-- 全网搜索：MCP over SSE，工具 `global_search`。
-- 知乎热榜：MCP over SSE，工具 `hot_list`。
-- 知乎搜索：MCP over SSE，工具 `zhihu_search`。
-- 知乎直答：MCP Streamable HTTP，工具 `zhida`。
+- 全网搜索：MCP over SSE，工具 `global_search`，SSE 地址 `https://developer.zhihu.com/api/mcp/global_search/v1/sse`。
+- 知乎热榜：MCP over SSE，工具 `hot_list`，SSE 地址 `https://developer.zhihu.com/api/mcp/hot_list/v1/sse`。
+- 知乎搜索：MCP over SSE，工具 `zhihu_search`，SSE 地址 `https://developer.zhihu.com/api/mcp/zhihu_search/v1/sse`。
+- 知乎直答：MCP Streamable HTTP，工具 `zhida`，地址 `https://developer.zhihu.com/api/mcp/zhida/v1/stream`。
 
 这些服务均使用 Access Secret 鉴权。搜索/热榜的工具结果以 XML 文本封装；直答 MCP 工具默认等待完整结果。当前 MCP 服务仅提供工具能力，不提供 resources/prompts。
 
@@ -183,7 +191,7 @@ RecallScopes 支持：
 
 ### 3.9 内容工具与额度
 
-资料提到 PDF 解析、知乎回答/文章生成 PPT，并在额度体系中单列 `tools`。但压缩包内的 HTTP API、MCP 和 CLI 命令文档没有提供足够完整的工具端点、请求参数、响应结构、文件限制和错误处理。
+资料提到 PDF 解析、知乎回答/文章生成 PPT，并在额度体系中单列 `tools`。CLI Skill 资料说明 PDF 解析和 PPT 生成共用 `tools` 统一额度。但压缩包内的 HTTP API、MCP 和 CLI 命令文档没有提供足够完整的工具端点、请求参数、响应结构、文件限制和错误处理。
 
 因此目前只能把它们记为赛事权益/候选能力，不能凭名称自行编造接口。
 
@@ -229,7 +237,18 @@ AI Works 可以作为作品介绍页、静态展示或轻量前端 Demo。核心
 - 硬件作品提交需写明完整操作流程和运行环境，建议准备演示视频。
 - 作品说明计划书需写明目标用户、痛点、核心体验、技术方案、使用的知乎开放能力及其实际作用。
 
-## 六、赛事时间与作品交付提醒
+## 六、对小七 MVP 的产品化建议：要让知乎 API 成为真实体验
+
+比赛作品不能只是“后台接了 API”，用户应该能明显感受到知乎开放能力带来的价值。建议 MVP 至少展示两条可体验的链路：
+
+1. **个人资料问答**：用户上传一份非敏感资料，走知识库上传/检索；答案同时显示资料来源。知乎 Knowledge API 的检索来源字段必须先实测；如果不足以提供页码和引用，则用小七自有 RAG 提供可靠引用，知乎知识库作为可选检索源。
+2. **知乎观点查询**：用户语音说“查一下知乎上大家怎么看某个问题”，小七调用知乎站内搜索，回答时保留来源链接/作者信息。需要最新官方事实时再并行或补充全网搜索。
+
+可选展示：用户问“今天有什么值得聊的热点”，调用知乎热榜；用户明确要求深度研究时切换到知乎直答。OAuth 账号绑定可以作为后续增强，不要为了展示登录而牺牲核心语音体验。
+
+这样既能证明产品确实使用知乎 API，也能把 MOSS-Live 的自然语音和打断作为核心交互特色。
+
+## 七、赛事时间与作品交付提醒
 
 随附黑客松 Skill 资料记录的 S3 关键时间：
 - 报名截止：2026-12-04 23:59。
@@ -239,7 +258,7 @@ AI Works 可以作为作品介绍页、静态展示或轻量前端 Demo。核心
 
 硬件作品应说明完整操作流程和运行环境，并建议配套演示视频。产品说明计划书应明确目标用户、痛点、核心体验、技术实现、实际使用的知乎开放能力及其作用。赛事日期以官方后续通知为准。
 
-## 七、小七接入优先级
+## 八、小七接入优先级
 
 ### P0：知识库能力验证
 - 查看赛事账号当前可访问的知识库。
@@ -262,7 +281,7 @@ AI Works 可以作为作品介绍页、静态展示或轻量前端 Demo。核心
 - PDF 解析、PPT 生成，等待完整官方接口文档。
 - 创作者数据分析等非核心功能。
 
-## 八、官方/原始资料入口
+## 九、官方/原始资料入口
 
 - [知乎数据开放平台](https://developer.zhihu.com/)
 - [开放平台个人中心与额度](https://developer.zhihu.com/profile)
@@ -272,7 +291,7 @@ AI Works 可以作为作品介绍页、静态展示或轻量前端 Demo。核心
 - [知乎 OAuth 授权入口](https://openapi.zhihu.com/authorize)
 - [知乎项目广场](https://www.zhihu.com/project-square)
 
-## 九、当前未完成事项
+## 十、当前未完成事项
 
 - 未安装 Skill/CLI，未执行其 setup 脚本。
 - 未取得或配置 Access Secret、App ID、App Key。
