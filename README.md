@@ -1,72 +1,74 @@
 # 小七（Qi）实时语音 AI 硬件系统
 
-小七是一个独立的实时语音 AI 硬件项目，以 MOSS-Live 为首选实时语音引擎，以 ESP32-S3 为设备终端，以自建云端服务为会话与设备交互中枢。
+小七是知乎黑客松全国赛中的独立实时语音 AI 硬件项目。当前目标是以 MOSS-Live 为首选实时语音引擎，以 ESP32-S3 为设备终端，以云端服务作为语音会话、设备连接和业务能力的中枢。
 
-本项目不依赖 MuSSE、iWiki 或其他既有个人知识库系统，也不把小智 ESP32 的整体业务架构作为强制基础。小智仅作为底层音频、驱动和硬件实现的参考来源。
+项目重点不是普通语音问答，而是自然实时交互：全双工采集与播放、原生语义打断、准确的音频播放进度管理，以及可持续扩展的个人知识库和长期记忆。
 
-## 需求文档
+## 项目资料入口
 
-- [个人知识库与主动记忆需求文档（讨论稿 v0.1）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
+- [项目现阶段总览与决策记录](docs/PROJECT_STATUS_AND_DECISIONS.md)
+- [个人知识库与主动记忆需求文档（讨论稿 v0.5）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
+- [前期技术调研总览](docs/research/README.md)
+
+## 技术调研
+
+- [01 MOSS-Live 与云端实时语音架构](docs/research/01-moss-live-and-cloud-architecture.md)
+- [02 ESP32-S3 音频与硬件选型评估](docs/research/02-esp32s3-audio-hardware.md)
+- [03 MVP、风险与分阶段验收计划](docs/research/03-mvp-validation-and-risks.md)
+- [04 Korvo-2 V3.1 介绍与 MOSS-Live 适配分析](docs/research/04-korvo2-v3.1-moss-live-hardware-evaluation.md)
+- [05 知乎 S3 开放能力与 API 接入调研](docs/research/05-zhihu-s3-open-platform-api-inventory.md)
+- [06 小七知识库与长期记忆架构建议](docs/research/06-knowledge-base-and-personal-memory-architecture.md)
+- [07 Meta Muse 与开源个人 Agent 项目调研](docs/research/07-meta-muse-and-open-source-agent-references.md)
+- [知乎开放平台资料索引与来源摘录](docs/research/zhihu-platform/README.md)
 
 ## 当前阶段
 
-**阶段：前期技术调研与架构论证。**
+**阶段：前期技术调研、产品需求讨论与架构论证。**
 
-当前只维护产品需求、技术调研、架构论证和验证计划，尚未进入固件或云端服务开发。
+目前只维护需求、调研、架构建议和验证计划，尚未进入固件或云端服务开发。所有硬件和技术建议均为阶段性结论，需经实机测试后才能冻结。
 
-## 文档入口
+## 当前阶段性方向
 
-- [前期调研总览](docs/research/README.md)
-- [MOSS-Live 与云端实时语音架构](docs/research/01-moss-live-and-cloud-architecture.md)
-- [ESP32-S3 音频与硬件选型评估](docs/research/02-esp32s3-audio-hardware.md)
-- [MVP、风险与分阶段验收计划](docs/research/03-mvp-validation-and-risks.md)
-- [Korvo-2 V3.1 介绍与 MOSS-Live 适配分析（当前首选研发板）](docs/research/04-korvo2-v3.1-moss-live-hardware-evaluation.md)
-- [知乎 S3 开放能力与 API 接入调研](docs/research/05-zhihu-s3-open-platform-api-inventory.md)
-- [小七知识库与长期记忆架构建议](docs/research/06-knowledge-base-and-personal-memory-architecture.md)
-- [Meta Muse 与开源个人 Agent 项目调研](docs/research/07-meta-muse-and-open-source-agent-references.md)
-- [个人知识库与主动记忆需求文档（讨论稿）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
-- [知乎开放平台资料索引与来源摘录](docs/research/zhihu-platform/README.md)
+1. MOSS-Live 1.0 是首选实时语音引擎；优先验证原生实时交互、语义打断和播放回执。
+2. ESP32-S3-Korvo-2 V3.1 是当前首选研发板建议。它本身包含 ESP32-S3，不需要再买一块 ESP32 主板；裸 PCB 约 80 × 115 mm。
+3. Korvo-2 的双麦克风、ES7210、ES8311、NS4150 和 DAC 回采参考路径适合优先验证 AEC；是否达到目标仍需实测。
+4. 第一轮外接扬声器建议规格为 4 Ω / 3 W，具体型号需试听和声学测试。
+5. 云端建议设置长期运行的 Voice Gateway；MVP 采用模块化单体，不急于拆微服务。
+6. 小智 v2.2.4 / v2.5.2 仅作为底层音频、AEC/AFE、编解码和驱动参考，不继承其整体业务架构。
+7. 知乎 API 作为外部知识来源按需使用；凭证只保存在云端。
+8. 个人资料第一版只支持用户主动上传；长期记忆需要主动发现候选信息并适时询问用户。具体需求见需求文档。
 
-## 当前技术判断（暂定）
+## 当前硬件记录
 
-1. MOSS-Live 1.0 是首选实时语音引擎，优先使用其原生实时对话、语义打断和播放进度回执机制。
-2. 优先验证 ESP32-S3-Korvo-2 V3.1 整板音频方案；开发板本身包含 ESP32-S3、双麦克风、音频 ADC/Codec 和功放，不需要额外搭配另一块 ESP32 主板。
-3. 云端设置独立 Voice Gateway，负责设备连接、MOSS 协议适配、会话管理和播放同步。
-4. 固件以 ESP-IDF 为基础，ESP-SR 用于本地 AFE/AEC/VAD/WakeNet 能力；小智 v2.5.2 仅做组件级参考。
-5. 以 Korvo-2 的双麦克风 + ES7210 硬件 AEC 参考路径为当前首选研发路线；原有 INMP441 + MAX98357A 组合保留为对照/备用。
-6. 先用 Korvo-2 验证 MOSS-Live 接入、AEC 和实时打断；如果主板尺寸及接口符合产品需要，可以直接沿用整板，并非必须自研 PCB。
-7. 个人资料第一版仅支持用户主动上传；小七需要个人文档知识库和可管理的长期记忆。长期记忆应能主动发现候选信息并适时向用户确认。知乎 API 作为外部知识来源，不自动导入用户私人资料。
-8. 知乎 Access Secret、OAuth App Key、用户 OAuth Token 和 MOSS API Key 均只保存在云端，不进入设备固件、前端或 Git 仓库。
+**当前首选研发平台（建议采购，尚未确认已购）：**
+- ESP32-S3-Korvo-2 V3.1，裸板约 80 × 115 mm。
+- 外接扬声器：第一轮建议 4 Ω / 3 W，并配匹配的两针 2.00 mm 插头线。
+- 供电/调试：稳定 5 V / 2 A 电源、Micro USB 数据线。
 
-## 硬件状态
+**已有旧硬件/对照平台：**
+- YD-ESP32-23 2022-V1.3；
+- ESP32-S3-N16R8，16 MB Flash、8 MB PSRAM；
+- INMP441 麦克风、MAX98357A 功放、8 Ω / 3 W 扬声器；
+- 0.91 英寸 SSD1306 OLED、3 个轻触按键、16×16 LED 点阵。
 
-**当前首选研发板（建议采购，尚未确认已购）：** ESP32-S3-Korvo-2 V3.1，裸板约 80 × 115 mm，板载 ESP32-S3、双麦克风、ES7210、ES8311、NS4150 和 AEC 参考采集路径。详见 [04 Korvo-2 硬件评估](docs/research/04-korvo2-v3.1-moss-live-hardware-evaluation.md)。
-
-**现有旧硬件/备用对照：**
-- 开发板：YD-ESP32-23 2022-V1.3
-- 模组：ESP32-S3-N16R8，16 MB Flash、8 MB PSRAM
-- 麦克风：INMP441
-- 功放：MAX98357A
-- 扬声器：8 Ω、3 W
-- 显示：0.91 英寸 OLED，SSD1306，128×32
-- 按键：3 个轻触按键
-- 另有 16×16 LED 点阵交互部件
-
-旧硬件保留作备用/对照，不代表当前首选路线。具体接线、引脚冲突和 AEC 效果仍需实物复核。
+旧硬件保留作对照，不代表当前首选主线。现有资料中的 GPIO 接线仍需按实物原理图复核。
 
 ## 项目边界
 
-- 不把 MOSS API Key 编译进设备固件。
-- 不依赖 Windows 本地服务作为正式运行架构。
+- 小七是独立项目，不依赖 MuSSE、iWiki 或其他既有个人知识库系统。
+- 正式运行不依赖 Windows 本地服务。
+- 不把 MOSS API Key 或知乎密钥写入固件、前端或 Git。
 - 不直接复制小智的服务端协议或 Application 状态机。
+- 不把“模型已生成、云端已发送、DMA 已提交”和“用户实际听到”视为同一个播放状态。
 - 不在调研阶段擅自初始化工程、提交固件或部署服务。
-- 不将模型已生成、云端已发送、DMA 已提交和用户实际听到视为同一个播放状态。
 
-## 调研文档说明
+## 证据与状态说明
 
-调研文档区分：
-- **官方已确认**：由当前官方文档、芯片数据手册或指定版本源码直接支持。
-- **工程推断**：基于已确认能力提出的架构建议，尚未在小七实机验证。
-- **待验证**：必须通过真实硬件、真实网络或 MOSS 会话测试确认。
+文档使用以下区分：
 
-文档中的架构和硬件建议均为阶段性结论，不代表最终产品设计已经冻结。
+- **官方已确认：** 有当前官方文档、芯片数据手册或指定版本源码直接支持。
+- **阶段性建议：** 根据已知能力提出的推荐，尚未在小七实机验证。
+- **待验证：** 需要通过真实硬件、网络、API 或用户测试确认。
+- **未冻结：** 尚未做最终产品或技术决策。
+
+所有 API 凭证、个人数据和真实用户资料均不得提交到仓库。
