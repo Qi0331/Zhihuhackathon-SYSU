@@ -38,7 +38,7 @@ Korvo-2 是一块包含 ESP32-S3 主控、双麦克风、ES7210 音频 ADC、ES8
 | AEC 参考采集电路 | 1 组 | 将 DAC 或功放输出路径参考经 ES7210 采回 |
 | 供电、USB-UART、按键、扩展接口 | 若干 | 研发时供电、烧录、调试和扩展 |
 
-乐鑫官方原理图的 AMICx2 电路使用两颗 MSM381A3729H9BPC 模拟 MEMS 麦克风，分别接入 ES7210 的麦克风输入通道。制造商数据手册标注其典型灵敏度 -38 dBV、SNR 65 dBA、PSRR 70 dB、AOP 123 dB SPL；这解释了为何它是自研板首板优先候选，但不代表无需做样品和频响验证。
+乐鑫官方原理图的 AMICx2 电路使用两颗 MSM381A3729H9BPC 模拟 MEMS 麦克风，分别接入 ES7210 的麦克风输入通道。制造商数据手册标注其典型灵敏度 -38 dBV、SNR 65 dBA、PSRR 70 dB、AOP 123 dB SPL。它是 Korvo-2 的原配参考麦克风，也是自研板可回退的低风险备选；当前自研板首板优先候选已调整为 Syntiant SPK01A0LR5H-1 × 2，主要考虑其更高的 SNR/AOP 和语音带宽指标。SPK01A0 是底部声孔，必须重新设计 PCB 声孔、密封垫和外壳声道，不能直接复制 Korvo-2 的顶部声孔布局。
 
 乐鑫官方注明：AEC 参考有两种兼容方案——ES8311 DAC 输出或 NS4150 功放输出；**DAC 输出是默认且推荐选项**，经 ES7210 的 ADC_MIC3P/ADC_MIC3N 采集。该电路只是提供回声参考，不是“自动消回声芯片”，仍需 ESP-SR AEC 算法。
 
@@ -154,6 +154,8 @@ Korvo-2 **不会开箱自动拥有 MOSS-Live 的语义打断功能**。推荐的
 - [乐鑫麦克风设计指南](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/audio_front_end/Espressif_Microphone_Design_Guidelines.html)
 - [ESP-SR ESP32-S3 AEC 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
 - [敏芯微 MSM381A3729H9BPC 产品页](https://www.memsensing.com/product/176.html)
+- [Syntiant SiSonic 模拟麦克风产品目录](https://www.syntiant.com/platform/sensors-and-microphones/mems/)
+- [SPK01A0LR5H-1（Raptor）数据手册 Rev B-1](https://static1.squarespace.com/static/6488b0b8150a045d2d112999/t/674f627e6bc4e37ca8bbdc72/1733255808364/Raptor_SPK01A0LR5H_datasheet_Rev%2BB-1_Syntiant.pdf)
 - [MSM381A3729H9BPC 数据手册（V1.1）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/memsensing/9B/12/MEMSensing-MSM381A3729H9BPC.pdf)
 - [MOSS-Live 官方实时接口](https://platform.moss.cn/docs/reference/moss-live/)
 - [MOSS-Live 模型能力说明](https://platform.moss.cn/docs/models/moss-live-1.0)
