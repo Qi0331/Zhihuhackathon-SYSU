@@ -31,14 +31,14 @@ Korvo-2 是一块包含 ESP32-S3 主控、双麦克风、ES7210 音频 ADC、ES8
 | 部件 | 数量 | 实际作用 |
 |---|---:|---|
 | ESP32-S3-WROOM-1 | 1 | 主控、Wi-Fi、音频任务、播放状态机 |
-| 板载麦克风 | 2 | 同步采集近端人声和扬声器回声 |
+| 板载麦克风 | 2 | 官方原理图对应敏芯微 MSM381A3729H9BPC，接入 ES7210 |
 | ES7210 | 1 | 四通道模拟音频采集 ADC，可接入双麦克风与 AEC 回声参考 |
 | ES8311 | 1 | 音频 Codec，提供单声道 DAC 等功能 |
 | NS4150 | 1 | 3 W 单声道 Class-D 扬声器功放 |
 | AEC 参考采集电路 | 1 组 | 将 DAC 或功放输出路径参考经 ES7210 采回 |
 | 供电、USB-UART、按键、扩展接口 | 若干 | 研发时供电、烧录、调试和扩展 |
 
-乐鑫官方注明：AEC 参考有两种兼容方案——ES8311 DAC 输出或 NS4150 功放输出；**DAC 输出是默认且推荐选项**，经 ES7210 的 ADC_MIC3P/ADC_MIC3N 采集。它不是“自动消回声芯片”，仍需 ESP-SR AEC 算法。
+乐鑫官方注明：AEC 参考有两种兼容方案——ES8311 DAC 输出或 NS4150 功放输出；**DAC 输出是默认且推荐选项**，经 ES7210 的 ADC_MIC3P/ADC_MIC3N 采集。ES7210 同时采集两路麦克风；真正的回声估计与抵消由 ESP-SR 软件 AEC 算法完成。Korvo-2 原理图中的两颗麦克风为敏芯微 MSM381A3729H9BPC；小七自研板另行优先评估英飞凌 IM73A135V01 × 2，不应将两种型号混写。
 
 该板主控模组的实际 Flash/PSRAM 配置必须按采购实物版本核对，不应将现有 YD-ESP32-23 的 N16R8 参数直接写成 Korvo-2 的既定配置。
 
@@ -61,11 +61,11 @@ Korvo-2 的 ES7210 与 ES8311 共用 MCLK / SCLK / LRCK 时钟线，不能按“
 1. ES7210 与 ES8311 使用共同的 48 kHz 音频工作时钟。
 2. ES7210 采集两路麦克风 + 一路 DAC 参考。
 3. 将所有采集通道同步重采样为 16 kHz，保持通道相对时序。
-4. 组织为 ESP-SR AFE 的双麦克风 + 参考输入格式（MMNR 中 N 为未用通道）。
+4. 组织为 ESP-SR AFE 的四通道交错格式（示例 MMNR：麦克风 1、麦克风 2、未用通道、播放参考）。ES7210 物理 MIC3 参考输入与 AFE 第四 slot 的对应关系必须由 TDM slot 配置或固件重排实现，不能直接假设两者顺序相同。
 5. ESP-SR 输出处理后的 16 kHz 单声道 PCM，再上传 MOSS。
 6. MOSS 的 48 kHz 下行 PCM 通过 ES8311 → NS4150 → 外接扬声器播放。
 
-这是有依据的技术设计，不是已完成的 Korvo-2 实机兼容测试。需要核对 ES7210 真实通道映射、时钟驱动、PCM 位宽、采样率转换质量和 CPU/内存使用情况。不能只凭“芯片支持 48 kHz”就宣称全部软件接入已完成。
+这是有依据的技术设计，不是已完成的 Korvo-2 实机兼容测试。需要核对 ES7210 真实通道映射、时钟驱动、PCM 位宽、采样率转换质量和 CPU/内存使用情况。ESP-SR AEC 文档建议全双工场景先评估 AEC_MODE_FD_LOW_COST；其公开资源表的测试设置标注为 ESP32-P4，不能作为 ESP32-S3 性能数据。当前 AFE 文档示例与 ESP32-S3 头文件中的 AFE_TYPE_FD 定义存在表述差异，必须按锁定 tag 核对。不能只凭“芯片支持 48 kHz”就宣称全部软件接入已完成。
 
 ### 4.2 真正全双工：具备硬件前提，软件必须配合
 
@@ -149,6 +149,8 @@ Korvo-2 **不会开箱自动拥有 MOSS-Live 的语义打断功能**。推荐的
 - [Korvo-2 V3.1 官方原理图](https://dl.espressif.com/dl/schematics/SCH_ESP32-S3-Korvo-2_V3.1.2_20240116.pdf)
 - [ESP-IDF ESP32-S3 I2S 官方文档](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/peripherals/i2s.html)
 - [ESP-SR AFE 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)
+- [ESP-SR AEC 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
+- [英飞凌 IM73A135V01 官方产品页](https://www.infineon.com/part/IM73A135)
 - [MOSS-Live 官方实时接口](https://platform.moss.cn/docs/reference/moss-live/)
 - [MOSS-Live 模型能力说明](https://platform.moss.cn/docs/models/moss-live-1.0)
 
@@ -158,5 +160,5 @@ Korvo-2 **不会开箱自动拥有 MOSS-Live 的语义打断功能**。推荐的
 - **Korvo-2 定位**：官方参考设计和可选实体对照板，不是首选整板或默认采购项。
 - **自研板拟定音频拓扑**：双模拟 MEMS 麦克风 + ES7210 + ES8311 + NS4150 系列功放 + ES8311 DAC 输出回采 AEC。
 - **采样率设计**：初步按 48 kHz 设备侧音频时钟采集/播放，并将麦克风与参考通道同步重采样至 16 kHz AFE/上行；具体配置待数据手册审查和首板验证。
-- **尚未冻结**：主控模组完整订货号、麦克风型号、功放准确型号、回采外围、电源、时钟、GPIO、PCB 层叠和声学结构。
+- **尚未冻结**：主控模组完整订货号、麦克风最终采购与配对批次、功放准确型号、回采外围、电源、时钟、GPIO、PCB 层叠和声学结构。自研板麦克风优先候选为 IM73A135V01 × 2，仍需完成样品和声学验证。
 - **本阶段**：先完成器件审查和设计讨论，不修改固件或部署系统；是否采购 Korvo-2 实体板另行决定。
