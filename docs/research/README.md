@@ -1,7 +1,7 @@
 # 前期技术调研
 
 > 项目：小七（Qi）实时语音 AI 硬件系统  
-> 更新日期：2026-11-23  
+> 更新日期：2026-11-24  
 > 阶段：技术研究、产品需求讨论与架构设计，未进入代码实现
 
 ## 调研目标
@@ -18,12 +18,18 @@
 | [01 MOSS-Live 与云端实时语音架构](01-moss-live-and-cloud-architecture.md) | 官方协议、音频格式、事件、打断、播放回执、云端网关 |
 | [02 ESP32-S3 音频与硬件选型评估](02-esp32s3-audio-hardware.md) | 现有硬件、AEC 参考信号、I2S、麦克风、功放和候选路线 |
 | [03 MVP、风险与分阶段验收计划](03-mvp-validation-and-risks.md) | 技术风险、实验设计、阶段目标和量化验收 |
-| [04 Korvo-2 V3.1 介绍与 MOSS-Live 适配分析](04-korvo2-v3.1-moss-live-hardware-evaluation.md) | 当前首选研发板、尺寸、双麦克风 AEC、采样率适配和采购建议 |
+| [04 Korvo-2 V3.1 介绍与 MOSS-Live 适配分析](04-korvo2-v3.1-moss-live-hardware-evaluation.md) | Korvo-2 板载音频拓扑、尺寸、双麦克风 AEC、采样率适配和参考设计 |
 | [05 知乎 S3 开放能力与 API 接入调研](05-zhihu-s3-open-platform-api-inventory.md) | 赛事 API、HTTP/MCP、OAuth、额度、限制和接入优先级 |
 | [06 小七知识库与长期记忆架构建议](06-knowledge-base-and-personal-memory-architecture.md) | 早期架构建议；产品需求以最新需求文档为准 |
 | [07 Meta Muse 与开源个人 Agent 项目调研](07-meta-muse-and-open-source-agent-references.md) | Meta 官方 Muse、nanoMuse、muse-agent 的产品思路 |
 | [个人知识库与主动记忆需求文档（讨论稿 v0.5）](../requirements/01-personal-knowledge-and-proactive-memory.md) | 用户主动上传资料、长期记忆、主动发现与询问的产品需求 |
 | [知乎开放平台资料索引](zhihu-platform/README.md) | 用户上传的赛事指南、CLI Skill 版本和来源入口 |
+
+## 硬件设计基线
+
+- [ESP32-S3 自研音频板方案讨论稿（v0.1）](../hardware/01-esp32-s3-custom-audio-board.md)：记录 0.3–1 米桌面近场场景下的 S3 自研板方向、ES7210/ES8311/NS4150 音频拓扑、DAC 回采 AEC、PCB 设计建议和实机验证计划。
+- 当前优先推进 ESP32-S3 自研音频 PCB；Korvo-2 V3.1 作为参考设计和可选对照平台。BOM、原理图、PCB 和声学结构均未冻结。
+- 当前不考虑 ESP32-P4；若后续实测出现明确的算力或外设瓶颈，再重新讨论主控升级。
 
 ## 当前知识系统需求
 
@@ -48,9 +54,9 @@ requirements 目录中最新的产品需求文档优先于较早形成的架构�
 1. MOSS-Live 1.0 通过 WebSocket 提供原生实时语音交互；现有调研快照记录默认上行 16 kHz、下行 48 kHz PCM16。
 2. response.audio.stop、response.interrupted、response.audio.done 与客户端播放回执承担不同职责，不能混为一谈。
 3. 设备端必须独立管理麦克风采集、模型会话和扬声器播放状态。
-4. ESP-SR AFE 的参考通道必须与实际播放信号保持同步；Korvo-2 的 DAC 回采路径是当前优先验证方案。
-5. 当前首选研发平台为 ESP32-S3-Korvo-2 V3.1；它自带 ESP32-S3，不需要额外主控开发板。
-6. Korvo-2 裸 PCB 约 80 × 115 mm；若尺寸和接口满足产品要求，可以直接用于成品，不必强制自研 PCB。
+4. ESP-SR AFE 的参考通道必须与实际播放信号保持同步；Korvo-2 的 DAC 回采路径是当前优先参考方案。
+5. ESP32-S3 是当前设备主控方向；拟自研双麦克风音频 PCB，Korvo-2 V3.1 提供参考音频拓扑和布局资料。
+6. 双麦克风、ES7210、ES8311、功放和 DAC 回采提供全双工/AEC 的硬件设计基础，但实际效果必须在目标外壳和 0.3–1 米场景下实测。
 7. 云端需要长期运行的 Voice Gateway；MVP 阶段采用模块化单体，不急于拆微服务。
 8. 小智 v2.5.2 的音频实现可供组件级参考，但其整体业务架构不作为小七基础。
 9. 知乎开放能力需要真实凭证和接口测试后才能确认可用范围；目前未配置凭证、未调用实际 API。
@@ -58,9 +64,9 @@ requirements 目录中最新的产品需求文档优先于较早形成的架构�
 
 ## 当前不做的事情
 
-- 不编写固件或云端服务代码。
-- 不初始化工程模板。
-- 不锁定最终硬件 BOM 或 PCB。
+- 不编写正式固件或云端服务代码。
+- 不初始化正式工程模板。
+- 不冻结最终硬件 BOM、原理图或 PCB；应先完成器件审查、原理图审查和首板验证。
 - 不将小智整体工程复制为小七项目基础。
 - 不在缺少实测依据时宣称 AEC、自然打断或播放同步已经达到产品要求。
 
