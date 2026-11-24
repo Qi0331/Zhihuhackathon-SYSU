@@ -199,8 +199,8 @@ Korvo-2 的 ES7210 与 ES8311 采用共享音频时钟的设计。自研板建�
 
 1. ES7210 与 ES8311 使用共同的音频时钟体系，初步以 48 kHz 为设备侧工作采样率。
 2. 采集两路麦克风和一路 AEC 参考。
-3. 对麦克风与参考通道进行**保持相对时序的同步重采样**，转换为 ESP-SR AFE 所需的 16 kHz 输入。
-4. AFE/AEC 输出 16 kHz 单声道 PCM，上行 Voice Gateway。
+3. 对麦克风与参考通道进行**保持相对时序的同步重采样**，转换为 ESP-SR 直接 AEC API 所需的 16 kHz 输入；若后续采用 AFE，则按该版本 AFE 的 input_format 重新组织通道。
+4. 直接 AEC API 输出 16 kHz 单声道 PCM，上行 Voice Gateway；若集成 AFE，则需另行验证其算法配置和资源占用。
 5. MOSS 下行 48 kHz PCM 进入 ES8311 DAC、功放和扬声器。
 
 不能把“共享 BCLK/LRCK 的一组音频接口”想当然地配置成采集端 16 kHz、播放端 48 kHz 两套互不相关的时钟。具体时钟主从关系、MCLK 倍频、BCLK/LRCK、I2S/TDM 模式、slot 宽度、数据位宽、通道映射、DMA 帧长和 ESP-IDF 驱动配置，必须在原理图和固件设计阶段逐项确认。
@@ -212,7 +212,7 @@ Korvo-2 的 ES7210 与 ES8311 采用共享音频时钟的设计。自研板建�
 | 双麦克风与 ES7210 | 播放期间持续采集近端声音 |
 | ES8311 与功放 | 持续播放云端下行音频 |
 | DAC 回采电路 | 为 AEC 提供与播放链路相关的参考 |
-| ESP-SR AEC/AFE | 抑制扬声器回声，尽可能保留用户讲话 |
+| ESP-SR 直接 AEC API（首轮）/ AFE（按需） | 抑制扬声器回声，尽可能保留用户讲话 |
 | MOSS-Live | 结合语音和上下文判断附和、停顿或真正打断 |
 | Voice Gateway | 转发音频和 MOSS 事件，协调会话与播放状态 |
 | ESP32-S3 固件 | 收到停止事件后尽快静音、清理对应旧音频并报告真实播放进度 |
@@ -262,6 +262,21 @@ OLED、更多按键、电池充电管理、摄像头、LCD、SD 卡等功能暂�
 
 电源芯片、各电源轨电压/电流、USB 数据路径、保护器件、连接器型号和完整 GPIO 分配均待原理图阶段确定。
 
+### 7.4 电源与 ES7210 输入负载约束
+
+ES7210 Rev23.0 数据手册（2024-05）有几条会直接影响麦克风前端的约束：
+
+- 48 kHz 属于单倍速模式；采样频率高于 24 kHz 时，VDDD 必须使用 3.3 V（±10%）。
+- VDDA 低于 2 V 时，麦克风应用要求 PGA 增益至少 21 dB。
+- PGA 增益 15 dB 及以上时，ES7210 模拟输入阻抗约 6 kΩ；PGA 增益 12 dB 及以下时约 24 kΩ。
+- SPK01A0LR5H-1 要求 AC 耦合后的负载阻抗不低于 7 kΩ。
+
+因此，若采用 SPK01A0，首版电源方案应优先评估 ES7210 VDDA=3.3 V、VDDD=3.3 V，并核对 VDDP 与 ESP32-S3 数字 IO 电平；在 PGA 不高于 12 dB 时，24 kΩ 输入阻抗满足麦克风的 7 kΩ 最小负载要求。**但较低 PGA 增益能否满足 0.3–1 m 语音采集电平，必须测量 ADC 噪声、实际语音幅度和系统 SNR。** 如果增益不足，不得直接把 PGA 提到 15 dB 以上而忽略 6 kΩ 负载冲突，应评估低噪声缓冲/前置放大器或重新选型。
+
+若将 VDDA 设计为 1.8 V，则数据手册要求 PGA 至少 21 dB，输入阻抗进入约 6 kΩ 档，与 SPK01A0 的 7 kΩ 最小负载要求不一致。不能在电源设计时忽略这一点。
+
+以上是基于公开 Rev23.0 数据手册的初步约束；正式投板前仍需核对实际采购芯片对应的数据手册修订版和完整典型应用电路。
+
 ## 8. 与 Korvo-2 V3.1 的关系
 
 | 维度 | Korvo-2 V3.1 | 小七自研 ESP32-S3 板 |
@@ -295,7 +310,7 @@ Korvo-2 的原理图和 PCB 文件是重要参考，但不能把它当成已经�
 ### 9.2 尚未确定
 
 - ESP32-S3 模组完整订货号及 Flash/PSRAM 配置；
-- SPK01A0LR5H-1 样品的灵敏度、频响、配对一致性、批次和长期供货；底部声孔声道与 ES7210 输入阻抗/增益兼容性；
+- SPK01A0LR5H-1 样品的灵敏度、频响、配对一致性、批次和长期供货；底部声孔声道与 ES7210 输入阻抗/增益/电源条件兼容性；
 - ES7210/ES8311 时钟主从、I2S/TDM 模式和准确通道映射；
 - DAC 参考回采外围电路参数；
 - 功放型号、增益、静音控制和扬声器匹配；
@@ -328,6 +343,7 @@ ESP32-P4 不纳入当前方案讨论范围；本轮硬件主线聚焦 ESP32-S3�
 - [ESP-SR ESP32-S3 AEC 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
 - [乐鑫麦克风设计指南](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/audio_front_end/Espressif_Microphone_Design_Guidelines.html)
 - [敏芯微 MSM381A3729H9BPC 产品页](https://www.memsensing.com/product/176.html)
+- [Everest Semiconductor ES7210 数据手册 Rev23.0（2024-05）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/everest-semi/7E/25/ES7210L.pdf)
 - [Syntiant SiSonic 模拟麦克风产品目录](https://www.syntiant.com/platform/sensors-and-microphones/mems/)
 - [SPK01A0LR5H-1（Raptor）数据手册 Rev B-1](https://static1.squarespace.com/static/6488b0b8150a045d2d112999/t/674f627e6bc4e37ca8bbdc72/1733255808364/Raptor_SPK01A0LR5H_datasheet_Rev%2BB-1_Syntiant.pdf)
 - [SPK01A0LR5H-1 DigiKey 香港产品页](https://www.digikey.hk/en/products/detail/syntiant/SPK01A0LR5H-1/26812492)
