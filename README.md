@@ -7,9 +7,9 @@
 ## 项目资料入口
 
 - [项目现阶段总览与决策记录](docs/PROJECT_STATUS_AND_DECISIONS.md)
-- [团队协作与开发规范（v0.1）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
+- [团队协作与开发规范（v0.2）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
 - [个人知识库与主动记忆需求文档（讨论稿 v0.5）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
-- [ESP32-S3 自研音频板方案讨论稿（v0.1）](docs/hardware/01-esp32-s3-custom-audio-board.md)
+- [ESP32-S3 自研音频板方案讨论稿（v0.2）](docs/hardware/01-esp32-s3-custom-audio-board.md)
 - [前期技术调研总览](docs/research/README.md)
 
 ## 技术调研
@@ -49,7 +49,7 @@
 - ES7210 多通道音频 ADC。
 - ES8311 音频 Codec / DAC。
 - NS4150 系列扬声器功放，优先参考 Korvo-2 V3.1 的具体设计。
-- 两颗匹配的模拟 MEMS 麦克风。
+- 两颗匹配的模拟 MEMS 麦克风，首板优先候选 MSM381A3729H9BPC × 2（样品和供货待核验）。
 - 4 Ω / 3 W 扬声器作为第一轮测试规格，型号待试听。
 - ES8311 DAC 输出回采作为首选 AEC 参考路径，外围网络按官方参考电路审查。
 
