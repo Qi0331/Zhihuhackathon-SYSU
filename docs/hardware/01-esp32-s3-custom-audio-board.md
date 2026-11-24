@@ -79,7 +79,7 @@ ESP32-S3-WROOM-1-N16R8 可作为候选：其订货配置通常对应 16 MB Flash
 | 声孔 | 底部声孔（Bottom Port） |
 | 防护 | 麦克风器件级 IP57 |
 
-英飞凌将 IM73A135 标为 Active and Preferred，并给出灵敏度/相位匹配指标。双麦克风仍应优先同型号、同批次采购；打样后测量两路增益、相位和频响差异，不能只凭器件标称值认定已经匹配。
+英飞凌将 IM73A135 标为 Active and Preferred，并给出部件间灵敏度/相位匹配指标（灵敏度匹配 ±1 dB）。双麦克风仍应优先同型号、同批次采购；打样后测量两路增益、相位和频响差异，不能只凭器件标称值认定已经匹配。
 
 **与 ES7210 的连接方向：**
 - MIC1P/MIC1N：第一颗 IM73A135V01 的 OUT+/OUT-；
@@ -91,9 +91,9 @@ IM73A135V01 是差分输出，ES7210 提供差分模拟输入，接口类型相�
 
 **供电约束：** IM73A135V01 最高供电为 3.00 V，禁止直接接 3.3 V。优先评估独立低噪声约 2.75 V 电源；也可评估 ES7210 MICBIAS 输出，但必须先核对其电流能力、噪声和配置电压，不能默认两颗麦克风共用 MICBIAS 一定满足指标。每颗麦克风电源旁按数据手册放置去耦电容。
 
-**机械约束：** 该型号为底部声孔。PCB 必须为每颗麦克风设计与器件声孔对准的开孔、连续密封声道和外壳声孔；避免阻焊、钢网、胶水、灰尘或结构件堵住声孔。麦克风间距、朝向、扬声器距离和腔体隔离要通过目标外壳声学测试确定。
+**机械约束：** 英飞凌官方产品简表和数据手册均标注该型号为底部声孔，器件声孔直径约 0.60 mm。PCB 必须按官方封装图为每颗麦克风设计对准的开孔、连续密封声道和外壳声孔；避免阻焊、钢网、胶水、灰尘或结构件堵住声孔。注意：部分分销商页面把端口位置标成 Top Port，与英飞凌官方资料不一致；以英飞凌官方数据手册/封装图为准，并在首批样品上再次确认方向后才能冻结 footprint。麦克风间距、朝向、扬声器距离和腔体隔离要通过目标外壳声学测试确定。
 
-**官方参考对照：** Korvo-2 V3.1 原理图使用两颗敏芯微（MEMSensing）`MSM381A3729H9BPC`。它保留为复现官方板级设计的参考器件；公开产品资料给出的 SNR 约为 65 dB，但其完整参数和供货仍需单独核验。它不是当前自研板的优先麦克风选型。
+**官方参考对照：** Korvo-2 V3.1 原理图使用两颗敏芯微（MEMSensing）`MSM381A3729H9BPC`。它保留为复现官方板级设计的参考器件；由于目前未取得可充分核验的该完整订货型号原厂数据手册，不把第三方页面上的 SNR 数字作为严谨的横向比较依据，也不据此声称 IM73 与其有确定的整机性能差距。它不是当前自研板的优先麦克风选型。
 
 现有 INMP441 是 I2S 数字麦克风，保留给旧硬件对照，不可直接接入 ES7210 的模拟输入。
 ### 3.3 ES8311、功放与扬声器
@@ -144,9 +144,10 @@ ES7210 负责采集麦克风和播放参考的模拟信号；真正的回声估�
 
 对小七的候选配置：
 - 优先评估 ESP-SR AFE 全双工类型 `AFE_TYPE_FD`，AEC 模式先以 `AEC_MODE_FD_LOW_COST` 为基准；乐鑫 AEC 文档推荐该模式作为性能/资源平衡起点。
-- 官方 AFE 文档示例仍使用 `AFE_TYPE_SR`，但当前 ESP32-S3 `esp_afe_config.h` 主分支已定义 `AFE_TYPE_FD`；因此必须先锁定 ESP-SR tag，再核对对应头文件、配置字段和示例工程并实际编译，不能直接复制文档示例。
+- 官方 AFE 文档示例仍使用 `AFE_TYPE_SR`，但当前 ESP32-S3 `esp_afe_config.h` 主分支已定义 `AFE_TYPE_FD`；ESP-SR v2.4.3 更新记录说明该版本为 ESP32-S3 增加 Full-Duplex AEC/AFE。因此建议以不低于 v2.4.3 的版本为起点，但必须先锁定 ESP-SR tag，再核对对应头文件、配置字段和示例工程并实际编译，不能直接复制文档示例。
 - ESP-SR AEC 直接 API 文档中的基础示例使用 1 路麦克风 + 1 路参考；本项目要处理双麦克风，应优先验证 AFE 框架的双麦克风路径，不可把单麦克风示例直接当成双麦克风实现。
 - 初始调试应比较 `AEC_NLP_LEVEL_NORMAL` 与更激进的级别，避免过度抑制近端人声；语音保真优先，不能只追求回声压得更低。
+- ESP-SR 更新记录 v2.4.3 已为 ESP32-S3 增加 Full-Duplex AEC 与 AFE；因此候选版本不得低于该版本，但最终 tag 必须与所选 ESP-IDF 版本兼容并完成构建验证。
 - 当前 ESP-SR AEC 文档的资源表注明测试设置为 ESP32-P4 @ 240 MHz。该表不能作为 ESP32-S3 的 CPU、RAM 或实时性预算依据；小七必须在目标 ESP32-S3 模组上实测。
 
 **通道映射特别注意：** ES7210 的物理模拟输入规划为 MIC1、MIC2、MIC3（参考）、MIC4（备用）；AFE 的示例格式 `MMNR` 却要求第三路为 N、第四路为 R。固件必须依据 ES7210 实际 TDM slot 顺序进行通道重排，或调整物理参考输入规划；不能假设 MIC3 物理输入会自动成为 AFE 的第四路参考通道。
@@ -292,6 +293,7 @@ ESP32-P4 不纳入当前方案讨论范围；本轮硬件主线聚焦 ESP32-S3�
 - [ESP-SR AFE 输入格式与 API](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)
 - [ESP-SR AEC 全双工模式与接口](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
 - [ESP-SR ESP32-S3 AFE 配置头文件（当前主分支，版本冻结前需核对）](https://github.com/espressif/esp-sr/blob/master/include/esp32s3/esp_afe_config.h)
+- [ESP-SR 更新记录（v2.4.3 增加 ESP32-S3 Full-Duplex AEC/AFE）](https://github.com/espressif/esp-sr/blob/master/CHANGELOG.md)
 - [英飞凌 IM73A135V01 官方产品页](https://www.infineon.com/part/IM73A135)
 - [英飞凌 IM73A135V01 官方数据手册](https://www.infineon.com/assets/row/public/documents/30/49/infineon-im73a135-datasheet-en.pdf)
 - [英飞凌 IM73A135V01 产品简表（含底部声孔和供电信息）](https://www.infineon.com/assets/row/public/documents/30/45/infineon-mems-im73a135v01-productbrief-en.pdf)
