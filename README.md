@@ -7,6 +7,7 @@
 ## 项目资料入口
 
 - [项目现阶段总览与决策记录](docs/PROJECT_STATUS_AND_DECISIONS.md)
+- [团队协作与开发规范（v0.1）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
 - [个人知识库与主动记忆需求文档（讨论稿 v0.5）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
 - [前期技术调研总览](docs/research/README.md)
 
