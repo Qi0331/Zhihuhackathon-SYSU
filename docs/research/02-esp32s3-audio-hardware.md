@@ -3,7 +3,9 @@
 > 调研基准日期：2026-11-19；决策状态更新：2026-11-24  
 > 状态：硬件路线比较资料；当前方案以 ESP32-S3 自研音频板讨论稿为准，器件与电路仍待审查
 
-> **2026-11-24 决策更新：** 当前优先推进 **ESP32-S3 自研音频 PCB**，不再将 Korvo-2 V3.1 作为小七的首选整板或默认采购项。Korvo-2 保留为官方参考设计和可选对照平台，用于研究双麦克风、ES7210、ES8311、NS4150 及 DAC 回采 AEC 拓扑。此前将 Korvo-2 定为首选研发板的内容属于 2026-11-21 的阶段性决策，现已被本次自研板决策取代。详见 [自研音频板方案](../hardware/01-esp32-s3-custom-audio-board.md) 和 [04 Korvo-2 参考设计评估](04-korvo2-v3.1-moss-live-hardware-evaluation.md)。
+> **2026-11-24 决策更新：** 当前优先推进 **ESP32-S3 自研音频 PCB**，不再将 Korvo-2 V3.1 作为小七的首选整板或默认采购项。Korvo-2 保留为官方参考设计和可选对照平台，用于研究双麦克风、ES7210、ES8311、NS4150 及 DAC 回采 AEC 拓扑。
+>
+> **麦克风选型更新：** 自研板优先候选为英飞凌 IM73A135V01 × 2（模拟差分、73 dB(A) SNR、135 dB SPL AOP、底部声孔、1.52–3.00 V）；Korvo-2 原理图使用敏芯微 MSM381A3729H9BPC，保留为官方参考器件。IM73A135V01 与 ES7210 的差分输入拓扑匹配，但供电、耦合、输入增益、底部声孔和实际配对仍待审查及实测。详见 [自研音频板方案](../hardware/01-esp32-s3-custom-audio-board.md)。
 
 
 ## 1. 结论摘要
@@ -75,7 +77,9 @@ AFE 输入数据必须按通道交错排列，官方示例使用 16 kHz、16-bit
 
 因此，AEC 输入可设计为：
 - MR：一个麦克风 + 一个播放参考；
-- MMR：两个麦克风 + 一个播放参考。
+- MMNR：两个麦克风 + 一个播放参考 + 一个未使用通道（四路交错输入）。
+
+ESP-SR AFE 文档明确说明 AEC 最多支持双麦克风处理，输入示例 `MMNR` 为 4 通道交错的 16 kHz / 16-bit PCM。全双工 AEC 文档推荐先评估 `AEC_MODE_FD_LOW_COST`。当前 AFE 文档的示例仍使用 `AFE_TYPE_SR`，而 ESP32-S3 主分支头文件已定义 `AFE_TYPE_FD`；须按锁定的 ESP-SR tag 核对并编译验证。直接 AEC API 的基础示例是单麦克风 + 参考，不应把它误当成双麦克风方案。官方 AEC 资源表标注测试设置为 ESP32-P4，不能用作 ESP32-S3 资源预算。
 
 播放参考 R 不一定必须来自额外的 ADC 回采硬件。只要设备能够准确取得送入扬声器播放链路的数字 PCM，就可以尝试软件构造参考信号。但它必须与实际播放路径进行时间对齐，不能仅把模型刚收到的音频或尚未经过音量处理的原始音频直接当作可靠参考。
 
@@ -129,7 +133,7 @@ AFE 输入数据必须按通道交错排列，官方示例使用 16 kHz、16-bit
 - [BoxAudioCodecLite 实现](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/main/boards/espressif/esp32-s3-box-lite/box_audio_codec_lite.cc)
 - [AfeAudioEngine 实现](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/main/audio/engines/afe_audio_engine.cc)
 
-## 6. 当前麦克风 INMP441 是否需要换
+## 6. 旧硬件 INMP441 与自研板麦克风选型
 
 INMP441 官方数据：
 - 24-bit I2S 数字输出；
@@ -139,7 +143,7 @@ INMP441 官方数据：
 
 TDK 产品中心目前将 INMP441 标记为 Production (NRND)，即仍有产品资料但不推荐用于新设计。此前买到的模块是否为原厂芯片、实际批次和长期供货情况尚未验证。
 
-当前自研板计划采用模拟输出 MEMS 麦克风接入 ES7210，因此 INMP441 这类 I2S 数字麦克风不是该模拟输入拓扑的直接替代件。现有 INMP441 只用于旧硬件对照。新板麦克风应重新评估在供状态、灵敏度一致性、SNR、AOP、底噪、匹配程度和声学安装；具体型号尚未选定。若另行考虑 I2S 数字麦克风，则必须重新设计采集架构，不能直接接入 ES7210 模拟输入。
+现有 INMP441 只用于旧硬件对照；它是 I2S 数字麦克风，不能直接接入 ES7210 模拟输入。自研板当前优先候选为英飞凌 IM73A135V01 × 2：模拟差分输出与 ES7210 差分输入相匹配，官方规格为 73 dB(A) SNR、135 dB SPL AOP、1.52–3.00 V、底部声孔。该候选尚未冻结；需审查输入共模/耦合/增益、低噪声供电、底部声孔密封、双麦克风匹配和实际声学表现。Korvo-2 V3.1 原理图的敏芯微 MSM381A3729H9BPC 保留为官方参考器件。
 
 可列入候选但不能直接定型的器件：Knowles SPH0645LM4H-B 等 I2S 数字 MEMS 麦克风。必须先核对当前供货状态、模块真实性和长期可采购性，再做实测对比。
 
@@ -192,7 +196,7 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 - 两个匹配的数字麦克风；
 - MAX98357A；
 - 软件播放参考 R；
-- AFE 输入 MMR。
+- AFE 输入 MMNR（双麦克风 + 未使用通道 + 播放参考，四路交错）。
 
 优点：
 - 有机会改善方向性、噪声抑制和远场拾音。
@@ -256,7 +260,7 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 | 音频 ADC | ES7210 | 推荐方向，待数据手册与电路审查 |
 | 音频 Codec / DAC | ES8311 | 推荐方向，待时钟与接口审查 |
 | 功放 | NS4150 系列，优先参考 Korvo-2 具体电路 | 型号/外围待核对 |
-| 麦克风 | 同型号模拟 MEMS × 2 | 型号未选 |
+| 麦克风 | Infineon IM73A135V01 × 2 | 优先候选；底部声孔、差分输入和供电待审查 |
 | AEC 参考 | ES8311 DAC 输出回采至 ES7210 额外 ADC 通道 | 首选设计方向，待电路审查和实测 |
 | 扬声器 | 4 Ω / 3 W 作为第一轮测试规格 | 型号待试听 |
 | 电源 | USB-C 5 V 输入及板上多路稳压 | 方案未定 |
@@ -281,6 +285,9 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 - [ESP32-S3 系列数据手册](https://documentation.espressif.com/esp32-s3_datasheet_en.pdf)
 - [ESP-IDF ESP32-S3 I2S 文档](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/peripherals/i2s.html)
 - [ESP-SR AFE 输入格式与 API](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)
+- [ESP-SR AEC 全双工模式](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
+- [英飞凌 IM73A135V01 官方产品页](https://www.infineon.com/part/IM73A135)
+- [英飞凌 IM73A135V01 数据手册](https://www.infineon.com/assets/row/public/documents/30/49/infineon-im73a135-datasheet-en.pdf)
 - [ESP32-S3-Korvo-2 V3.1 官方硬件说明](https://docs.espressif.com/projects/esp-board-manager/en/latest/references/boards/esp32_s3_korvo_2_3.html)
 - [INMP441 官方数据手册](https://invensense.tdk.com/wp-content/uploads/2015/02/INMP441.pdf)
 - [INMP441 TDK 产品状态](https://product.tdk.com/en/search/sw_piezo/mic/mems-mic/info?part_no=INMP441)
@@ -293,6 +300,6 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 - MAX98357A 输出路径的实际延迟和关断行为。
 - 软件参考在 48 kHz → 16 kHz 后能否稳定对齐。
 - MR 单麦克风 AEC 的双讲和不同音量表现。
-- MMR 双麦克风是否在目标外壳中显著优于 MR。
+- MMNR 双麦克风 + 参考输入在目标外壳中的 AEC、双讲和空间处理表现。
 - 是否值得采用 ES7210/ES8311 硬件参考路径。
 - 最终扬声器、腔体和麦克风开孔设计。
