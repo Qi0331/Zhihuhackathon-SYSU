@@ -79,7 +79,7 @@ AEC 算法由 ESP-SR 在 ESP32-S3 上运行。首轮建议使用直接 AEC API �
 
 ### 4.3 采样率适配
 
-现有 MOSS-Live 调研快照记录上行 PCM16 / 16 kHz / 单声道、下行 PCM16 / 48 kHz / 单声道。参考 Korvo-2 的共享音频时钟思路，初步建议设备侧以 48 kHz 为工作时钟，采集麦克风与 DAC 参考后进行保持相对时序的同步重采样，转换为 ESP-SR AFE 所需的 16 kHz 输入；下行 48 kHz PCM 直接进入 ES8311 播放链路。
+现有 MOSS-Live 调研快照记录上行 PCM16 / 16 kHz / 单声道、下行 PCM16 / 48 kHz / 单声道。参考 Korvo-2 的共享音频时钟思路，初步建议设备侧以 48 kHz 为工作时钟，采集麦克风与 DAC 参考后保持相对时序并同步重采样至 16 kHz，送入首轮优先验证的 ESP-SR 直接 AEC API；若后续采用 AFE，则按该版本 AFE 的 input_format 重新组织通道。AEC 处理后的 16 kHz 单声道 PCM 上行；下行 48 kHz PCM 进入 ES8311 播放链路。
 
 MCLK、BCLK、LRCK、时钟主从、I2S/TDM 模式、slot 宽度、通道映射、DMA 帧长和驱动配置均待数据手册核对及首板验证，不能提前写成已冻结规格。
 
