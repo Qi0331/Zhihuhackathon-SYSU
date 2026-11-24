@@ -7,9 +7,9 @@
 ## 项目资料入口
 
 - [项目现阶段总览与决策记录](docs/PROJECT_STATUS_AND_DECISIONS.md)
-- [团队协作与开发规范（v0.1）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
+- [团队协作与开发规范（v0.2）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
 - [个人知识库与主动记忆需求文档（讨论稿 v0.5）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
-- [ESP32-S3 自研音频板方案讨论稿（v0.1）](docs/hardware/01-esp32-s3-custom-audio-board.md)
+- [ESP32-S3 自研音频板方案讨论稿（v0.2）](docs/hardware/01-esp32-s3-custom-audio-board.md)
 - [前期技术调研总览](docs/research/README.md)
 
 ## 技术调研
@@ -34,7 +34,7 @@
 1. MOSS-Live 1.0 是首选实时语音引擎；优先验证原生实时交互、语义打断和播放回执。
 2. 设备通过 WSS 只连接小七自己的 Voice Gateway；MOSS API Key 和知乎凭证只保存在云端。
 3. 当前优先推进 ESP32-S3 自研音频 PCB；Korvo-2 V3.1 作为重要参考设计和可选对照平台，尚未冻结最终硬件。
-4. 自研板拟采用 ESP32-S3 模组 + ES7210 + ES8311 + NS4150 系列功放 + 双模拟 MEMS 麦克风，并参考 Korvo-2 的 DAC 回采 AEC 路径。
+4. 自研板拟采用 ESP32-S3 模组 + ES7210 + ES8311 + NS4150 系列功放 + 双模拟差分 MEMS 麦克风；麦克风优先候选为英飞凌 IM73A135V01 × 2，参考 Korvo-2 的 DAC 回采路径并由 ESP-SR 执行软件 AEC。
 5. 目标场景为桌面近场 0.3–1 米；硬件具备全双工/AEC 的设计基础不代表实际效果已经验证。
 6. 当前不考虑 ESP32-P4；是否需要更高性能主控以后只根据实测瓶颈重新评估。
 7. 云端建议设置长期运行的 Voice Gateway；MVP 采用模块化单体，不急于拆微服务。
@@ -49,9 +49,10 @@
 - ES7210 多通道音频 ADC。
 - ES8311 音频 Codec / DAC。
 - NS4150 系列扬声器功放，优先参考 Korvo-2 V3.1 的具体设计。
-- 两颗匹配的模拟 MEMS 麦克风。
+- 两颗英飞凌 IM73A135V01 模拟差分 MEMS 麦克风作为优先候选；该型号为底部声孔，供电范围 1.52–3.00 V，PCB 声孔与低噪声供电必须按数据手册设计。
+- Korvo-2 V3.1 原理图使用两颗敏芯微 MSM381A3729H9BPC，作为官方参考器件保留，不作为自研板默认选型。
 - 4 Ω / 3 W 扬声器作为第一轮测试规格，型号待试听。
-- ES8311 DAC 输出回采作为首选 AEC 参考路径，外围网络按官方参考电路审查。
+- ES8311 DAC 输出回采至 ES7210 额外 ADC 通道作为首选 AEC 参考；ESP-SR 在 ESP32-S3 上运行全双工软件 AEC。
 
 **参考平台：**
 - ESP32-S3-Korvo-2 V3.1，作为音频拓扑、原理图和 PCB 布局参考；是否采购实体板尚未确认。
@@ -62,7 +63,7 @@
 - INMP441 麦克风、MAX98357A 功放、8 Ω / 3 W 扬声器；
 - 0.91 英寸 SSD1306 OLED、3 个轻触按键、16×16 LED 点阵。
 
-旧硬件保留作对照，不代表当前自研板主线。现有资料中的 GPIO 接线仍需按实物原理图复核。
+旧硬件保留作对照，不代表当前自研板主线。IM73A135V01 仍是优先候选而非已冻结采购项；需完成差分输入、电源、底部声孔、配对和实机声学验证。现有资料中的 GPIO 接线仍需按实物原理图复核。
 
 ## 项目边界
 
