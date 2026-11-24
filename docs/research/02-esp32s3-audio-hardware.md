@@ -152,7 +152,7 @@ ESP-SR AFE 的输入格式定义：
 
 SPK01A0 是底部声孔，PCB 必须设计对应声孔、密封垫和外壳声道。制造商给出的建议为 PCB 声孔直径 0.6–1.0 mm、垫圈腔体直径至少 1.0 mm、外壳开孔直径 1.0–1.5 mm。Pin 2 是测试 NC 引脚，不能在其下方铺地；必须按数据手册 land pattern 设计。
 
-SPK01A0 要求 AC 耦合后的负载阻抗不低于 7 kΩ。ES7210 输入阻抗随 PGA 增益变化；公开数据手册的部分修订版列出高增益档约 6 kΩ、较低增益档约 24 kΩ。因此原理图阶段要核对实际 ES7210 修订版和 PGA 配置：若输入阻抗低于 7 kΩ，需调整增益档或增加合适的缓冲/前端网络，并验证噪声和灵敏度。不能默认把麦克风 OUT 直接接入 ES7210 就满足条件。
+SPK01A0 要求 AC 耦合后的负载阻抗不低于 7 kΩ。ES7210 Rev23.0 数据手册列出：PGA 增益 15 dB 及以上时输入阻抗约 6 kΩ，12 dB 及以下约 24 kΩ；VDDA 低于 2 V 时，麦克风应用又要求 PGA 至少 21 dB。因此首版优先评估 VDDA=3.3 V、VDDD=3.3 V，避免被迫进入 6 kΩ 输入档；但低 PGA 增益下的采集电平和系统 SNR 仍需实测。若需要高增益，需评估低噪声缓冲/前置放大器或替代麦克风，不能默认直连兼容。
 
 ### 6.3 Korvo-2 原配麦克风作为备选
 
@@ -313,6 +313,7 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 - [ESP32-S3-Korvo-2 V3.1 官方硬件说明](https://docs.espressif.com/projects/esp-board-manager/en/latest/references/boards/esp32_s3_korvo_2_3.html)
 - [乐鑫 ESP-SR 麦克风设计指南](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/audio_front_end/Espressif_Microphone_Design_Guidelines.html)
 - [ESP-SR ESP32-S3 AEC 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
+- [Everest Semiconductor ES7210 数据手册 Rev23.0（2024-05）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/everest-semi/7E/25/ES7210L.pdf)
 - [Syntiant SiSonic 模拟麦克风产品目录](https://www.syntiant.com/platform/sensors-and-microphones/mems/)
 - [SPK01A0LR5H-1（Raptor）数据手册 Rev B-1](https://static1.squarespace.com/static/6488b0b8150a045d2d112999/t/674f627e6bc4e37ca8bbdc72/1733255808364/Raptor_SPK01A0LR5H_datasheet_Rev%2BB-1_Syntiant.pdf)
 - [SPK01A0LR5H-1 DigiKey 香港产品页](https://www.digikey.hk/en/products/detail/syntiant/SPK01A0LR5H-1/26812492)
@@ -330,7 +331,7 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 - 软件参考在 48 kHz → 16 kHz 后能否稳定对齐。
 - MR 单麦克风 AEC 的双讲和不同音量表现。
 - 双麦克风 + 参考的 AEC 在目标外壳中是否显著优于单麦克风 + 参考；
-- SPK01A0LR5H-1 样品的灵敏度/频响/配对一致性、底部声孔结构、ES7210 输入阻抗与 PGA 配置；
+- SPK01A0LR5H-1 样品的灵敏度/频响/配对一致性、底部声孔结构、ES7210 的 VDDA/VDDD 电源条件、输入阻抗与 PGA 配置；
 - MSM381A3729H9BPC 是否作为底部声孔方案失败后的参考备选。
 - 是否值得采用 ES7210/ES8311 硬件参考路径。
 - 最终扬声器、腔体和麦克风开孔设计。
