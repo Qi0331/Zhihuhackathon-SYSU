@@ -36,6 +36,7 @@
 - [乐鑫 ESP-SR 麦克风设计指南](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/audio_front_end/Espressif_Microphone_Design_Guidelines.html)：麦克风灵敏度、SNR、PSRR、双麦克风间距、阵列相位差、声学密封和回声参考设计建议。
 - [ESP-SR ESP32-S3 AEC 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)：SR/FD/VOIP AEC 模式、API、帧长和资源数据。
 - [ESP-SR AFE 输入格式](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)：MMNR 通道含义和交错输入要求。
+- [Everest Semiconductor ES7210 数据手册 Rev23.0（2024-05）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/everest-semi/7E/25/ES7210L.pdf)：四通道模拟 ADC、PGA 输入阻抗和电源条件。
 - [Syntiant SiSonic 模拟麦克风产品目录](https://www.syntiant.com/platform/sensors-and-microphones/mems/)：SPK01A0LR5H-1 的官方产品信息。
 - [SPK01A0LR5H-1（Raptor）数据手册 Rev B-1](https://static1.squarespace.com/static/6488b0b8150a045d2d112999/t/674f627e6bc4e37ca8bbdc72/1733255808364/Raptor_SPK01A0LR5H_datasheet_Rev%2BB-1_Syntiant.pdf)：单端模拟麦克风详细规格。
 - [SPK01A0LR5H-1 DigiKey 香港产品页](https://www.digikey.hk/en/products/detail/syntiant/SPK01A0LR5H-1/26812492)：经销商产品状态和供货参考。
