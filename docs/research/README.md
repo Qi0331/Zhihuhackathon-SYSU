@@ -27,9 +27,22 @@
 
 ## 硬件设计基线
 
-- [ESP32-S3 自研音频板方案讨论稿（v0.2）](../hardware/01-esp32-s3-custom-audio-board.md)：记录 S3 自研板方向、ES7210/ES8311/NS4150 音频拓扑、IM73A135V01 双模拟差分麦克风候选、DAC 回采参考 + ESP-SR 全双工软件 AEC、PCB 与实机验证要求。
+- [ESP32-S3 自研音频板方案讨论稿（v0.2）](../hardware/01-esp32-s3-custom-audio-board.md)：记录 0.3–1 米桌面近场场景下的 S3 自研板方向、ES7210/ES8311/NS4150 音频拓扑、SPK01A0LR5H-1 双麦克风首板候选（MSM381A3729H9BPC 为 Korvo 参考备选）、乐鑫 ESP-SR AEC、DAC 回采和实机验证计划。
 - 当前优先推进 ESP32-S3 自研音频 PCB；Korvo-2 V3.1 作为参考设计和可选对照平台。BOM、原理图、PCB 和声学结构均未冻结。
 - 当前不考虑 ESP32-P4；若后续实测出现明确的算力或外设瓶颈，再重新讨论主控升级。
+
+## 官方麦克风与 AEC 参考资料
+
+- [乐鑫 ESP-SR 麦克风设计指南](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/audio_front_end/Espressif_Microphone_Design_Guidelines.html)：麦克风灵敏度、SNR、PSRR、双麦克风间距、阵列相位差、声学密封和回声参考设计建议。
+- [ESP-SR ESP32-S3 AEC 官方文档（中文版）](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/acoustic_echo_cancellation/README.html)：SR/FD/VOIP AEC 模式、16 kHz 输入、单通道资源基准。
+- [ESP-SR AEC API 头文件 esp_aec.h](https://github.com/espressif/esp-sr/blob/master/include/esp32s3/esp_aec.h)：多麦克风配置字段与数据排列说明。
+- [ESP-SR AFE 输入格式](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)：MMNR 通道含义和交错输入要求。
+- [Everest Semiconductor ES7210 数据手册 Rev23.0（2024-05）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/everest-semi/7E/25/ES7210L.pdf)：四通道模拟 ADC、PGA 输入阻抗和电源条件。
+- [Syntiant SiSonic 模拟麦克风产品目录](https://www.syntiant.com/platform/sensors-and-microphones/mems/)：SPK01A0LR5H-1 的官方产品信息。
+- [SPK01A0LR5H-1（Raptor）数据手册 Rev B-1](https://static1.squarespace.com/static/6488b0b8150a045d2d112999/t/674f627e6bc4e37ca8bbdc72/1733255808364/Raptor_SPK01A0LR5H_datasheet_Rev%2BB-1_Syntiant.pdf)：单端模拟麦克风详细规格。
+- [SPK01A0LR5H-1 DigiKey 香港产品页](https://www.digikey.hk/en/products/detail/syntiant/SPK01A0LR5H-1/26812492)：经销商产品状态和供货参考。
+- [敏芯微 MSM381A3729H9BPC 产品页](https://www.memsensing.com/product/176.html)：Korvo 原配参考备选。
+- [MSM381A3729H9BPC 数据手册（V1.1）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/memsensing/9B/12/MEMSensing-MSM381A3729H9BPC.pdf)：Korvo 原配模拟 MEMS 麦克风规格。
 
 ## 当前知识系统需求
 
@@ -54,9 +67,9 @@ requirements 目录中最新的产品需求文档优先于较早形成的架构�
 1. MOSS-Live 1.0 通过 WebSocket 提供原生实时语音交互；现有调研快照记录默认上行 16 kHz、下行 48 kHz PCM16。
 2. response.audio.stop、response.interrupted、response.audio.done 与客户端播放回执承担不同职责，不能混为一谈。
 3. 设备端必须独立管理麦克风采集、模型会话和扬声器播放状态。
-4. ESP-SR AFE 的参考通道必须与实际播放信号保持同步；Korvo-2 的 ES8311 DAC 回采是官方推荐参考路径，自研板优先复用。
-5. ESP32-S3 是当前设备主控方向；拟自研双麦克风音频 PCB，麦克风优先候选为 IM73A135V01 × 2，Korvo-2 V3.1 提供参考音频拓扑和布局资料。
-6. 双麦克风、ES7210、ES8311、功放和 DAC 回采提供全双工/AEC 的硬件设计基础；ESP-SR AFE 双麦克风参考输入示例为 MMNR 四通道交错格式，实际通道映射、ESP32-S3 资源和声学效果必须实测。
+4. ESP-SR 的全双工 AEC 应使用与实际播放链路同步的参考信号；Korvo-2 官方默认推荐的 ES8311 DAC 输出回采路径是自研板首选参考设计。
+5. ESP32-S3 是当前设备主控方向；拟自研双麦克风音频 PCB，Korvo-2 V3.1 提供参考音频拓扑和布局资料。
+6. 首板麦克风优先候选为 SPK01A0LR5H-1 × 2，采用底部声孔结构；Korvo 原配 MSM381A3729H9BPC × 2 保留为参考备选。乐鑫 ESP-SR 指南建议双麦克风间距 4–6.5 cm，阵列相位差不超过 10°。双麦克风、ES7210、ES8311、功放和 DAC 回采提供 AEC 设计基础，但实际效果必须在目标外壳和 0.3–1 米场景下实测。
 7. 云端需要长期运行的 Voice Gateway；MVP 阶段采用模块化单体，不急于拆微服务。
 8. 小智 v2.5.2 的音频实现可供组件级参考，但其整体业务架构不作为小七基础。
 9. 知乎开放能力需要真实凭证和接口测试后才能确认可用范围；目前未配置凭证、未调用实际 API。
