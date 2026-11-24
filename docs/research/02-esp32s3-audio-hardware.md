@@ -129,34 +129,42 @@ AFE 输入数据必须按通道交错排列，官方示例使用 16 kHz、16-bit
 - [BoxAudioCodecLite 实现](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/main/boards/espressif/esp32-s3-box-lite/box_audio_codec_lite.cc)
 - [AfeAudioEngine 实现](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/main/audio/engines/afe_audio_engine.cc)
 
-## 6. 麦克风选型：旧 INMP441 不沿用，新板首选候选 MSM381A3729H9BPC × 2
+## 6. 麦克风选型：首板优先候选 SPK01A0LR5H-1 × 2
 
 现有 INMP441 是 I2S 数字麦克风，只保留在旧硬件上作对照。当前自研板拟采用 ES7210 模拟输入，因此新板应选择模拟输出 MEMS 麦克风，不能把 INMP441 直接接到 ES7210。
 
 ### 6.1 首板优先候选
 
-**推荐首板先使用两颗同型号、同批次的 MSM381A3729H9BPC。**
+**首板优先评估两颗同型号、同批次的 Syntiant SPK01A0LR5H-1（Raptor）。**
 
-依据：
-- 乐鑫 ESP32-S3-Korvo-2 V3.1 官方原理图的 AMICx2 电路采用该型号两颗；
-- 敏芯微产品目录将其列为模拟输出硅麦，型号为全向、顶部声孔结构；
-- 数据手册参数：典型灵敏度 -38 dBV（规格范围 -39 至 -37 dBV）、SNR 65 dBA、PSRR 70 dB、AOP 123 dB SPL、供电 1.5–3.6 V，制造商标注灵敏度匹配 ±1 dB。
+其数据手册 Rev B-1（2024）给出：
+- 单端模拟输出、全向、底部声孔；
+- 典型灵敏度 -38 dBV/Pa，范围 -39 至 -37 dBV/Pa；
+- 典型 SNR 71.8 dBA；
+- AOP 130 dB SPL（10% THD）；
+- LFRO 17 Hz；
+- 高频平坦度 +3 dB 相对 1 kHz，标称至 16 kHz；
+- PSRR 77 dB；
+- 2.75 V 供电时典型电流 175 µA；
+- AC 耦合负载电阻不低于 7 kΩ，输出负载电容不高于 230 pF。
 
-与乐鑫 ESP-SR 麦克风设计指南对照：
-- SNR 65 dBA 高于指南推荐的 64 dB；
-- PSRR 70 dB 高于指南建议的 55 dB；
-- 典型灵敏度 -38 dBV 达到指南建议线，但数据手册最小规格为 -39 dBV，因此属于边界项；
-- 数据手册公开的典型频响曲线不足以证明 50 Hz–16 kHz 全范围 ±3 dB，需要样品测试。
+相比 Korvo-2 原配 MSM381A3729H9BPC（典型 SNR 65 dBA、AOP 123 dB SPL），SPK01A0 的 SNR 和 AOP 更高，且保持单端模拟输出，更适合当前以语音质量优先的自研板路线。
 
-因此该型号是**最有依据的首板工程候选**，主要优势是与 Korvo-2 官方参考电路一致；不是已冻结的量产型号。采购前确认原厂料、供货、生命周期和批次，拿到样品后测量频响、噪声、灵敏度配对和相位一致性。
+### 6.2 必须处理的硬件兼容问题
 
-### 6.2 双麦克风布局
+SPK01A0 是底部声孔，PCB 必须设计对应声孔、密封垫和外壳声道。制造商给出的建议为 PCB 声孔直径 0.6–1.0 mm、垫圈腔体直径至少 1.0 mm、外壳开孔直径 1.0–1.5 mm。Pin 2 是测试 NC 引脚，不能在其下方铺地；必须按数据手册 land pattern 设计。
+
+SPK01A0 要求 AC 耦合后的负载阻抗不低于 7 kΩ。ES7210 输入阻抗随 PGA 增益变化；公开数据手册的部分修订版列出高增益档约 6 kΩ、较低增益档约 24 kΩ。因此原理图阶段要核对实际 ES7210 修订版和 PGA 配置：若输入阻抗低于 7 kΩ，需调整增益档或增加合适的缓冲/前端网络，并验证噪声和灵敏度。不能默认把麦克风 OUT 直接接入 ES7210 就满足条件。
+
+### 6.3 Korvo-2 原配麦克风作为备选
+
+Korvo-2 V3.1 官方原理图采用两颗 MSM381A3729H9BPC。该型号为顶部声孔、单端模拟输出，优点是可以最大程度复用 Korvo 的麦克风前端和布局。若 SPK01A0 底部声孔结构不适配外壳，或样品/供货/输入网络验证失败，可回退到该型号；但其典型 SNR 和 AOP 低于 SPK01A0，不能把两种型号的声学结构和外围电路直接互换。
+
+### 6.4 双麦克风布局
 
 乐鑫指南建议双麦克风中心间距 4–6.5 cm、连线平行于产品水平方向；同阵列使用同厂同型号，阵列内灵敏度差异小于 3 dB，相位差控制在 10° 以内。小七首板可先以 50 mm 中心间距为布局起点，再结合外壳、声孔和声学测试调整。
 
-顶部声孔器件需要让麦克风声孔与外壳开孔准确对齐，并做好密封、防尘和防震。麦克风应远离扬声器和功放开关节点，扬声器音腔与麦克风前端之间应有机械隔离。
-
-### 6.3 AEC 不是靠麦克风型号单独解决
+### 6.5 AEC 不是靠麦克风型号单独解决
 
 双麦克风可以提供两路近端语音信号，但不能自动消除扬声器回声。AEC 必须同时具备：
 - 与播放链路相关、连续稳定的参考信号；
@@ -164,11 +172,7 @@ AFE 输入数据必须按通道交错排列，官方示例使用 16 kHz、16-bit
 - ESP-SR AEC 软件处理；
 - 合理的麦克风/扬声器布局和低失真播放链路。
 
-乐鑫 ESP-SR 为 ESP32-S3 提供全双工 AEC 模式，建议首轮测试 `AEC_MODE_FD_LOW_COST`，再根据残余回声和近端语音损伤评估高性能模式。AEC 运行采样率为 16 kHz；AFE 的双麦克风 + 播放参考四通道示例格式为 `MMNR`，通道交错排列。真实 ES7210 slot 映射必须另行核实，不能把示例格式当成硬件引脚定义。
-
-### 6.4 备选策略
-
-若 MSM381A3729H9BPC 采购困难，或样品无法满足灵敏度/频响要求，再从敏芯微等厂商筛选其他**模拟输出、全向、匹配性好的 MEMS**。替代型号必须重新审查供电、输出偏置、输出阻抗、封装、声孔方向、频响、SNR、PSRR 和 ES7210 输入网络，不能仅按 SNR 数字直接替换。
+乐鑫 ESP-SR 为 ESP32-S3 提供全双工 AEC 模式。首轮建议使用直接 AEC API 的 `AEC_MODE_FD_LOW_COST`，配置两路麦克风、一路参考和 16 kHz 输入，再根据残余回声和近端语音损伤评估高性能模式。直接 AEC API 的多通道缓冲按通道分块排列；AFE 的 `MMNR` 则是四通道交错输入，两者不能混用。AFE 模式配置也不能默认等同于直接 AEC 的 FD 模式。
 
 ## 7. MAX98357A 与扬声器是否需要换
 
@@ -283,7 +287,7 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 | 音频 ADC | ES7210 | 推荐方向，待数据手册与电路审查 |
 | 音频 Codec / DAC | ES8311 | 推荐方向，待时钟与接口审查 |
 | 功放 | NS4150 系列，优先参考 Korvo-2 具体电路 | 型号/外围待核对 |
-| 麦克风 | MSM381A3729H9BPC × 2 | 首板优先候选；样品、供货和声学表现待核验 |
+| 麦克风 | SPK01A0LR5H-1 × 2 | 首板优先候选；底部声孔和 ES7210 输入兼容性待核验 |
 | AEC 参考 | ES8311 DAC 输出回采至 ES7210 额外 ADC 通道 | 首选设计方向，待电路审查和实测 |
 | 扬声器 | 4 Ω / 3 W 作为第一轮测试规格 | 型号待试听 |
 | 电源 | USB-C 5 V 输入及板上多路稳压 | 方案未定 |
@@ -311,7 +315,10 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 - [ESP32-S3-Korvo-2 V3.1 官方硬件说明](https://docs.espressif.com/projects/esp-board-manager/en/latest/references/boards/esp32_s3_korvo_2_3.html)
 - [乐鑫 ESP-SR 麦克风设计指南](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/audio_front_end/Espressif_Microphone_Design_Guidelines.html)
 - [ESP-SR ESP32-S3 AEC 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
-- [敏芯微 MSM381A3729H9BPC 产品页](https://www.memsensing.com/product/176.html)
+- [Syntiant SiSonic 模拟麦克风产品目录](https://www.syntiant.com/platform/sensors-and-microphones/mems/)
+- [SPK01A0LR5H-1（Raptor）数据手册 Rev B-1](https://static1.squarespace.com/static/6488b0b8150a045d2d112999/t/674f627e6bc4e37ca8bbdc72/1733255808364/Raptor_SPK01A0LR5H_datasheet_Rev%2BB-1_Syntiant.pdf)
+- [SPK01A0LR5H-1 DigiKey 香港产品页](https://www.digikey.hk/en/products/detail/syntiant/SPK01A0LR5H-1/26812492)
+- [敏芯微 MSM381A3729H9BPC 产品页（Korvo 参考备选）](https://www.memsensing.com/product/176.html)
 - [MSM381A3729H9BPC 数据手册（V1.1）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/memsensing/9B/12/MEMSensing-MSM381A3729H9BPC.pdf)
 - [INMP441 官方数据手册](https://invensense.tdk.com/wp-content/uploads/2015/02/INMP441.pdf)
 - [INMP441 TDK 产品状态](https://product.tdk.com/en/search/sw_piezo/mic/mems-mic/info?part_no=INMP441)
@@ -325,6 +332,7 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 - 软件参考在 48 kHz → 16 kHz 后能否稳定对齐。
 - MR 单麦克风 AEC 的双讲和不同音量表现。
 - 双麦克风 + 参考的 AEC 在目标外壳中是否显著优于单麦克风 + 参考；
-- MSM381A3729H9BPC 是否满足乐鑫灵敏度、频响、PSRR 和阵列一致性建议。
+- SPK01A0LR5H-1 样品的灵敏度/频响/配对一致性、底部声孔结构、ES7210 输入阻抗与 PGA 配置；
+- MSM381A3729H9BPC 是否作为底部声孔方案失败后的参考备选。
 - 是否值得采用 ES7210/ES8311 硬件参考路径。
 - 最终扬声器、腔体和麦克风开孔设计。
