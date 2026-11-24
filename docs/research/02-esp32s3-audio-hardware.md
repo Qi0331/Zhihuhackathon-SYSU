@@ -129,19 +129,46 @@ AFE 输入数据必须按通道交错排列，官方示例使用 16 kHz、16-bit
 - [BoxAudioCodecLite 实现](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/main/boards/espressif/esp32-s3-box-lite/box_audio_codec_lite.cc)
 - [AfeAudioEngine 实现](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/main/audio/engines/afe_audio_engine.cc)
 
-## 6. 当前麦克风 INMP441 是否需要换
+## 6. 麦克风选型：旧 INMP441 不沿用，新板首选候选 MSM381A3729H9BPC × 2
 
-INMP441 官方数据：
-- 24-bit I2S 数字输出；
-- 典型 SNR 61 dBA；
-- 频率响应约 60 Hz–15 kHz；
-- 官方资料定位为近场应用。
+现有 INMP441 是 I2S 数字麦克风，只保留在旧硬件上作对照。当前自研板拟采用 ES7210 模拟输入，因此新板应选择模拟输出 MEMS 麦克风，不能把 INMP441 直接接到 ES7210。
 
-TDK 产品中心目前将 INMP441 标记为 Production (NRND)，即仍有产品资料但不推荐用于新设计。此前买到的模块是否为原厂芯片、实际批次和长期供货情况尚未验证。
+### 6.1 首板优先候选
 
-当前自研板计划采用模拟输出 MEMS 麦克风接入 ES7210，因此 INMP441 这类 I2S 数字麦克风不是该模拟输入拓扑的直接替代件。现有 INMP441 只用于旧硬件对照。新板麦克风应重新评估在供状态、灵敏度一致性、SNR、AOP、底噪、匹配程度和声学安装；具体型号尚未选定。若另行考虑 I2S 数字麦克风，则必须重新设计采集架构，不能直接接入 ES7210 模拟输入。
+**推荐首板先使用两颗同型号、同批次的 MSM381A3729H9BPC。**
 
-可列入候选但不能直接定型的器件：Knowles SPH0645LM4H-B 等 I2S 数字 MEMS 麦克风。必须先核对当前供货状态、模块真实性和长期可采购性，再做实测对比。
+依据：
+- 乐鑫 ESP32-S3-Korvo-2 V3.1 官方原理图的 AMICx2 电路采用该型号两颗；
+- 敏芯微产品目录将其列为模拟输出硅麦，型号为全向、顶部声孔结构；
+- 数据手册参数：典型灵敏度 -38 dBV（规格范围 -39 至 -37 dBV）、SNR 65 dBA、PSRR 70 dB、AOP 123 dB SPL、供电 1.5–3.6 V，制造商标注灵敏度匹配 ±1 dB。
+
+与乐鑫 ESP-SR 麦克风设计指南对照：
+- SNR 65 dBA 高于指南推荐的 64 dB；
+- PSRR 70 dB 高于指南建议的 55 dB；
+- 典型灵敏度 -38 dBV 达到指南建议线，但数据手册最小规格为 -39 dBV，因此属于边界项；
+- 数据手册公开的典型频响曲线不足以证明 50 Hz–16 kHz 全范围 ±3 dB，需要样品测试。
+
+因此该型号是**最有依据的首板工程候选**，主要优势是与 Korvo-2 官方参考电路一致；不是已冻结的量产型号。采购前确认原厂料、供货、生命周期和批次，拿到样品后测量频响、噪声、灵敏度配对和相位一致性。
+
+### 6.2 双麦克风布局
+
+乐鑫指南建议双麦克风中心间距 4–6.5 cm、连线平行于产品水平方向；同阵列使用同厂同型号，阵列内灵敏度差异小于 3 dB，相位差控制在 10° 以内。小七首板可先以 50 mm 中心间距为布局起点，再结合外壳、声孔和声学测试调整。
+
+顶部声孔器件需要让麦克风声孔与外壳开孔准确对齐，并做好密封、防尘和防震。麦克风应远离扬声器和功放开关节点，扬声器音腔与麦克风前端之间应有机械隔离。
+
+### 6.3 AEC 不是靠麦克风型号单独解决
+
+双麦克风可以提供两路近端语音信号，但不能自动消除扬声器回声。AEC 必须同时具备：
+- 与播放链路相关、连续稳定的参考信号；
+- 参考与麦克风数据之间正确的时间关系；
+- ESP-SR AEC 软件处理；
+- 合理的麦克风/扬声器布局和低失真播放链路。
+
+乐鑫 ESP-SR 为 ESP32-S3 提供全双工 AEC 模式，建议首轮测试 `AEC_MODE_FD_LOW_COST`，再根据残余回声和近端语音损伤评估高性能模式。AEC 运行采样率为 16 kHz；AFE 的双麦克风 + 播放参考四通道示例格式为 `MMNR`，通道交错排列。真实 ES7210 slot 映射必须另行核实，不能把示例格式当成硬件引脚定义。
+
+### 6.4 备选策略
+
+若 MSM381A3729H9BPC 采购困难，或样品无法满足灵敏度/频响要求，再从敏芯微等厂商筛选其他**模拟输出、全向、匹配性好的 MEMS**。替代型号必须重新审查供电、输出偏置、输出阻抗、封装、声孔方向、频响、SNR、PSRR 和 ES7210 输入网络，不能仅按 SNR 数字直接替换。
 
 ## 7. MAX98357A 与扬声器是否需要换
 
@@ -256,7 +283,7 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 | 音频 ADC | ES7210 | 推荐方向，待数据手册与电路审查 |
 | 音频 Codec / DAC | ES8311 | 推荐方向，待时钟与接口审查 |
 | 功放 | NS4150 系列，优先参考 Korvo-2 具体电路 | 型号/外围待核对 |
-| 麦克风 | 同型号模拟 MEMS × 2 | 型号未选 |
+| 麦克风 | MSM381A3729H9BPC × 2 | 首板优先候选；样品、供货和声学表现待核验 |
 | AEC 参考 | ES8311 DAC 输出回采至 ES7210 额外 ADC 通道 | 首选设计方向，待电路审查和实测 |
 | 扬声器 | 4 Ω / 3 W 作为第一轮测试规格 | 型号待试听 |
 | 电源 | USB-C 5 V 输入及板上多路稳压 | 方案未定 |
@@ -282,6 +309,10 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 - [ESP-IDF ESP32-S3 I2S 文档](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/peripherals/i2s.html)
 - [ESP-SR AFE 输入格式与 API](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)
 - [ESP32-S3-Korvo-2 V3.1 官方硬件说明](https://docs.espressif.com/projects/esp-board-manager/en/latest/references/boards/esp32_s3_korvo_2_3.html)
+- [乐鑫 ESP-SR 麦克风设计指南](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/audio_front_end/Espressif_Microphone_Design_Guidelines.html)
+- [ESP-SR ESP32-S3 AEC 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
+- [敏芯微 MSM381A3729H9BPC 产品页](https://www.memsensing.com/product/176.html)
+- [MSM381A3729H9BPC 数据手册（V1.1）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/memsensing/9B/12/MEMSensing-MSM381A3729H9BPC.pdf)
 - [INMP441 官方数据手册](https://invensense.tdk.com/wp-content/uploads/2015/02/INMP441.pdf)
 - [INMP441 TDK 产品状态](https://product.tdk.com/en/search/sw_piezo/mic/mems-mic/info?part_no=INMP441)
 - [MAX98357A 官方资料](https://www.analog.com/en/products/MAX98357A.html)
@@ -293,6 +324,7 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 - MAX98357A 输出路径的实际延迟和关断行为。
 - 软件参考在 48 kHz → 16 kHz 后能否稳定对齐。
 - MR 单麦克风 AEC 的双讲和不同音量表现。
-- MMR 双麦克风是否在目标外壳中显著优于 MR。
+- 双麦克风 + 参考的 AEC 在目标外壳中是否显著优于单麦克风 + 参考；
+- MSM381A3729H9BPC 是否满足乐鑫灵敏度、频响、PSRR 和阵列一致性建议。
 - 是否值得采用 ES7210/ES8311 硬件参考路径。
 - 最终扬声器、腔体和麦克风开孔设计。
