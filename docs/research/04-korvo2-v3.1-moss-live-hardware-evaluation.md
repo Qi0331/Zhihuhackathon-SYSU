@@ -31,14 +31,16 @@ Korvo-2 是一块包含 ESP32-S3 主控、双麦克风、ES7210 音频 ADC、ES8
 | 部件 | 数量 | 实际作用 |
 |---|---:|---|
 | ESP32-S3-WROOM-1 | 1 | 主控、Wi-Fi、音频任务、播放状态机 |
-| 板载麦克风 | 2 | 同步采集近端人声和扬声器回声 |
+| 板载麦克风 | 2 × MSM381A3729H9BPC | 模拟输出、全向、顶部声孔 MEMS；接入 ES7210 |
 | ES7210 | 1 | 四通道模拟音频采集 ADC，可接入双麦克风与 AEC 回声参考 |
 | ES8311 | 1 | 音频 Codec，提供单声道 DAC 等功能 |
 | NS4150 | 1 | 3 W 单声道 Class-D 扬声器功放 |
 | AEC 参考采集电路 | 1 组 | 将 DAC 或功放输出路径参考经 ES7210 采回 |
 | 供电、USB-UART、按键、扩展接口 | 若干 | 研发时供电、烧录、调试和扩展 |
 
-乐鑫官方注明：AEC 参考有两种兼容方案——ES8311 DAC 输出或 NS4150 功放输出；**DAC 输出是默认且推荐选项**，经 ES7210 的 ADC_MIC3P/ADC_MIC3N 采集。它不是“自动消回声芯片”，仍需 ESP-SR AEC 算法。
+乐鑫官方原理图的 AMICx2 电路使用两颗 MSM381A3729H9BPC 模拟 MEMS 麦克风，分别接入 ES7210 的麦克风输入通道。制造商数据手册标注其典型灵敏度 -38 dBV、SNR 65 dBA、PSRR 70 dB、AOP 123 dB SPL；这解释了为何它是自研板首板优先候选，但不代表无需做样品和频响验证。
+
+乐鑫官方注明：AEC 参考有两种兼容方案——ES8311 DAC 输出或 NS4150 功放输出；**DAC 输出是默认且推荐选项**，经 ES7210 的 ADC_MIC3P/ADC_MIC3N 采集。该电路只是提供回声参考，不是“自动消回声芯片”，仍需 ESP-SR AEC 算法。
 
 该板主控模组的实际 Flash/PSRAM 配置必须按采购实物版本核对，不应将现有 YD-ESP32-23 的 N16R8 参数直接写成 Korvo-2 的既定配置。
 
@@ -149,6 +151,10 @@ Korvo-2 **不会开箱自动拥有 MOSS-Live 的语义打断功能**。推荐的
 - [Korvo-2 V3.1 官方原理图](https://dl.espressif.com/dl/schematics/SCH_ESP32-S3-Korvo-2_V3.1.2_20240116.pdf)
 - [ESP-IDF ESP32-S3 I2S 官方文档](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/peripherals/i2s.html)
 - [ESP-SR AFE 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)
+- [乐鑫麦克风设计指南](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/audio_front_end/Espressif_Microphone_Design_Guidelines.html)
+- [ESP-SR ESP32-S3 AEC 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
+- [敏芯微 MSM381A3729H9BPC 产品页](https://www.memsensing.com/product/176.html)
+- [MSM381A3729H9BPC 数据手册（V1.1）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/memsensing/9B/12/MEMSensing-MSM381A3729H9BPC.pdf)
 - [MOSS-Live 官方实时接口](https://platform.moss.cn/docs/reference/moss-live/)
 - [MOSS-Live 模型能力说明](https://platform.moss.cn/docs/models/moss-live-1.0)
 
@@ -158,5 +164,5 @@ Korvo-2 **不会开箱自动拥有 MOSS-Live 的语义打断功能**。推荐的
 - **Korvo-2 定位**：官方参考设计和可选实体对照板，不是首选整板或默认采购项。
 - **自研板拟定音频拓扑**：双模拟 MEMS 麦克风 + ES7210 + ES8311 + NS4150 系列功放 + ES8311 DAC 输出回采 AEC。
 - **采样率设计**：初步按 48 kHz 设备侧音频时钟采集/播放，并将麦克风与参考通道同步重采样至 16 kHz AFE/上行；具体配置待数据手册审查和首板验证。
-- **尚未冻结**：主控模组完整订货号、麦克风型号、功放准确型号、回采外围、电源、时钟、GPIO、PCB 层叠和声学结构。
+- **尚未冻结**：主控模组完整订货号、麦克风最终型号（首板候选 MSM381A3729H9BPC × 2，尚待样品/供货/频响核验）、功放准确型号、回采外围、电源、时钟、GPIO、PCB 层叠和声学结构。
 - **本阶段**：先完成器件审查和设计讨论，不修改固件或部署系统；是否采购 Korvo-2 实体板另行决定。
