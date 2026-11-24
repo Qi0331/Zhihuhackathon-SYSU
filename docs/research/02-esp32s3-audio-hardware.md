@@ -170,7 +170,15 @@ Korvo-2 V3.1 官方原理图采用两颗 MSM381A3729H9BPC。该型号为顶部�
 - ESP-SR AEC 软件处理；
 - 合理的麦克风/扬声器布局和低失真播放链路。
 
-乐鑫 ESP-SR 为 ESP32-S3 提供全双工 AEC 模式。首轮建议使用直接 AEC API 的 `AEC_MODE_FD_LOW_COST`，配置两路麦克风、一路参考和 16 kHz 输入，再根据残余回声和近端语音损伤评估高性能模式。直接 AEC API 的多通道缓冲按通道分块排列；AFE 的 `MMNR` 则是四通道交错输入，两者不能混用。AFE 模式配置也不能默认等同于直接 AEC 的 FD 模式。
+乐鑫 ESP-SR 为 ESP32-S3 提供全双工 AEC 模式，官方一般建议从 `AEC_MODE_FD_LOW_COST` 开始。直接 AEC API 示例目前展示的是单麦克风配置；虽然配置结构包含 `mic_num`，小七双麦克风 FD 配置仍需在选定的 ESP-SR 版本中编译和实测。AFE 文档说明其 AEC 最多支持双麦克风，四通道示例格式 `MMNR` 按通道交错排列；直接 AEC API 则按通道分块排列，两者不能混用。真实 ES7210 slot 映射必须另行核实，不能把示例格式当成硬件引脚定义。
+
+### 6.6 ESP32-S3 资源基准与限制
+
+乐鑫中文版 AEC 文档给出的 ESP32-S3 @ 240 MHz 单通道基准：
+- FD_LOW_COST：内部 RAM 30.9 KB、PSRAM 90.0 KB、6.28 ms / 32 ms 帧、CPU 19.6%；
+- FD_HIGH_PERF：内部 RAM 20.3 KB、PSRAM 126.2 KB、8.08 ms / 32 ms 帧、CPU 25.3%。
+
+这组数据是单通道基准，不能按比例简单推算双麦克风资源。小七还要同时运行 Wi-Fi、WSS、播放和 DMA，必须实测完整负载。英文版 AEC 页面测试环境文字与中文版存在不一致，项目按 ESP32-S3 中文版数据作为参考。
 
 ## 7. MAX98357A 与扬声器是否需要换
 
@@ -312,7 +320,8 @@ AEC 效果往往更受麦克风/扬声器位置、外壳共振、声学隔离和
 - [ESP-SR AFE 输入格式与 API](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)
 - [ESP32-S3-Korvo-2 V3.1 官方硬件说明](https://docs.espressif.com/projects/esp-board-manager/en/latest/references/boards/esp32_s3_korvo_2_3.html)
 - [乐鑫 ESP-SR 麦克风设计指南](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/audio_front_end/Espressif_Microphone_Design_Guidelines.html)
-- [ESP-SR ESP32-S3 AEC 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
+- [ESP-SR ESP32-S3 AEC 官方文档（中文版）](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/acoustic_echo_cancellation/README.html)
+- [ESP-SR AEC API 头文件 esp_aec.h](https://github.com/espressif/esp-sr/blob/master/include/esp32s3/esp_aec.h)
 - [Everest Semiconductor ES7210 数据手册 Rev23.0（2024-05）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/everest-semi/7E/25/ES7210L.pdf)
 - [Syntiant SiSonic 模拟麦克风产品目录](https://www.syntiant.com/platform/sensors-and-microphones/mems/)
 - [SPK01A0LR5H-1（Raptor）数据手册 Rev B-1](https://static1.squarespace.com/static/6488b0b8150a045d2d112999/t/674f627e6bc4e37ca8bbdc72/1733255808364/Raptor_SPK01A0LR5H_datasheet_Rev%2BB-1_Syntiant.pdf)
