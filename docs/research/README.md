@@ -6,7 +6,7 @@
 |---|---|---|
 | 实时语音与工作控制 | [MOSS-Live 与 DSH 接入](01-moss-live-and-dsh-integration.md) | 协议历史快照、接入待验证 |
 | 硬件 | [ESP32-S3 选型](02-esp32s3-audio-hardware.md) / [Korvo-2 参考设计](04-korvo2-v3.1-moss-live-hardware-evaluation.md) | 候选硬件研究 |
-| 开源复用 | [小智与 dsh-moss-live 源码及功能差距](08-open-source-reuse-and-plugin-gaps.md) | 已审查关键源码，复用与联调待验证 |
+| 开源复用 | [小智与 dsh-moss-live 源码及功能差距](08-open-source-reuse-and-plugin-gaps.md) | 独立固件方案 B 已确认；版本演进、初步复用清单、接口候选；构建及联调待验证 |
 | 风险 | [当前技术风险](03-technical-risks.md) | 待研究事项，不是排期 |
 | 音频 | [音频验证方法](audio-test-reference.md) | 候选实验参考，不是验收承诺 |
 | 知乎 | [CLI 与 API](05-zhihu-s3-open-platform-api-inventory.md) / [原始资料索引](zhihu-platform/README.md) | 历史接口快照，实际调用待验证 |
