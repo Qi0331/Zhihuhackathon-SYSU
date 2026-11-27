@@ -30,7 +30,7 @@
 | 云端知识库及 PostgreSQL 等部署建议 | 个人数据服务本地部署；具体数据库、检索技术、MOSS 记忆协作待选 |
 | 早期云端工作组、开发顺序和 MVP 计划 | 其中架构相关职责与计划需按 V1.0 重新确认；不擅自改人员分配 |
 
-历史技术文档保留用于追溯和参考；文件中的旧架构或实现优先级不再是开发指令。原总览完整内容仍可通过 Git 历史（2026-11-24 版）查看。
+旧文档完整快照已移入 [历史归档](archive/README.md)，现行目录仅保留有效研究与待验证问题。旧架构与实现优先级不再是开发指令。
 
 ## 3. 仍有效的研究成果与约束
 
@@ -48,5 +48,5 @@
 - [产品架构 V1.0（含总体与业务交互 Mermaid 图）](PRODUCT_ARCHITECTURE_V1.0.md)
 - [自研音频板](hardware/01-esp32-s3-custom-audio-board.md)
 - [知识与主动记忆需求](requirements/01-personal-knowledge-and-proactive-memory.md)
-- [技术调研目录及有效性说明](research/README.md)
-- [团队协作规范（旧版分工待复核）](development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
+- [技术调研目录](research/README.md)
+- [团队协作规范（v0.2，人员分工待定）](development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)

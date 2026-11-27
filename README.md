@@ -25,10 +25,13 @@
 
 - [产品架构 V1.0：模块、边界、控制闭环与架构图](docs/PRODUCT_ARCHITECTURE_V1.0.md)
 - [现阶段总览与决策记录（含过期信息替代对照）](docs/PROJECT_STATUS_AND_DECISIONS.md)
-- [个人知识库与主动记忆需求（v0.5，附 V1.0 边界更新）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
-- [ESP32-S3 自研音频板方案（v0.1）](docs/hardware/01-esp32-s3-custom-audio-board.md)
-- [团队协作规范（旧版，架构相关分工待复核）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
-- [前期技术调研与有效性说明](docs/research/README.md)
+- [个人知识库与主动记忆需求（v0.6）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
+- [ESP32-S3 自研音频板方案（v0.2）](docs/hardware/01-esp32-s3-custom-audio-board.md)
+- [团队协作规范（v0.2，具体分工待定）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
+- [现行技术调研导航](docs/research/README.md)
+
+- [架构图导航](docs/architecture/README.md)
+- [历史归档（仅供追溯）](docs/archive/README.md)
 
 ## 当前硬件记录
 
@@ -40,4 +43,4 @@
 
 小七独立于 MuSSE（前校赛项目）、iWiki；小智仅作底层实现参考。不得将模型已生成、网络已发送、DMA 已提交与用户实际听到混为一谈。API 凭证与真实个人数据不得提交 Git、写入固件、前端源码或日志。
 
-历史调研保留证据和版本记录，与当前架构冲突时以 V1.0 为准。
+现行文档与历史归档分离；默认只阅读现行目录。历史完整快照位于 `docs/archive/pre-v1.0/`，与当前架构冲突时以 V1.0 为准。
