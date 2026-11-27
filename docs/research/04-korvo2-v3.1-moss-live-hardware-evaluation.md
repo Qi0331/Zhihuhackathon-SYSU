@@ -6,7 +6,7 @@
 > 当前硬件方向：ESP32-S3 自研音频 PCB；Korvo-2 V3.1 用于参考音频拓扑、原理图、PCB 布局及可选实体对照  
 > 使用场景：桌面近场 0.3–1 米；语音体验优先，兼顾设备体积
 
-系统部署遵循 [V1.0](../PRODUCT_ARCHITECTURE_V1.0.md)；设备连接本地电脑网关，再接入第三方 MOSS-Live。
+系统部署遵循 [V1.1](../PRODUCT_ARCHITECTURE_V1.1.md)；设备连接本地电脑网关，再接入第三方 MOSS-Live。
 
 ## 一、先说结论
 

@@ -102,7 +102,7 @@ AFE 输入数据必须按通道交错排列，官方示例使用 16 kHz、16-bit
 
 ### 5.2 小智源码中的可借鉴实现
 
-已核对小智 v2.5.2：
+已核对小智 v2.5.2。V1.1 明确选择性复用底层固件组件，详细复用边界见 [专项调研](08-open-source-reuse-and-plugin-gaps.md)：
 
 **bread-compact-wifi**
 - config.h 默认 AUDIO_I2S_METHOD_SIMPLEX。

@@ -5,7 +5,7 @@
 > 适用场景：桌面近场交互，目标距离约 0.3–1 米  
 > 状态：阶段性硬件方案建议；尚未冻结 BOM、原理图、PCB、器件封装或采购清单
 
-本方案适用于 [V1.0](../PRODUCT_ARCHITECTURE_V1.0.md) 的本地电脑部署；Voice Gateway 均指本地语音网关。
+本方案适用于 [V1.1](../PRODUCT_ARCHITECTURE_V1.1.md) 的本地电脑部署；Voice Gateway 均指本地语音网关。固件选择性复用小智 v2.5.2 底层音频组件，具体驱动、协议、播放同步和依赖许可见 [复用专项调研](../research/08-open-source-reuse-and-plugin-gaps.md)；本次不修改硬件候选 BOM。
 
 ## 1. 本次讨论结论
 

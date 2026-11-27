@@ -2,12 +2,13 @@
 
 小七是知乎黑客松全国赛独立实时语音 AI 硬件项目。通过全双工语音利用用户的听觉注意力，在不改变原有电脑工作方式的基础上，增加一个可并行监督和控制的智能体工作流。
 
-**当前唯一产品架构基线：[小七全国赛产品架构 V1.0（2026-11-27）](docs/PRODUCT_ARCHITECTURE_V1.0.md)。** 旧云端部署方案已被替代；以下为目标架构，不代表全部功能已实现。
+**当前唯一产品架构基线：[小七全国赛产品架构 V1.1（2026-11-27）](docs/PRODUCT_ARCHITECTURE_V1.1.md)。** 旧云端部署方案已被替代；以下为目标架构，不代表全部功能已实现。
 
 ## 核心体验
 
 - 通过统一语音助手创建或接管一个 DSH 工作会话，任务运行中主动接收关键进展。
-- 支持语音追问、过程引导、任务取消；同时保留电脑端查看与手动操作。
+- 支持语音检索与切换会话、工作流交接摘要、追问、过程引导和精准取消；同时保留电脑端查看与手动操作。
+- 简要/详细双汇报模式仅通过重要性筛选改变主动汇报频率，支持语音切换；不改变单次汇报详略。语音结束后工作继续，符合策略的关键事件可触发主动汇报。
 - 可自然聊天、查询个人资料与长期记忆；只有小七当前绑定的工作会话获得额外知识和记忆工具权限。
 - 知乎 CLI / Skill 作为 DSH 的外部工作工具。全国赛只适配 DSH；其他 Agent 与商业化愿景留待后续。
 
@@ -23,12 +24,13 @@
 
 ## 项目资料入口
 
-- [产品架构 V1.0：模块、边界、控制闭环与架构图](docs/PRODUCT_ARCHITECTURE_V1.0.md)
+- [产品架构 V1.1：模块、边界、控制闭环与架构图](docs/PRODUCT_ARCHITECTURE_V1.1.md)
 - [现阶段总览与决策记录（含过期信息替代对照）](docs/PROJECT_STATUS_AND_DECISIONS.md)
 - [个人知识库与主动记忆需求（v0.6）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
 - [ESP32-S3 自研音频板方案（v0.2）](docs/hardware/01-esp32-s3-custom-audio-board.md)
-- [团队协作规范（v0.2，具体分工待定）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
+- [团队协作规范（v0.3，具体分工待定）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
 - [现行技术调研导航](docs/research/README.md)
+- [开源复用与社区插件功能差距](docs/research/08-open-source-reuse-and-plugin-gaps.md)
 
 - [架构图导航](docs/architecture/README.md)
 - [历史归档（仅供追溯）](docs/archive/README.md)
@@ -41,6 +43,6 @@
 
 产品层架构已确认；MOSS/DSH 联调、会话接管、关键事件汇报、全双工及 AEC、知乎实际调用、会话级知识权限等仍待验证。现有仓库文档及候选设计不是交付完成证明。
 
-小七独立于 MuSSE（前校赛项目）、iWiki；小智仅作底层实现参考。不得将模型已生成、网络已发送、DMA 已提交与用户实际听到混为一谈。API 凭证与真实个人数据不得提交 Git、写入固件、前端源码或日志。
+小七独立于 MuSSE（前校赛项目）、iWiki；选择性复用小智底层固件，并以 dsh-moss-live 社区插件为 MOSS/DSH 接入改造基础；不继承原业务架构。具体复用范围、许可与实机联调待验证。不得将模型已生成、网络已发送、DMA 已提交与用户实际听到混为一谈。API 凭证与真实个人数据不得提交 Git、写入固件、前端源码或日志。
 
-现行文档与历史归档分离；默认只阅读现行目录。历史完整快照位于 `docs/archive/pre-v1.0/`，与当前架构冲突时以 V1.0 为准。
+现行文档与历史归档分离；默认只阅读现行目录。旧版完整快照及 V1.0 架构位于 `docs/archive/`，与当前架构冲突时以 V1.1 为准。
