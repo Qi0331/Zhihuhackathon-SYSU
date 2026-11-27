@@ -1,85 +1,43 @@
-# 小七（Qi）实时语音 AI 硬件系统
+# 小七（Qi）｜N+1 工作流控制
 
-小七是知乎黑客松全国赛中的独立实时语音 AI 硬件项目。当前目标是以 MOSS-Live 为首选实时语音引擎，以 ESP32-S3 为设备终端，以云端服务作为语音会话、设备连接和业务能力的中枢。
+小七是知乎黑客松全国赛独立实时语音 AI 硬件项目。通过全双工语音利用用户的听觉注意力，在不改变原有电脑工作方式的基础上，增加一个可并行监督和控制的智能体工作流。
 
-项目重点不是普通语音问答，而是自然实时交互：全双工采集与播放、原生语义打断、准确的音频播放进度管理，以及可持续扩展的个人知识库和长期记忆。
+**当前唯一产品架构基线：[小七全国赛产品架构 V1.0（2026-11-27）](docs/PRODUCT_ARCHITECTURE_V1.0.md)。** 旧云端部署方案已被替代；以下为目标架构，不代表全部功能已实现。
+
+## 核心体验
+
+- 通过统一语音助手创建或接管一个 DSH 工作会话，任务运行中主动接收关键进展。
+- 支持语音追问、过程引导、任务取消；同时保留电脑端查看与手动操作。
+- 可自然聊天、查询个人资料与长期记忆；只有小七当前绑定的工作会话获得额外知识和记忆工具权限。
+- 知乎 CLI / Skill 作为 DSH 的外部工作工具。全国赛只适配 DSH；其他 Agent 与商业化愿景留待后续。
+
+## 部署与组成
+
+| 部署区域 | 模块 |
+|---|---|
+| 实体设备 | ESP32-S3、双麦克风、音频处理/AEC、功放、扬声器、屏幕 |
+| 用户本地电脑 | 连接管理前端、本地语音网关、自研 DSH 插件、DSH、知乎 CLI、个人知识库、Qi Mem |
+| 第三方云端 | MOSS-Live、DeepSeek API、知乎开放平台 |
+
+不额外部署自研云端服务器；运行依赖本地电脑及外部服务网络连接。硬件协议、进程组织、事件判断算法、MOSS 记忆协作均待验证。
 
 ## 项目资料入口
 
-- [项目现阶段总览与决策记录](docs/PROJECT_STATUS_AND_DECISIONS.md)
-- [团队协作与开发规范（v0.1）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
-- [个人知识库与主动记忆需求文档（讨论稿 v0.5）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
-- [ESP32-S3 自研音频板方案讨论稿（v0.1）](docs/hardware/01-esp32-s3-custom-audio-board.md)
-- [前期技术调研总览](docs/research/README.md)
-
-## 技术调研
-
-- [01 MOSS-Live 与云端实时语音架构](docs/research/01-moss-live-and-cloud-architecture.md)
-- [02 ESP32-S3 音频与硬件选型评估](docs/research/02-esp32s3-audio-hardware.md)
-- [03 MVP、风险与分阶段验收计划](docs/research/03-mvp-validation-and-risks.md)
-- [04 Korvo-2 V3.1 介绍与 MOSS-Live 适配分析](docs/research/04-korvo2-v3.1-moss-live-hardware-evaluation.md)
-- [05 知乎 S3 开放能力与 API 接入调研](docs/research/05-zhihu-s3-open-platform-api-inventory.md)
-- [06 小七知识库与长期记忆架构建议](docs/research/06-knowledge-base-and-personal-memory-architecture.md)
-- [07 Meta Muse 与开源个人 Agent 项目调研](docs/research/07-meta-muse-and-open-source-agent-references.md)
-- [知乎开放平台资料索引与来源摘录](docs/research/zhihu-platform/README.md)
-
-## 当前阶段
-
-**阶段：产品需求讨论、技术调研、架构论证与硬件方案准备。**
-
-目前只维护需求、调研、架构建议和硬件设计基线，尚未进入正式固件或云端服务开发。所有硬件和技术建议均为阶段性结论，需经原理图审查和实机测试后才能冻结。
-
-## 当前阶段性方向
-
-1. MOSS-Live 1.0 是首选实时语音引擎；优先验证原生实时交互、语义打断和播放回执。
-2. 设备通过 WSS 只连接小七自己的 Voice Gateway；MOSS API Key 和知乎凭证只保存在云端。
-3. 当前优先推进 ESP32-S3 自研音频 PCB；Korvo-2 V3.1 作为重要参考设计和可选对照平台，尚未冻结最终硬件。
-4. 自研板拟采用 ESP32-S3 模组 + ES7210 + ES8311 + NS4150 系列功放 + 双模拟 MEMS 麦克风，并参考 Korvo-2 的 DAC 回采 AEC 路径。
-5. 目标场景为桌面近场 0.3–1 米；硬件具备全双工/AEC 的设计基础不代表实际效果已经验证。
-6. 当前不考虑 ESP32-P4；是否需要更高性能主控以后只根据实测瓶颈重新评估。
-7. 云端建议设置长期运行的 Voice Gateway；MVP 采用模块化单体，不急于拆微服务。
-8. 小智 v2.2.4 / v2.5.2 仅作为底层音频、AEC/AFE、编解码和驱动参考，不继承其整体业务架构。
-9. 知乎 API 作为外部知识来源按需使用；凭证只保存在云端。
-10. 个人资料第一版只支持用户主动上传；长期记忆需要主动发现候选信息并适时询问用户。具体需求见需求文档。
+- [产品架构 V1.0：模块、边界、控制闭环与架构图](docs/PRODUCT_ARCHITECTURE_V1.0.md)
+- [现阶段总览与决策记录（含过期信息替代对照）](docs/PROJECT_STATUS_AND_DECISIONS.md)
+- [个人知识库与主动记忆需求（v0.5，附 V1.0 边界更新）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
+- [ESP32-S3 自研音频板方案（v0.1）](docs/hardware/01-esp32-s3-custom-audio-board.md)
+- [团队协作规范（旧版，架构相关分工待复核）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
+- [前期技术调研与有效性说明](docs/research/README.md)
 
 ## 当前硬件记录
 
-**当前拟推进的自研板方向（方案讨论中，未冻结）：**
-- ESP32-S3-WROOM-1-N16R8 作为主控模组候选，具体订货号与存储配置待核对。
-- ES7210 多通道音频 ADC。
-- ES8311 音频 Codec / DAC。
-- NS4150 系列扬声器功放，优先参考 Korvo-2 V3.1 的具体设计。
-- 两颗匹配的模拟 MEMS 麦克风。
-- 4 Ω / 3 W 扬声器作为第一轮测试规格，型号待试听。
-- ES8311 DAC 输出回采作为首选 AEC 参考路径，外围网络按官方参考电路审查。
+优先自研 ESP32-S3 音频 PCB；Korvo-2 V3.1 是参考和可选对照，不是默认采购项；不考虑 ESP32-P4。候选 ESP32-S3-WROOM-1-N16R8、ES7210、ES8311、NS4150 系列、双模拟 MEMS 麦克风、DAC 回采 AEC、4 Ω / 3 W 扬声器。具体器件、BOM、PCB、屏幕和声学设计需审查及实测。旧 YD-ESP32-23 单麦克风方案保留作为对照。
 
-**参考平台：**
-- ESP32-S3-Korvo-2 V3.1，作为音频拓扑、原理图和 PCB 布局参考；是否采购实体板尚未确认。
+## 项目状态及边界
 
-**已有旧硬件/对照平台：**
-- YD-ESP32-23 2022-V1.3；
-- ESP32-S3-N16R8，16 MB Flash、8 MB PSRAM；
-- INMP441 麦克风、MAX98357A 功放、8 Ω / 3 W 扬声器；
-- 0.91 英寸 SSD1306 OLED、3 个轻触按键、16×16 LED 点阵。
+产品层架构已确认；MOSS/DSH 联调、会话接管、关键事件汇报、全双工及 AEC、知乎实际调用、会话级知识权限等仍待验证。现有仓库文档及候选设计不是交付完成证明。
 
-旧硬件保留作对照，不代表当前自研板主线。现有资料中的 GPIO 接线仍需按实物原理图复核。
+小七独立于 MuSSE、iWiki；小智仅作底层实现参考。不得将模型已生成、网络已发送、DMA 已提交与用户实际听到混为一谈。API 凭证与真实个人数据不得提交 Git、写入固件、前端源码或日志。
 
-## 项目边界
-
-- 小七是独立项目，不依赖 MuSSE、iWiki 或其他既有个人知识库系统。
-- 正式运行不依赖 Windows 本地服务。
-- 不把 MOSS API Key 或知乎密钥写入固件、前端或 Git。
-- 不直接复制小智的服务端协议或 Application 状态机。
-- 不把“模型已生成、云端已发送、DMA 已提交”和“用户实际听到”视为同一个播放状态。
-- 不在当前阶段擅自初始化正式固件工程、部署云端服务或宣称硬件验证完成。
-
-## 证据与状态说明
-
-文档使用以下区分：
-
-- **官方已确认：** 有当前官方文档、芯片数据手册或指定版本源码直接支持。
-- **阶段性建议：** 根据已知能力提出的推荐，尚未在小七实机验证。
-- **待验证：** 需要通过真实硬件、网络、API 或用户测试确认。
-- **未冻结：** 尚未做最终产品或技术决策。
-
-所有 API 凭证、个人数据和真实用户资料均不得提交到仓库。
+历史调研保留证据和版本记录，与当前架构冲突时以 V1.0 为准。
