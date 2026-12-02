@@ -1,3 +1,4 @@
+import type { PlaybackReceipt } from './playback.js';
 import { MossHandshake } from './handshake.js';
 import { mossConfig, parseServerEvent, readAudioContext, type AttachOptions, type Fields, type ServerEvent } from './protocol.js';
 
@@ -103,6 +104,10 @@ export class MossClient {
     const socket = this.openSocket();
     if (socket.bufferedAmount + pcm.byteLength > this.maxBuffered) throw new Error('MOSS audio backpressure');
     socket.send(new Uint8Array(pcm));
+  }
+  sendPlaybackReceipt(receipt: PlaybackReceipt): void {
+    if (this.phase !== 'ready') throw new Error('MOSS client not ready');
+    this.sendJson(receipt);
   }
   private openSocket(): WebSocket {
     if (!this.socket || this.socket.readyState !== 1) throw new Error('MOSS socket not open');

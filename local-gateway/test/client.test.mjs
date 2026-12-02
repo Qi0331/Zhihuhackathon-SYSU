@@ -76,3 +76,16 @@ test('native client sends authorization header to local upgrade endpoint', async
     assert.equal(authorization, 'Bearer fake-only');
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+test('playback receipts are sent only after ready and do not disable input', async () => {
+  const { client, socket, ready } = setup();
+  const receipt = { action: 'playback.stopped', run_id: 'r', turn_id: 't', played_audio_ms: 25 };
+  assert.throws(() => client.sendPlaybackReceipt(receipt), /not ready/);
+  socket.open(); socket.message(attached); await ready;
+  client.setMicrophone(true);
+  client.sendPlaybackReceipt(receipt);
+  assert.deepEqual(JSON.parse(socket.sent[2]), receipt);
+  client.sendAudio(Uint8Array.of(1, 2));
+  assert.deepEqual([...socket.sent[3]], [1, 2]);
+  client.close();
+  assert.throws(() => client.sendPlaybackReceipt(receipt), /not ready/);
+});
