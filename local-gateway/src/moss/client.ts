@@ -1,0 +1,127 @@
+import { MossHandshake } from './handshake.js';
+import { mossConfig, parseServerEvent, readAudioContext, type AttachOptions, type Fields, type ServerEvent } from './protocol.js';
+
+export type AudioContext = ReturnType<typeof readAudioContext>;
+export type SocketFactory = (url: string, headers: Record<string, string>) => WebSocket;
+export type ClientOptions = {
+  attach?: AttachOptions;
+  configuration?: Fields;
+  timeoutMs?: number;
+  maxBufferedBytes?: number;
+  onEvent?: (event: ServerEvent) => void;
+  onAudio?: (context: AudioContext, pcm: Uint8Array) => void;
+  onEnd?: (reason: string) => void;
+};
+
+// Node's Undici-backed client accepts handshake headers; DOM types omit this extension.
+export const nodeSocket: SocketFactory = (url, headers) => {
+  const Constructor = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket;
+  return new Constructor(url, { headers });
+};
+
+// Single-use connection; callers own capture, playback and reconnect policy.
+export class MossClient {
+  private socket?: WebSocket;
+  private handshake = new MossHandshake();
+  private phase: 'idle' | 'connecting' | 'ready' | 'closed' = 'idle';
+  private micEnabled = false;
+  private pendingAudio?: AudioContext;
+  private timer?: ReturnType<typeof setTimeout>;
+  private resolve?: () => void;
+  private reject?: (error: Error) => void;
+  private readonly timeout: number;
+  private readonly maxBuffered: number;
+  constructor(private readonly options: ClientOptions = {}, private readonly factory = nodeSocket) {
+    this.timeout = options.timeoutMs ?? 15000;
+    this.maxBuffered = options.maxBufferedBytes ?? 32000;
+    if (!Number.isFinite(this.timeout) || this.timeout <= 0 || !Number.isSafeInteger(this.maxBuffered) || this.maxBuffered <= 0) throw new Error('Invalid client limits');
+  }
+  get state() { return this.phase; }
+  get session() { return this.handshake.session; }
+
+  connect(env: Record<string, string | undefined>): Promise<void> {
+    if (this.phase !== 'idle') return Promise.reject(new Error('Client is single-use'));
+    return new Promise((resolve, reject) => {
+      this.resolve = resolve;
+      this.reject = reject;
+      this.phase = 'connecting';
+      try {
+        const config = mossConfig(env);
+        const socket = this.factory(config.url, config.headers);
+        this.socket = socket;
+        socket.binaryType = 'arraybuffer';
+        this.timer = setTimeout(() => this.finish('MOSS initialization timeout'), this.timeout);
+        socket.addEventListener('open', () => {
+          if (this.phase === 'closed') { this.closeSocket(); return; }
+          try { this.sendJson(this.handshake.start(this.options.attach, this.options.configuration)); }
+          catch { this.finish('MOSS attach failed'); }
+        });
+        socket.addEventListener('message', (message) => {
+          if (this.phase === 'closed') return;
+          try { this.receive(message.data); } catch { this.finish('MOSS protocol or consumer failure'); }
+        });
+        socket.addEventListener('error', () => this.finish('MOSS transport error'));
+        socket.addEventListener('close', (event) => this.finish(`MOSS transport closed (${event.code})`));
+      } catch { this.finish('MOSS connection initialization failed'); }
+    });
+  }
+
+  private receive(data: unknown): void {
+    if (typeof data === 'string') {
+      const event = parseServerEvent(data);
+      if (this.phase === 'connecting') {
+        if (event.action === 'error') throw new Error('Initialization rejected');
+        const request = this.handshake.accept(event);
+        if (request) this.sendJson(request);
+        if (this.handshake.state === 'ready') {
+          this.phase = 'ready';
+          clearTimeout(this.timer);
+          this.resolve?.(); this.resolve = undefined; this.reject = undefined;
+        }
+      }
+      if (event.action === 'response.audio.context') {
+        if (this.phase !== 'ready' || this.pendingAudio) throw new Error('Unexpected audio context');
+        this.pendingAudio = readAudioContext(event);
+      }
+      this.options.onEvent?.(event);
+    } else {
+      if (!(data instanceof ArrayBuffer) || this.phase !== 'ready' || !this.pendingAudio || !data.byteLength || data.byteLength % 2) throw new Error('Invalid PCM frame');
+      const context = this.pendingAudio;
+      this.pendingAudio = undefined;
+      this.options.onAudio?.(context, new Uint8Array(data));
+    }
+  }
+
+  setMicrophone(enabled: boolean): void {
+    if (this.phase !== 'ready') throw new Error('MOSS client not ready');
+    this.sendJson(this.handshake.micState(enabled));
+    this.micEnabled = enabled;
+  }
+  sendAudio(pcm: Uint8Array): void {
+    if (this.phase !== 'ready' || !this.micEnabled) throw new Error('Microphone disabled');
+    if (!pcm.byteLength || pcm.byteLength % 2) throw new Error('Invalid PCM frame');
+    const socket = this.openSocket();
+    if (socket.bufferedAmount + pcm.byteLength > this.maxBuffered) throw new Error('MOSS audio backpressure');
+    socket.send(new Uint8Array(pcm));
+  }
+  private openSocket(): WebSocket {
+    if (!this.socket || this.socket.readyState !== 1) throw new Error('MOSS socket not open');
+    return this.socket;
+  }
+  private sendJson(fields: Fields): void { this.openSocket().send(JSON.stringify(fields)); }
+  close(): void { this.finish('Client closed'); }
+  private closeSocket(): void {
+    try { if (this.socket && this.socket.readyState < 2) this.socket.close(); } catch { /* best effort */ }
+  }
+  private finish(reason: string): void {
+    if (this.phase === 'closed') return;
+    this.phase = 'closed';
+    this.micEnabled = false;
+    this.pendingAudio = undefined;
+    this.handshake.close();
+    clearTimeout(this.timer);
+    this.reject?.(new Error(reason)); this.reject = undefined; this.resolve = undefined;
+    this.closeSocket();
+    try { this.options.onEnd?.(reason); } catch { /* terminal callback cannot reopen client */ }
+  }
+}
