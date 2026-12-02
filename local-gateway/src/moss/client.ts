@@ -115,6 +115,20 @@ export class MossClient {
   }
   private sendJson(fields: Fields): void { this.openSocket().send(JSON.stringify(fields)); }
   close(): void { this.finish('Client closed'); }
+  // A logical close is not proof the old WebSocket has disconnected.
+  waitForTransportClosed(timeoutMs: number): Promise<void> {
+    const socket = this.socket;
+    if (!socket || socket.readyState === 3) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const closed = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(() => {
+        socket.removeEventListener('close', closed);
+        reject(new Error('MOSS transport close timeout'));
+      }, timeoutMs);
+      socket.addEventListener('close', closed, { once: true });
+      if (socket.readyState === 3) { socket.removeEventListener('close', closed); closed(); }
+    });
+  }
   private closeSocket(): void {
     try { if (this.socket && this.socket.readyState < 2) this.socket.close(); } catch { /* best effort */ }
   }

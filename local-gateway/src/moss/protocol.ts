@@ -23,7 +23,7 @@ export function mossUrl(model = DEFAULT_MODEL, user?: string): string {
 export function mossConfig(env: Record<string, string | undefined>) {
   const apiKey = requiredString(env.MOSS_API_KEY, 'MOSS_API_KEY').trim();
   if (/\s/.test(apiKey)) throw new Error('Invalid MOSS_API_KEY');
-  return { url: mossUrl(env.MOSS_MODEL?.trim() || DEFAULT_MODEL), headers: { Authorization: `Bearer ${apiKey}` } };
+  return { url: mossUrl(env.MOSS_MODEL?.trim() || DEFAULT_MODEL, env.MOSS_USER), headers: { Authorization: `Bearer ${apiKey}` } };
 }
 
 export function attachSession(options: AttachOptions = {}): Fields {
