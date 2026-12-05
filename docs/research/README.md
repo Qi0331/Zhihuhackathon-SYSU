@@ -3,8 +3,8 @@
 > 2026-12-05｜当前有效产品边界以 [产品架构 V1.1](../PRODUCT_ARCHITECTURE_V1.1.md) 为准。接口与技术栈未经验证不冻结。
 
 | 方向 | 文档 | 状态 |
-| 产品介绍 | [项目介绍 V2.0](../PRODUCT_INTRODUCTION_V2.md) | 产品展示材料；V1.1 仍为技术架构基线 |
 |---|---|---|
+| 产品介绍 | [项目介绍 V2.0](../PRODUCT_INTRODUCTION_V2.md) | 产品展示材料；V1.1 仍为技术架构基线 |
 | 实时语音与工作控制 | [MOSS-Live 与 DSH 接入](01-moss-live-and-dsh-integration.md) | 协议历史快照、接入待验证 |
 | 硬件 | [ESP32-S3 选型](02-esp32s3-audio-hardware.md) / [Korvo-2 参考设计](04-korvo2-v3.1-moss-live-hardware-evaluation.md) | 候选硬件研究 |
 | 开源复用 | [小智与 dsh-moss-live 源码及功能差距](08-open-source-reuse-and-plugin-gaps.md) | 独立固件方案 B 已确认；版本演进、初步复用清单、接口候选；构建及联调待验证 |

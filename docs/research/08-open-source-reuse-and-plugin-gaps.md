@@ -7,12 +7,13 @@
 | 项目 | 审查版本 | 用途 |
 |---|---|---|
 | [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32/tree/v2.5.2) | v2.5.2（已审查，历史对照）；[v2.6.0](https://github.com/78/xiaozhi-esp32/tree/v2.6.0)（优先研究，未冻结）；v2.5.2 [LICENSE](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/LICENSE) 为 MIT | ESP32 固件底层组件 |
-| [dsh-moss-live 历史审查版](https://github.com/HudsonHuang/dsh-moss-live/tree/f967e00365ec8b83f6bc8cef1b223c317c5edab3) | f967e00365ec8b83f6bc8cef1b223c317c5edab3（旧版行为对照） | MOSS/DSH 接入历史证据 |\n| [dsh-moss-live 当前上游](https://github.com/HudsonHuang/dsh-moss-live/tree/7b105402db0c62920022169b9f3c57216507015d) | package 0.1.5；main commit 7b105402db0c62920022169b9f3c57216507015d（2026-12-03） | 当前 DSH 插件与任务执行行为参考；MIT，需保留许可 |
+| [dsh-moss-live 历史审查版](https://github.com/HudsonHuang/dsh-moss-live/tree/f967e00365ec8b83f6bc8cef1b223c317c5edab3) | f967e00365ec8b83f6bc8cef1b223c317c5edab3（旧版行为对照） | MOSS/DSH 接入历史证据 |
+| [dsh-moss-live 当前上游](https://github.com/HudsonHuang/dsh-moss-live/tree/7b105402db0c62920022169b9f3c57216507015d) | package 0.1.5；main commit 7b105402db0c62920022169b9f3c57216507015d（2026-12-03） | 当前 DSH 插件与任务执行行为参考；MIT，需保留许可 |
 | MOSS-Live 官方 SDK | 社区插件 package.json 使用 @mossai/mosslive 0.1.0；实际采用版本待定 | 实时接口、工具及委派协议 |
 
 MIT 允许在遵守版权与许可声明条件下复用；第三方依赖、语音模型、资源文件及其他资产须分别检查。所列版本是调研证据，不是冻结依赖。
 
-## 2. 社区插件现有机制（源码所示）
+## 2. 历史审查版本的社区插件机制（f967e... 源码所示）
 
 - [index.js L213–257](https://github.com/HudsonHuang/dsh-moss-live/blob/f967e00365ec8b83f6bc8cef1b223c317c5edab3/index.js#L213-L257)：优先在绑定父会话下通过 subagents.startActivation 为每条语音工作任务创建独立子智能体，获取结果并在取消时尝试中断子智能体。
 - [index.js L259–315](https://github.com/HudsonHuang/dsh-moss-live/blob/f967e00365ec8b83f6bc8cef1b223c317c5edab3/index.js#L259-L315)：子智能体不可用或出错时向绑定会话 sessionController.prompt 以 queue 模式提交，并等待结果；并非只支持子智能体。等待 input-required 时提示用户在 DSH 处理。
