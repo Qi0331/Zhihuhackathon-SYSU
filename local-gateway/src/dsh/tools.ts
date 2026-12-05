@@ -62,7 +62,23 @@ export function createDshTools(client: Client, authorize: Permission) {
         entry = { fingerprint, op, result: op.send(context.signal) };
         effects.set(context.callId, entry);
       }
-      return output(await entry.result, true, select);
+      const result = await entry.result;
+      const answer = output(result, true, select);
+      if (name !== 'qi_bind_session' || result.kind !== 'success' || !record(result.data)) return answer;
+      const session = args.session_id as string;
+      if (result.data.session_id !== session) return { ok: false, code: 'BINDING_RESPONSE_MISMATCH' };
+      if (await authorize('qi_handover_summary', { session_id: session }, context) !== true || context.signal.aborted) {
+        return { ...answer, handover: 'SUMMARY_UNAVAILABLE' };
+      }
+      const summary = await client.handoverSummary(session).send(context.signal);
+      const current = await client.getBinding().send(context.signal);
+      if (current.kind !== 'success' || !record(current.data) || current.data.session_id !== session ||
+          current.data.binding_version !== result.data.binding_version) return { ...answer, handover: 'BINDING_CHANGED_OR_UNKNOWN' };
+      if (summary.kind !== 'success' || !record(summary.data) || summary.data.session_id !== session) {
+        return { ...answer, handover: 'SUMMARY_UNAVAILABLE' };
+      }
+      return { ...answer, handover: project(summary.data, ['goal', 'generated_at'],
+        ['completed', 'in_progress', 'remaining', 'pending_decisions', 'unknowns']) };
     });
   }
   const pick = (...fields: string[]): Projection => data => project(data, fields);
