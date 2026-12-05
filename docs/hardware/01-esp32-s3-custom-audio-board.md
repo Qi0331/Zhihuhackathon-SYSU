@@ -78,6 +78,10 @@ ES7210 是多通道音频 ADC。以下是双麦候选的逻辑输入示例，单
 
 若采用双麦，两颗麦克风应尽量采用同型号、同批次并保持机械布局对称。麦克风间距、朝向、声孔和与扬声器的距离不能只凭一个固定数字决定，应结合外壳尺寸、声学测试和 AFE/BSS 效果确定。
 
+#### 候选器件与样品验证
+
+SPK01A0LR5H-1（Syntiant Raptor）列入首板模拟麦克风候选。评估单麦 MR 和双麦 MMR 时可使用同一型号；双麦对照使用同批次样品。底部声孔、密封、实际语音幅度和 ES7210 的输入负载需要样品验证。Korvo-2 原配 MSM381A3729H9BPC 可作对照。器件比较、双麦间距与开孔记录见[原始候选评估](https://github.com/Qi0331/Zhihuhackathon-SYSU/blob/ce074c584059c5af04008a0190cb45030fba6bd6/docs/hardware/01-esp32-s3-custom-audio-board.md)。
+
 ### 3.3 ES8311、功放与扬声器
 
 ES8311 负责播放侧音频 Codec / DAC 路径；NS4150 负责扬声器功率放大。第一版建议优先参考 Korvo-2 的 ES8311 + NS4150 组合及其外围电路。
@@ -107,7 +111,32 @@ Korvo-2 资料还列出从功放输出取得参考的方案。自研板可以考
 
 第一版不要求同时启用两种参考路径。建议以 DAC 回采为主，功放回采只作为经审查后的实验选项。
 
-### 4.3 AEC 不等于硬件自动消回声
+### 4.3 ESP-SR 软件 AEC：官方提供全双工模式
+
+乐鑫为 ESP32-S3 提供 ESP-SR AEC 算法，不需要另找一颗“硬件 AEC 芯片”。官方文档区分 SR、FD 和 VOIP 三类模式：
+
+- SR：偏语音识别场景，线性滤波；
+- FD：全双工对话场景，包含线性滤波与非线性处理；
+- VOIP：传统语音通话场景。
+
+小七目标是扬声器播放期间持续收音并支持插话，**首轮软件验证优先使用直接 AEC API 的 `AEC_MODE_FD_LOW_COST`**。这是乐鑫文档给出的全双工低成本模式起点；若残余回声不满足目标，再测 `AEC_MODE_FD_HIGH_PERF`。FD 模式按 16 kHz 工作，不能把 48 kHz 原始音频直接送入 AEC。
+
+第一轮建议在所选 ESP-SR 版本中核实并测试如下配置：`mic_num=2`、`ref_num=1`、`out_num=1`、`sample_rate=16000`、`mode=AEC_MODE_FD_LOW_COST`。注意乐鑫公开的直接 AEC API 示例使用 `mic_num=1`；双麦克风配置虽然有对应配置字段，但不能视为官方示例已验证。帧长度应通过该版本的 AEC API 获取，不在文档中写死。双麦克风 FD 配置是否满足 ESP32-S3 的实时负载，必须编译并实测。
+
+**两种软件接口的数据排列不能混淆：**
+
+1. 直接 AEC API（`esp_aec.h`）：麦克风和参考信号按 API 定义分别传入；多通道麦克风缓冲区采用按通道分块/平面排列（先一整帧 MIC1，再一整帧 MIC2），不是 AFE 的 MMNR 交错格式。
+2. AFE 框架：可集成 AEC、噪声抑制（NS）、VAD 和 WakeNet。ESP-SR AFE 文档的四通道示例 `MMNR` 表示两路麦克风、一路未使用通道和一路播放参考，输入数据按通道交错排列，格式为 16 kHz、16-bit 有符号 PCM。
+
+**MMNR 是 AFE 音频帧的通道组织方式，不等于 ES7210 硬件引脚顺序，也不能直接作为直接 AEC API 的输入排列。** 必须先根据真实 TDM/I2S slot 映射，再按所选软件 API 的要求重排数据。
+
+如果后续需要 AFE 的 NS/VAD/WakeNet，再单独验证该 ESP32-S3 版本的 AFE 配置；不能假设 AFE 的 `AFE_MODE_HIGH_PERF` 与直接 AEC API 的 `AEC_MODE_FD_LOW_COST` 是同一种模式或可以互换。
+
+乐鑫当前中文版 AEC 文档明确给出 ESP32-S3 @ 240 MHz 的测试环境。其 FD_LOW_COST 单通道基准为内部 RAM 30.9 KB、PSRAM 90.0 KB、每帧耗时 6.28 ms / 32 ms、CPU 占用 19.6%；FD_HIGH_PERF 单通道基准为内部 RAM 20.3 KB、PSRAM 126.2 KB、每帧耗时 8.08 ms / 32 ms、CPU 占用 25.3%。这些是单通道基准，不是双麦克风配置数据；双麦克风、Wi-Fi、WSS 和播放同时运行时必须在目标 ESP32-S3 模组上重新测 CPU、内部 RAM、PSRAM、任务栈和帧处理耗时。英文版页面的测试环境描述与中文版存在不一致，项目以 ESP32-S3 中文版数据作为参考。
+
+非线性处理强度也需要调试：更激进的抑制可能降低残余回声，但会损伤用户近端语音。首轮应同时比较正常和激进等级，不能只追求“回声越小越好”。
+
+### 4.4 AEC 不等于硬件自动消回声
 
 ES7210 只负责把参考信号采集进来，真正的回声估计和抵消由 ESP-SR AEC 软件完成。AEC 效果仍受以下因素影响：
 
@@ -196,6 +225,21 @@ OLED、更多按键、电池充电管理、摄像头、LCD、SD 卡等功能暂�
 
 电源芯片、各电源轨电压/电流、USB 数据路径、保护器件、连接器型号和完整 GPIO 分配均待原理图阶段确定。
 
+### 7.4 电源与 ES7210 输入负载约束
+
+ES7210 Rev23.0 数据手册（2024-05）有几条会直接影响麦克风前端的约束：
+
+- 48 kHz 属于单倍速模式；采样频率高于 24 kHz 时，VDDD 必须使用 3.3 V（±10%）。
+- VDDA 低于 2 V 时，麦克风应用要求 PGA 增益至少 21 dB。
+- PGA 增益 15 dB 及以上时，ES7210 模拟输入阻抗约 6 kΩ；PGA 增益 12 dB 及以下时约 24 kΩ。
+- SPK01A0LR5H-1 要求 AC 耦合后的负载阻抗不低于 7 kΩ。
+
+因此，若采用 SPK01A0，首版电源方案应优先评估 ES7210 VDDA=3.3 V、VDDD=3.3 V，并核对 VDDP 与 ESP32-S3 数字 IO 电平；在 PGA 不高于 12 dB 时，24 kΩ 输入阻抗满足麦克风的 7 kΩ 最小负载要求。**但较低 PGA 增益能否满足 0.3–1 m 语音采集电平，必须测量 ADC 噪声、实际语音幅度和系统 SNR。** 如果增益不足，不得直接把 PGA 提到 15 dB 以上而忽略 6 kΩ 负载冲突，应评估低噪声缓冲/前置放大器或重新选型。
+
+若将 VDDA 设计为 1.8 V，则数据手册要求 PGA 至少 21 dB，输入阻抗进入约 6 kΩ 档，与 SPK01A0 的 7 kΩ 最小负载要求不一致。不能在电源设计时忽略这一点。
+
+以上是基于公开 Rev23.0 数据手册的初步约束；正式投板前仍需核对实际采购芯片对应的数据手册修订版和完整典型应用电路。
+
 ## 8. 与 Korvo-2 V3.1 的关系
 
 | 维度 | Korvo-2 V3.1 | 小七自研 ESP32-S3 板 |
@@ -261,6 +305,16 @@ ESP32-P4 不纳入当前方案讨论范围；本轮硬件主线聚焦 ESP32-S3�
 - [ESP-SR AFE 输入格式与 API](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)
 
 芯片具体电气参数、封装、参考外围和绝对最大额定值，以对应器件厂商当前有效的数据手册为准。本文中的器件组合和 PCB 规则属于方案建议，不能替代原理图审查。
+
+- [ESP-SR ESP32-S3 AEC 官方文档（中文版）](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/acoustic_echo_cancellation/README.html)
+- [ESP-SR AEC API 头文件 esp_aec.h](https://github.com/espressif/esp-sr/blob/master/include/esp32s3/esp_aec.h)
+- [乐鑫麦克风设计指南](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/audio_front_end/Espressif_Microphone_Design_Guidelines.html)
+- [敏芯微 MSM381A3729H9BPC 产品页](https://www.memsensing.com/product/176.html)
+- [Everest Semiconductor ES7210 数据手册 Rev23.0（2024-05）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/everest-semi/7E/25/ES7210L.pdf)
+- [Syntiant SiSonic 模拟麦克风产品目录](https://www.syntiant.com/platform/sensors-and-microphones/mems/)
+- [SPK01A0LR5H-1（Raptor）数据手册 Rev B-1](https://static1.squarespace.com/static/6488b0b8150a045d2d112999/t/674f627e6bc4e37ca8bbdc72/1733255808364/Raptor_SPK01A0LR5H_datasheet_Rev%2BB-1_Syntiant.pdf)
+- [SPK01A0LR5H-1 DigiKey 香港产品页](https://www.digikey.hk/en/products/detail/syntiant/SPK01A0LR5H-1/26812492)
+- [MSM381A3729H9BPC 数据手册（V1.1，Korvo 参考备选）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/memsensing/9B/12/MEMSensing-MSM381A3729H9BPC.pdf)
 
 ## 12. 当前状态
 
