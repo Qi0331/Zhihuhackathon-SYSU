@@ -1,13 +1,13 @@
 # 08. 开源复用与社区插件功能差距
 
-> 2026-11-27｜依据 [产品架构 V1.1](../PRODUCT_ARCHITECTURE_V1.1.md)。关键源码已静态审查；尚未引入本仓库、安装、编译或实机联调。复用方向已确认，独立小七固件工程（方案 B）已确认，具体文件选择、依赖版本及接口仍待验证。
+> 2026-12-05 更新｜依据 [产品架构 V1.1](../PRODUCT_ARCHITECTURE_V1.1.md)。关键源码已静态审查；尚未引入本仓库、安装、编译或实机联调。复用方向已确认，独立小七固件工程（方案 B）已确认，具体文件选择、依赖版本及接口仍待验证。
 
 ## 1. 复用对象与证据版本
 
 | 项目 | 审查版本 | 用途 |
 |---|---|---|
 | [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32/tree/v2.5.2) | v2.5.2（已审查，历史对照）；[v2.6.0](https://github.com/78/xiaozhi-esp32/tree/v2.6.0)（优先研究，未冻结）；v2.5.2 [LICENSE](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/LICENSE) 为 MIT | ESP32 固件底层组件 |
-| [dsh-moss-live](https://github.com/HudsonHuang/dsh-moss-live/tree/f967e00365ec8b83f6bc8cef1b223c317c5edab3) | f967e00365ec8b83f6bc8cef1b223c317c5edab3；[LICENSE](https://github.com/HudsonHuang/dsh-moss-live/blob/f967e00365ec8b83f6bc8cef1b223c317c5edab3/LICENSE) 为 MIT | MOSS/DSH 接入与本地插件改造基础 |
+| [dsh-moss-live 历史审查版](https://github.com/HudsonHuang/dsh-moss-live/tree/f967e00365ec8b83f6bc8cef1b223c317c5edab3) | f967e00365ec8b83f6bc8cef1b223c317c5edab3（旧版行为对照） | MOSS/DSH 接入历史证据 |\n| [dsh-moss-live 当前上游](https://github.com/HudsonHuang/dsh-moss-live/tree/7b105402db0c62920022169b9f3c57216507015d) | package 0.1.5；main commit 7b105402db0c62920022169b9f3c57216507015d（2026-12-03） | 当前 DSH 插件与任务执行行为参考；MIT，需保留许可 |
 | MOSS-Live 官方 SDK | 社区插件 package.json 使用 @mossai/mosslive 0.1.0；实际采用版本待定 | 实时接口、工具及委派协议 |
 
 MIT 允许在遵守版权与许可声明条件下复用；第三方依赖、语音模型、资源文件及其他资产须分别检查。所列版本是调研证据，不是冻结依赖。
@@ -23,14 +23,39 @@ MIT 允许在遵守版权与许可声明条件下复用；第三方依赖、语�
 - [server.mjs L63–76](https://github.com/HudsonHuang/dsh-moss-live/blob/f967e00365ec8b83f6bc8cef1b223c317c5edab3/vendor/runtime/server.mjs#L63-L76)：中继限制回环地址；ESP32 无法直接连电脑的 127.0.0.1。须新增经认证的设备接入，不能简单暴露既有端口。
 - [server.mjs L133–139](https://github.com/HudsonHuang/dsh-moss-live/blob/f967e00365ec8b83f6bc8cef1b223c317c5edab3/vendor/runtime/server.mjs#L133-L139)：语音连接停止时关闭委派桥；需验证任务独立生命周期，不假定已有通话结束后持续监督能力。
 
+## 2.1 2026-12-05 当前上游复核（package 0.1.5）
+
+当前上游 main 已从此前审查的 f967e... 版本继续演进 28 个提交。package.json 当前版本为 0.1.5，Node.js 要求为 >=22.19.0，依赖 @mossai/mosslive 0.1.0 与 ws 8.22.1。最新证据：
+
+- [package.json（0.1.5）](https://github.com/HudsonHuang/dsh-moss-live/blob/7b105402db0c62920022169b9f3c57216507015d/package.json)
+- [index.js（DSH 宿主侧）](https://github.com/HudsonHuang/dsh-moss-live/blob/7b105402db0c62920022169b9f3c57216507015d/index.js)
+- [vendor/runtime/server.mjs（MOSS 中继侧）](https://github.com/HudsonHuang/dsh-moss-live/blob/7b105402db0c62920022169b9f3c57216507015d/vendor/runtime/server.mjs)
+- [0.1.5 CHANGELOG](https://github.com/HudsonHuang/dsh-moss-live/blob/7b105402db0c62920022169b9f3c57216507015d/CHANGELOG.md)
+
+当前代码与旧版的重要区别：
+
+1. **执行路径改为绑定会话优先。** DSH 宿主侧 createTaskRunner 先通过 sessionController.prompt / wait 将任务交给当前绑定会话的主 Agent；主 Agent 可以利用当前对话历史自行回答，或按任务需要派生子代理。只有主会话不可用时才尝试子代理回退。这比旧版“每条语音任务优先新建子代理”更接近小七直接控制绑定会话的产品目标，但仍需按小七需求改造和联调。
+2. **插件仍包含自己的 MOSS 语音中继。** apply(ctx) 注册 DSH 宿主插件，使用 ctx.webServer.register 提供本地路由；ensureServer() 启动独立的 MOSS browser-demo relay，并以 delegation: client 注册 dsh_task、dsh_tasks 等工具。它不是纯粹的 DSH 工作控制 API。
+3. **前端与音频仍是浏览器通话形态。** README 描述电话面板、浏览器音频采集/播放和本地 relay。小七实体设备的音频链路由 ESP32 与小七本地语音网关负责，不能再无条件启动第二套 MOSS 语音入口。
+4. **运行期执行接口可作为复用证据。** 现有代码使用 DSH 的 sessionController.prompt、wait、cancel，以及 sessions、agents、subagents 等宿主能力；具体 API 形状需针对实际 DSH 版本做契约测试。
+5. **任务状态与结果回传已有基础。** relay 维护 dsh_task / dsh_tasks、异步执行、任务状态、结果回传和通话记录；这不等于小七所需的长期事件订阅、L0/L1/L2、跨语音会话持续监督、单会话精准取消和知识权限已经完成。
+
+### 对小七集成方式的影响
+
+- 小七本地语音网关应是唯一 MOSS-Live 客户端和设备音频入口，持有 MOSS 连接生命周期、音频转发、播放回执和工具调用分发。
+- 小七 DSH 插件应作为 DSH 宿主内的工作流适配器，负责 DSH 原生会话操作、单会话绑定、事件监听、进度与结果回传；不应再启动社区插件自带的第二套 MOSS relay / browser voice UI。
+- 网关与 DSH 插件之间需要新增受控本地控制接口及事件回传契约。可评估 DSH 宿主 webServer 的 loopback HTTP 路由、HTTP + SSE/WebSocket 或 IPC；具体进程边界、鉴权和字段仍未冻结。
+- 可以优先复用社区插件的 DSH 宿主 API 调用、会话执行器、结果回传和测试思路；需拆分或替换其 MOSS relay、浏览器 UI、工具注册及默认语音策略。
+- PA 服务与 DSH 插件如需访问 Qi Mem / 个人知识库，应通过同一受控数据服务及权限层，按调用主体和当前绑定会话实施授权；不允许两个模块分别绕过授权直接读写数据库。
+
 ## 3. 小七开发范围
 
 | 功能 | 已审查社区插件 | 小七策略 |
 |---|---|---|
 | 全双工对话与本地中继 | 已有接入实现 | 复用并适配硬件 |
-| 手动绑定、异步多任务派发 | 已有 | 复用绑定与底层能力 |
+| 手动绑定、异步任务派发 | 已有；0.1.5 以绑定会话主 Agent 为主执行路径 | 复用宿主接入与异步回传思路，重做小七工具契约 |
 | 任务查询和完成结果播报 | 已有 | 复用与扩展 |
-| 直接控制当前会话 | 有备用排队执行路径 | 改为小七默认控制目标，新增运行中引导 |
+| 直接控制当前会话 | 0.1.5 已将绑定会话主 Agent 设为主要执行路径，子代理作为回退 | 保持小七默认直接控制当前唯一绑定会话，并补齐运行中引导与精细控制 |
 | 语音创建/检索/指定切换会话 | 未发现专门工具 | 自研 |
 | 运行中工作流接管 | 有父会话绑定基础 | 增强接管、事件跟踪、交接摘要 |
 | 执行中关键节点主动汇报 | 未发现完整机制 | 自研 L0/L1/L2、进度摘要和双模式筛选 |

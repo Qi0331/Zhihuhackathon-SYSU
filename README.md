@@ -24,6 +24,8 @@
 
 ## 项目资料入口
 
+- [项目介绍 V2.0：PA + 开发者工作流](docs/PRODUCT_INTRODUCTION_V2.md)（产品介绍材料；技术架构仍以 V1.1 为准）
+
 - [产品架构 V1.1：模块、边界、控制闭环与架构图](docs/PRODUCT_ARCHITECTURE_V1.1.md)
 - [现阶段总览与决策记录（含过期信息替代对照）](docs/PROJECT_STATUS_AND_DECISIONS.md)
 - [个人知识库与主动记忆需求（v0.6）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
