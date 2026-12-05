@@ -1,6 +1,6 @@
 # 小七本地语音网关（协议、通信与播放协调基础）
 
-状态：MOSS 协议基础、握手逻辑、单连接实时通信适配器及播放回执逻辑，尚不是完整可运行的实时网关。遵循项目 V1.1；不冻结跨模块协议或进程边界。
+状态：MOSS 协议基础、握手逻辑、单连接实时通信适配器、播放回执逻辑及 MOSS 工具调用框架已有代码；尚不是完整可运行的实时网关。遵循项目 V1.1；不冻结跨模块协议或进程边界。
 
 ## 开发环境
 
@@ -42,9 +42,20 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 - `test/lifecycle.test.mjs`：新增 9 项模拟传输测试；Node.js 22.16.0 与 TypeScript 5.8.3 严格编译，全部 34 项回归测试通过。未验证真实 MOSS 恢复、关闭时长、服务端恢复期限或计费；进程重启恢复、主动唤起、任务记录及运行期工具配置待开发。
 - 官方依据：[实时接口参考（attach_session、连接与鉴权）](https://platform.moss.cn/docs/reference/moss-live/)。自动重连策略与关闭等待是本地实现的暂定策略，不冻结产品行为。
 
+## MOSS 工具调用框架（任务 005）
+
+- `src/moss/tools.ts`：提供 `MossToolRegistry` 和 `MossToolRuntime`。注册时校验工具名、描述、重复项、最多 128 个工具及异步工具的 `read_only` 约束；首次创建会话快照后冻结工具列表。
+- 工具定义通过 `MossClient` 的 `tools` 选项加入首次 `session.update.session.tools`，与既有 persona / instructions 配置合并；仍须等待 `session.updated` 成功后才能启用麦克风。 `VoiceSessionManager` 在连接及恢复时复用同一注册表。
+- 支持 `sync`、`async_query`、`async_effect`。`async_query` 必须声明 `readOnly: true`；`async_effect` 必须声明 `readOnly: false`。异步处理器应尽快返回受理/查询结果；长时 DSH 工作由 DSH 自身继续运行，不应让一次工具调用等待整个工作流结束。
+- 参数校验支持 JSON Schema 子集：object、array、string、number、integer、boolean、null、properties、required、additionalProperties、items、enum、长度/数值/数组边界。未支持的 schema 关键字会在注册时拒绝。
+- 按 `call_id` 去重，兼容 `response.function_call_arguments.done` 与 `response.done` 中的重复调用项；异步执行不阻塞 WebSocket 收发；支持执行超时、并发上限、结果长度限制、错误结果封装及 `response.function_call.cancel_requested` 取消信号。取消只中止对应本地处理器并丢弃迟到结果，不代表取消 DSH 工作，也不能回滚已发生的副作用。
+- 结果通过 `conversation.item.create` 回传；只在收到对应 `conversation.item.created` 确认后发送 `response.create`。确认超时会记录错误；迟到确认仍可触发一次续答。当前不对结果帧做盲目自动重试，因为官方协议没有承诺重复提交的幂等语义。
+- 新增 `test/tools.test.mjs`、`test/tool-client.test.mjs`、`test/lifecycle-tools.test.mjs` 共 12 项测试，覆盖注册、schema 校验、重复调用、`response.done` 兜底、结果确认、超时、取消、迟到确认、并发释放及客户端/生命周期集成。新增 12 项测试在隔离测试环境通过，TypeScript 严格编译通过；环境为 Node.js 22.16.0 / TypeScript 5.8.3，低于 `package.json` 声明的 Node.js >=22.19.0，不能替代目标环境验收。
+- 当前只有工具框架和模拟测试工具；尚未注册真实 `qi_*` DSH 工具、连接 DSH HTTP API 或接入 SSE。网关—DSH API V1.0 仍在 [PR #4](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/4) 审查中，不假设其已进入 `main`。
+
 ## 未实现与验证边界
 
-尚无完整产品级自动重连策略、用户身份管理、实际采集及播放器、真实播放进度与停止确认、设备服务、DSH 工具或正式记忆策略。仅支持默认纯 PCM 媒体配置；不支持修改媒体格式。音频采集节奏由上层负责，接收不代表播放。初始化超时 15 秒、上行缓冲上限 32000 字节是可配置的暂定实现值，不是产品验收阈值。握手类只处理初始化阶段，不承担后续运行期配置或任务状态。后续不得将收到音频与实际播放等同，也不得将语音中断等同于取消工作。
+尚无完整产品级自动重连策略、用户身份管理、实际采集及播放器、真实播放进度与停止确认、设备服务、真实 DSH 工具、DSH HTTP 客户端、SSE 事件订阅或正式记忆策略。仅支持默认纯 PCM 媒体配置；不支持修改媒体格式。音频采集节奏由上层负责，接收不代表播放。初始化超时 15 秒、上行缓冲上限 32000 字节是可配置的暂定实现值，不是产品验收阈值。握手类只处理初始化阶段，不承担后续运行期配置或任务状态。后续不得将收到音频与实际播放等同，也不得将语音中断等同于取消工作。
 
 官方依据（2026-12-02）：[实时对话场景指南](https://platform.moss.cn/docs/scenarios/moss-live/)、[实时接口参考](https://platform.moss.cn/docs/reference/moss-live/)；项目依据：[V1.1](../docs/PRODUCT_ARCHITECTURE_V1.1.md)、[复用调研](../docs/research/08-open-source-reuse-and-plugin-gaps.md)。
 
