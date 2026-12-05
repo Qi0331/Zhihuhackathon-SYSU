@@ -23,6 +23,9 @@ test('client registers tools before mic and dispatches a full MOSS tool-call rou
   const ready = client.connect(env);
   socket.open();
   assert.equal(JSON.parse(socket.sent[0]).action, 'attach_session');
+  socket.message({ action: 'response.function_call_arguments.done', data: { call_id: 'early', name: 'echo_text', arguments: '{"text":"early"}' } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(socket.sent.length, 1);
   socket.message(attached);
   const update = JSON.parse(socket.sent[1]);
   assert.equal(update.action, 'session.update');

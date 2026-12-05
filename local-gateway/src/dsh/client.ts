@@ -95,6 +95,13 @@ export function createDshClient(env: Record<string, string | undefined>, transpo
   }
 
   return {
+    openEvents: (cursor: string | undefined, signal: AbortSignal) => {
+      const headers: Record<string, string> = { Accept: 'text/event-stream', Authorization: 'Bearer ' + token };
+      if (cursor !== undefined) headers['Last-Event-ID'] = cursor;
+      return transport(origin + '/api/qi/v1/dsh/events', {
+        headers, signal, redirect: 'error', credentials: 'omit', cache: 'no-store'
+      });
+    },
     listSessions: (params: { query?: string; limit?: number } = {}) =>
       prepare('GET', '/sessions' + query({ query: params.query, limit: params.limit }), undefined, responseShape.sessions),
     createSession: (input: CreateSession) => prepare('POST', '/sessions', input, responseShape.created),

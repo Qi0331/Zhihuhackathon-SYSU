@@ -32,7 +32,8 @@
 - [现行技术调研导航](docs/research/README.md)
 - [开源复用与社区插件功能差距](docs/research/08-open-source-reuse-and-plugin-gaps.md)
 - [本地语音网关开发说明](local-gateway/README.md)
-- [网关开发交接与下一任务（007）](local-gateway/DEVELOPMENT_HANDOFF.md)
+- [今晚网关联调：启动命令、配置和验收场景](local-gateway/EVENING_TEST.md)
+- [网关开发交接与下一任务（009）](local-gateway/DEVELOPMENT_HANDOFF.md)
 
 - [架构图导航](docs/architecture/README.md)
 - [历史归档（仅供追溯）](docs/archive/README.md)
@@ -45,9 +46,9 @@
 
 产品层架构已确认；MOSS/DSH 联调、会话接管、关键事件汇报、全双工及 AEC、知乎实际调用、会话级知识权限等仍待验证。现有仓库文档及候选设计不是交付完成证明。
 
-截至 2026-12-05，本地语音网关任务 001–004 的协议、连接、播放协调和生命周期基础代码已存在；任务 005 的 MOSS 工具注册、调用分发、结果确认与续答框架正在独立分支开发。本地临时验证副本中新增 13 项工具调用测试通过，TypeScript 严格编译通过；原有 34 项测试尚未使用仓库中的原始测试文件全量重跑。运行环境 Node.js 22.16.0 低于项目要求的 >=22.19.0，仍需目标版本验收，且尚未进行真实 MOSS 连接或 DSH 联调。006 分支已实现 DSH HTTP 客户端，待集中验证。业务工具适配和 SSE 事件接入待开发；网关—DSH API V1.0 规范位于尚未合并的 [PR #4](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/4)。详见 [本地网关开发说明](local-gateway/README.md)。
+截至 2026-12-05，本地语音网关任务 001–004 的协议、连接、播放协调和生命周期基础代码已存在；任务 005 的 MOSS 工具注册、调用分发、结果确认与续答框架正在独立分支开发。本地临时验证副本中新增 13 项工具调用测试通过，TypeScript 严格编译通过；原有 34 项测试尚未使用仓库中的原始测试文件全量重跑。运行环境 Node.js 22.16.0 低于项目要求的 >=22.19.0，仍需目标版本验收，且尚未进行真实 MOSS 连接或 DSH 联调。006 分支已实现 DSH HTTP 客户端，待集中验证。007 分支提供业务工具适配，008 分支提供 SSE 重放、绑定复核与主动汇报；网关—DSH API V1.0 规范位于尚未合并的 [PR #4](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/4)。详见 [本地网关开发说明](local-gateway/README.md)。
 
-2026-12-05 开发安排：任务005初版位于 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)（Draft，未验收）；本分支已开发 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)，待验收，下一任务为007。用户决定先完成开发后集中测试，保留全部验收要求；历史测试记录未经本次交接重跑，不代表当前提交完整通过。详见 [开发交接](local-gateway/DEVELOPMENT_HANDOFF.md)。
+2026-12-05 开发安排：任务005初版位于 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)（Draft，未验收）；本分支已开发 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)，待验收，007 工具适配代码已开发、待验收，008 已提交代码，下一任务为009集中验收。用户决定先完成开发后集中测试，保留全部验收要求；历史测试记录未经本次交接重跑，不代表当前提交完整通过。详见 [开发交接](local-gateway/DEVELOPMENT_HANDOFF.md)。
 
 小七独立于 MuSSE（前校赛项目）、iWiki；正式固件采用独立小七工程（方案 B），选择性复用小智底层固件（v2.6.0 优先研究，v2.5.2 对照，最终版本未冻结），并以 dsh-moss-live 社区插件为 MOSS/DSH 接入改造基础；不继承原业务架构。具体复用范围、许可与实机联调待验证。不得将模型已生成、网络已发送、DMA 已提交与用户实际听到混为一谈。API 凭证与真实个人数据不得提交 Git、写入固件、前端源码或日志。
 

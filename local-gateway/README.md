@@ -1,10 +1,10 @@
 # 小七本地语音网关（协议、通信与播放协调基础）
 
-状态：MOSS 协议基础、握手逻辑、单连接实时通信适配器、播放回执逻辑及 MOSS 工具调用框架已有代码；尚不是完整可运行的实时网关。遵循项目 V1.1；不冻结跨模块协议或进程边界。
+状态：本分支已增加可启动的桌面网关，串接语音、业务工具、事件订阅、待播存储和桌面音频。运行、真实插件及设备均待验收。**今晚从[联调说明](EVENING_TEST.md)开始。**
 
 ## 下一任务与开发交接
 
-当前任务005初版已提交 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)，尚未验收。本分支已开发 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)。先阅读 [开发交接与待办](DEVELOPMENT_HANDOFF.md)，下一任务为007，先处理005安全审查待办。
+当前任务005初版已提交 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)，尚未验收。本分支已开发 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)。先阅读 [开发交接与待办](DEVELOPMENT_HANDOFF.md)，007 工具适配已开发并隔离005重放风险，008 已开发，下一任务为009集中验收。
 
 2026-12-05 用户决定暂缓测试，先完成开发再集中测试。下列环境命令用于后续集中验收，当前不执行；已有历史验证结果未在本次交接中重新核实。
 
@@ -57,7 +57,7 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 - 按 `call_id` 去重，兼容 `response.function_call_arguments.done` 与 `response.done` 中的重复调用项；异步执行不阻塞 WebSocket 收发；支持执行超时、并发上限、结果长度限制、错误结果封装及 `response.function_call.cancel_requested` 取消信号。取消只中止对应本地处理器并丢弃迟到结果，不代表取消 DSH 工作，也不能回滚已发生的副作用。
 - 结果通过 `conversation.item.create` 回传；只在收到对应 `conversation.item.created` 确认后发送 `response.create`。确认超时会记录错误；迟到确认仍可触发一次续答。当前不对结果帧做盲目自动重试，因为官方协议没有承诺重复提交的幂等语义。
 - 新增 `test/tools.test.mjs`、`test/tool-client.test.mjs`、`test/lifecycle-tools.test.mjs` 共 13 项测试，覆盖注册、schema 校验、重复调用、`response.done` 兜底、结果确认、超时、取消、迟到确认、并发释放、终态调用记录回收及客户端/生命周期集成。在本地临时验证副本中，TypeScript 严格编译通过，新增 13 项测试 **13/13 通过**。原有 34 项测试尚未使用仓库中的原始测试文件全量重跑；本次也未在项目要求的 Node.js >=22.19.0 环境运行。当前验证环境为 Node.js 22.16.0 / TypeScript 5.8.3，不能替代目标版本验收或真实 MOSS/DSH 联调。工具调用状态仅保存在当前语音连接内；断线会中止本地处理器，不提供跨连接的工具调用结果持久化。任务 007 接入 DSH 时必须依靠接口幂等键和任务状态查询处理“插件已受理但语音连接先断开”的不确定结果。
-- 当前只有工具框架和模拟测试工具；尚未注册真实 `qi_*` DSH 工具、连接 DSH HTTP API 或接入 SSE。网关—DSH API V1.0 仍在 [PR #4](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/4) 审查中，不假设其已进入 `main`。
+- 任务005交付时只有工具框架和模拟测试工具；尚未注册真实 `qi_*` DSH 工具、连接 DSH HTTP API 或接入 SSE。网关—DSH API V1.0 仍在 [PR #4](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/4) 审查中，不假设其已进入 `main`。
 
 ## DSH HTTP 客户端（任务 006）
 
@@ -83,9 +83,26 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 
 按 V1.0 静态核对了 17 项 HTTP 映射。任务列表、引导、设置模式、同步快照的完整返回形状及创建后绑定失败的替代表达仍需与插件核对。当前支持明确的 created=true、bound=false 部分成功。既有测试保留，新增离线用例覆盖显式重试快照、绑定冲突及地址边界。本轮未编译或运行测试；集中验证清单见[开发交接第 6 节](DEVELOPMENT_HANDOFF.md)。
 
+## DSH 业务工具（任务 007）
+
+宿主为每个受信语音会话创建一次 `createDshTools(client, authorize)`，将返回的 `registry` 传给 VoiceSessionManager 的 tools 选项。恢复同一语音会话时复用该实例。authorize 由本地授权层实现，每次读取或写入前核对会话、目标工作区及用户意图，取消工作需要用户明确授权。仅允许传 workspace_id。写操作使用决策时观察到的绑定版本，冲突后重新核实用户意图。健康、能力和同步留给宿主。
+
+适配器登记 14 个会话、绑定、任务、交接及汇报模式工具。语音中断只取消本地等待。对不确定的提交，先查询任务并对账；宿主重新核实权限后可显式调用 retryUncertain(callId)，沿用同一操作和幂等键。进程内最多保留 4096 项写操作记录，达到上限拒绝新写操作。进程重启后不可使用新实例重放旧调用。宿主授权策略、目标 Node 环境、真实 MOSS 重连和 DSH 去重仍待集中验证。新增离线测试代码，本轮未执行。
+
+## DSH 事件与主动汇报（任务 008）
+
+每个本地插件和受信语音会话运行一个 `consumeDshEvents(client, host, signal, resumeAfter?)`，结束该会话时中止 signal 并等待退出。桌面宿主通过 enqueueEvent 先持久化事件与待播状态，再推进接收游标。独立播报循环在 MOSS 确认后更新送达状态。自定义宿主也可使用以下同步投递接口：
+
+- `applySnapshot` 接收启动或游标失效后的 /sync 快照，应用状态并返回插件事件游标；空日志返回 null。V1 尚未冻结游标字段名，接入实际插件时映射。进程恢复优先采用此前持久化的 resumeAfter。
+- `recordEvent` 将各级事件按 event_id 幂等写入受控本地存储。仅将符合策略的摘要交给 MOSS。插件决定 L1 的 notify，L2、需用户介入及终态事件按契约主动汇报。
+- `voiceEpoch: () => manager.epoch` 和 `report: manager.report.bind(manager)` 连接现有语音生命周期。汇报前读取当前绑定，核实会话、绑定版本和语音连接代次。MOSS 确认对应 commentary 后，`checkpoint` 保存已处理游标；实际播放由现有播放回执链路确认。
+- 普通掉线以 Last-Event-ID 重连。协议损坏或 stream.resync_required 触发快照同步；快照无法补回已经过期的历史播报。45 秒无数据断流、0.5–15 秒重连等待及最近 10,000 个事件的进程内去重均为本地实现参数。确认或落盘途中断线存在重复投递窗口，需以真实服务验收。
+
+离线用例覆盖跨块 UTF-8/CRLF、心跳、重复投递、旧会话、必报事件与过期游标。本轮仅核对源码，真实插件字段、重放窗口、MOSS 确认及设备播报待 009 验收。[MOSS 汇报事件文档](https://platform.moss.cn/docs/reference/moss-live/)
+
 ## 未实现与验证边界
 
-尚无完整产品级自动重连策略、用户身份管理、实际采集及播放器、真实播放进度与停止确认、设备服务、真实 DSH 工具、SSE 事件订阅或正式记忆策略。仅支持默认纯 PCM 媒体配置；不支持修改媒体格式。音频采集节奏由上层负责，接收不代表播放。初始化超时 15 秒、上行缓冲上限 32000 字节是可配置的暂定实现值，不是产品验收阈值。握手类只处理初始化阶段，不承担后续运行期配置或任务状态。后续不得将收到音频与实际播放等同，也不得将语音中断等同于取消工作。
+尚无完整产品级自动重连策略、用户身份管理、经实机验收的采集与播放器、设备服务、经实机验收的 DSH 业务链路或正式记忆策略。仅支持默认纯 PCM 媒体配置；不支持修改媒体格式。音频采集节奏由上层负责，接收不代表播放。初始化超时 15 秒、上行缓冲上限 32000 字节是可配置的暂定实现值，不是产品验收阈值。握手类只处理初始化阶段，不承担后续运行期配置或任务状态。后续不得将收到音频与实际播放等同，也不得将语音中断等同于取消工作。
 
 官方依据（2026-12-02）：[实时对话场景指南](https://platform.moss.cn/docs/scenarios/moss-live/)、[实时接口参考](https://platform.moss.cn/docs/reference/moss-live/)；项目依据：[V1.1](../docs/PRODUCT_ARCHITECTURE_V1.1.md)、[复用调研](../docs/research/08-open-source-reuse-and-plugin-gaps.md)。
 
