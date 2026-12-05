@@ -4,16 +4,19 @@ import { InvalidEventStream, readFrames, type EventFrame } from './sse.js';
 
 type Client = ReturnType<typeof createDshClient>;
 type CommentaryStatus = 'in_progress' | 'completed' | 'failed';
-export interface EventConsumer {
-  // Apply the snapshot locally and return its event-log cursor. The V1 wire field name is not frozen.
+type EventRecord = Readonly<Record<string, unknown>>;
+export type EventConsumer = {
+  // The host maps the plugin's snapshot cursor field at integration time.
   applySnapshot(data: unknown): Promise<string | null>;
-  // Local store only. Upsert by event_id so replay after a failed report is safe.
-  recordEvent(event: Readonly<Record<string, unknown>>): Promise<void>;
-  voiceEpoch(): number | undefined;
-  report(summary: string, eventId: string, status: CommentaryStatus, epoch: number, signal: AbortSignal): Promise<void>;
   checkpoint?(cursor: string): Promise<void>;
   onRecovery?(reason: 'snapshot' | 'reconnect'): void;
-}
+} & ({
+  enqueueEvent(event: EventRecord, speak: boolean, status: CommentaryStatus): Promise<void>;
+} | {
+  recordEvent(event: EventRecord): Promise<void>;
+  voiceEpoch(): number | undefined;
+  report(summary: string, eventId: string, status: CommentaryStatus, epoch: number, signal: AbortSignal): Promise<void>;
+});
 const mandatory = new Set(['task.needs_user', 'task.completed', 'task.failed', 'task.cancelled']);
 function parse(frame: EventFrame) {
   let data: unknown;
@@ -76,8 +79,9 @@ export async function consumeDshEvents(client: Client, host: EventConsumer, sign
         const event = parse(frame);
         if (event.resync) throw new InvalidEventStream('Event cursor expired');
         if (seen.has(frame.id) || cursor === frame.id) continue;
-        await host.recordEvent(event.data);
-        if (event.speak) {
+        if ('enqueueEvent' in host) await host.enqueueEvent(event.data, event.speak, event.status);
+        else await host.recordEvent(event.data);
+        if (!('enqueueEvent' in host) && event.speak) {
           const epoch = host.voiceEpoch();
           const binding = await client.getBinding().send(active);
           if (binding.kind !== 'success' || !record(binding.data)) throw new Error('Binding unavailable');
