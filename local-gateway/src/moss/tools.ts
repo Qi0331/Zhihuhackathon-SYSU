@@ -164,6 +164,7 @@ export class MossToolRuntime {
     const id = typeof data.call_id === 'string' && data.call_id.trim() && data.call_id.length <= 256 ? data.call_id : undefined;
     const name = typeof data.name === 'string' && data.name.trim() ? data.name : undefined;
     if (!id || !name || this.calls.has(id)) return;
+    this.prune();
     if (this.calls.size >= this.limits.maxRememberedCalls) { this.report({ callId: id, code: 'TOOL_CALL_CAPACITY' }); return; }
     const call: Call = { id, controller: new AbortController(), state: 'running' };
     this.calls.set(id, call);
@@ -180,6 +181,15 @@ export class MossToolRuntime {
     } catch { this.output(call, errorOutput('INVALID_ARGUMENTS', 'Tool arguments are invalid or do not match the registered schema.')); return; }
     this.running++; call.counted = true;
     void this.execute(call, tool, args, data).finally(() => this.release(call));
+  }
+  private prune(): void {
+    if (this.calls.size < this.limits.maxRememberedCalls) return;
+    for (const [id, call] of this.calls) {
+      if (['completed','cancelled','failed'].includes(call.state)) {
+        clearTimeout(call.timer); this.calls.delete(id);
+        if (this.calls.size < this.limits.maxRememberedCalls) return;
+      }
+    }
   }
   private release(call: Call): void { if (call.counted) { call.counted = false; this.running--; } }
   private async execute(call: Call, tool: Entry, args: Record<string, unknown>, data: Fields): Promise<void> {
