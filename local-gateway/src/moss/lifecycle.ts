@@ -119,6 +119,10 @@ export class VoiceSessionManager {
     if (this.phase !== 'active' || !this.client) throw new Error('Voice session not active');
     this.client.sendAudio(pcm);
   }
+  report(summary: string, eventId: string, status: 'in_progress' | 'completed' | 'failed', epoch: number, signal: AbortSignal) {
+    if (epoch !== this.epoch || !this.client) throw new Error('Stale voice connection');
+    return this.client.report(summary, eventId, status, signal);
+  }
   sendPlaybackReceipt(receipt: PlaybackReceipt, epoch: number): void {
     if (epoch !== this.epoch) throw new Error('Stale voice connection');
     if (this.phase !== 'active' || !this.client) throw new Error('Voice session not active');
