@@ -4,7 +4,7 @@
 
 ## 下一任务与开发交接
 
-当前任务005初版已提交 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)，尚未验收。本分支已开发 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)。先阅读 [开发交接与待办](DEVELOPMENT_HANDOFF.md)，下一任务为007，先处理005安全审查待办。
+当前任务005初版已提交 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)，尚未验收。本分支已开发 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)。先阅读 [开发交接与待办](DEVELOPMENT_HANDOFF.md)，007 工具适配已开发并隔离005重放风险，下一任务为008。
 
 2026-12-05 用户决定暂缓测试，先完成开发再集中测试。下列环境命令用于后续集中验收，当前不执行；已有历史验证结果未在本次交接中重新核实。
 
@@ -82,6 +82,12 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 `kind` 区分 success、plugin、protocol、network、timeout 和 aborted。成功信封保留插件 data，调用方仍需检查 created/bound 和任务状态。插件错误保留 HTTP 状态、追踪 ID、code、retryable，以固定消息替换可能含私人路径的服务端自由文本。绑定冲突直接返回。客户端不自动重发、刷新绑定或降级引导/取消操作。
 
 按 V1.0 静态核对了 17 项 HTTP 映射。任务列表、引导、设置模式、同步快照的完整返回形状及创建后绑定失败的替代表达仍需与插件核对。当前支持明确的 created=true、bound=false 部分成功。既有测试保留，新增离线用例覆盖显式重试快照、绑定冲突及地址边界。本轮未编译或运行测试；集中验证清单见[开发交接第 6 节](DEVELOPMENT_HANDOFF.md)。
+
+## DSH 业务工具（任务 007）
+
+宿主为每个受信语音会话创建一次 `createDshTools(client, authorize)`，将返回的 `registry` 传给 VoiceSessionManager 的 tools 选项。恢复同一语音会话时复用该实例。authorize 由本地授权层实现，每次读取或写入前核对会话、目标工作区及用户意图，取消工作需要用户明确授权。仅允许传 workspace_id。写操作使用决策时观察到的绑定版本，冲突后重新核实用户意图。健康、能力和同步留给宿主。
+
+适配器登记 14 个会话、绑定、任务、交接及汇报模式工具。语音中断只取消本地等待。对不确定的提交，先查询任务并对账；宿主重新核实权限后可显式调用 retryUncertain(callId)，沿用同一操作和幂等键。进程内最多保留 4096 项写操作记录，达到上限拒绝新写操作。进程重启后不可使用新实例重放旧调用。宿主授权策略、目标 Node 环境、真实 MOSS 重连和 DSH 去重仍待集中验证。新增离线测试代码，本轮未执行。
 
 ## 未实现与验证边界
 

@@ -107,7 +107,7 @@ export class MossClient {
         if (this.phase !== 'ready' || this.pendingAudio) throw new Error('Unexpected audio context');
         this.pendingAudio = readAudioContext(event);
       }
-      this.toolRuntime?.handleEvent(event);
+      if (this.phase === 'ready') this.toolRuntime?.handleEvent(event);
       this.options.onEvent?.(event);
     } else {
       if (!(data instanceof ArrayBuffer) || this.phase !== 'ready' || !this.pendingAudio || !data.byteLength || data.byteLength % 2) throw new Error('Invalid PCM frame');
