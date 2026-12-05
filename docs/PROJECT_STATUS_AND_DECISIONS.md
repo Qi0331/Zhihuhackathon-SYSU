@@ -63,7 +63,6 @@ N+1、单会话绑定、本地部署、知识授权、语音和工作生命周�
 - [技术调研目录](research/README.md)
 - [团队协作规范（v0.3，人员分工待定）](development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
 
-
 ## 5. 2026-12-05 产品介绍 V2.0 与 PA 架构对齐
 
 - 已将项目介绍材料 V2.0（原文件日期 2026-12-02）整理为 [PRODUCT_INTRODUCTION_V2.md](PRODUCT_INTRODUCTION_V2.md)，作为产品介绍与演示材料，不替代 V1.1 技术架构基线。
