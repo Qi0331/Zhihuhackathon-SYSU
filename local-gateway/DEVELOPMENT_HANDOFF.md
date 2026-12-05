@@ -1,0 +1,82 @@
+# 本地语音网关｜开发交接与待办
+
+> 更新：2026-12-05。当前下一任务：**006 DSH HTTP 客户端**（[Issue #6](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)）。
+> 本文为开发执行入口，不是新产品架构或接口规范；不替代 V1.1 与正式接口契约。
+> 用户决定：先推进开发，集中执行测试；任何尚未验收的任务不得标记 Done。
+
+## 1. Codex 接手顺序
+
+1. 检查本地工作区是否干净，获取 GitHub 最新 main 与分支、PR 状态；不要覆盖其他开发者工作。
+2. 阅读根目录 AGENTS.md、README.md、docs/PRODUCT_ARCHITECTURE_V1.1.md、docs/PROJECT_STATUS_AND_DECISIONS.md、docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md、docs/research/08-open-source-reuse-and-plugin-gaps.md、本目录 README.md。
+3. 读取 PR #5 分支的实际源码、package.json、tsconfig.json 和已有测试文件；重点关注 src/moss/client.ts、tools.ts、lifecycle.ts。当前没有 DSH HTTP 客户端，不要重新初始化整个网关。
+4. 完整阅读 [PR #4 的 V1.0 接口规范（固定提交）](https://github.com/Qi0331/Zhihuhackathon-SYSU/blob/f9cace5466c2718900a882fbe5139c68355004c3/docs/protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)。若 main 尚未包含该文档，可用 `git show f9cace5466c2718900a882fbe5139c68355004c3:docs/protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md`（先获取该分支）。比较当前 PR #4 HEAD；如其已更新或合并，以经确认的最新契约为准，遇语义冲突先报告协调，不自行改协议。
+
+## 2. 交接时仓库状态
+
+| 项目 | 基线 / 状态 |
+| --- | --- |
+| main | d6cec1abe78475a3b38aa6ca969ac87a78564170 |
+| local/moss-gateway-foundation | 99d1d0188f4a51b96150fe089ae7c479bb82a55a；001–004 原有代码 |
+| feat/moss-tool-runtime | 任务005及本交接文档；[PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5) Draft、未合并；交接前代码基线 fcf2bab2b18a75a530ebedca56f1060692cdfe64 |
+| docs/local-gateway-dsh-plugin-api-v1 | f9cace5466c2718900a882fbe5139c68355004c3；[PR #4](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/4) Open、未合并 |
+| PR #2、#3 | Open、未合并，不属于本次开发范围 |
+
+任务006从 `feat/moss-tool-runtime` 的**最新 HEAD** 创建独立分支（建议 `feat/dsh-http-client`），不要从缺少网关代码的 main 起步。若已有该分支，检查内容再继续，禁止覆盖。建议先用 Draft PR 指向 `feat/moss-tool-runtime`，仅审查006增量；前置 PR 合并后再协调调整目标。不得自行合并。若前置状态变化，重新检查而非机械执行旧 SHA。
+
+## 3. 任务进度与依赖
+
+| 任务 | 内容 | 当前状态 |
+| --- | --- | --- |
+| 001–004 | MOSS 协议、握手、连接、播放协调、语音生命周期 | 基础代码已有；目标环境及真实服务待验收 |
+| 005 | MOSS 工具注册、分发、结果确认与续答 | PR #5 已提交初版，未完成验收，仍有审查待办 |
+| 006 | DSH HTTP 客户端 | **下一任务**，尚未实现 |
+| 007 | MOSS 工具与 DSH 业务适配 | 依赖006及005安全边界；尚未实现 |
+| 008 | SSE 订阅、重放、状态同步与主动汇报 | 依赖006；尚未实现 |
+| 009 | 全链路联合验收 | 依赖007/008与实际插件；未执行 |
+
+任务005历史记录为临时副本新增13项测试通过及严格编译通过（Node.js 22.16.0 / TS 5.8.3）；本次交接未重跑或独立复核这些结果，不能视为当前 Git HEAD 完整验证。原34项正式测试未全量回归；目标 Node.js >=22.19.0、全新依赖安装、真实 MOSS、DSH 插件、设备均待验收。
+
+## 4. 任务006详细范围
+
+在现有 TypeScript 工程中增加独立 DSH 客户端模块（建议 src/dsh/，具体文件划分由实现者结合现有工程决定）。复用 Node.js 原生 fetch 等可用能力，非必要不新增依赖。保留可注入传输/配置以便集中测试。
+
+- 本机连接：从受控本地配置获取宿主地址、端口与独立 QI_DSH_API_TOKEN；不固定宿主端口，不混用 MOSS_API_KEY。只允许明确的 loopback HTTP(S) 地址，拒绝非本机地址、URL 凭证、查询串/片段或重定向绕过；路径固定在 /api/qi/v1/dsh，动态 ID 按不透明路径段编码。不得泄露凭证、异常堆栈或私人文件路径。插件侧仍须自行验证来源和 Token；网关无法替代插件安全实现。
+- 请求与响应：统一 Authorization、Content-Type、X-Request-ID；有副作用操作提供 Idempotency-Key。区分请求追踪和逻辑操作幂等，保留同键同请求重试能力，设置有限请求超时、取消信号及必要响应校验；解析 HTTP 状态、request_id、data 或 error(code/message/retryable)，区分网络/协议错误与插件业务错误，不把异常当成功。
+- 重试与绑定：不盲目自动重试副作用请求，不把超时/断线解释为插件未受理；需要重试时沿用同一幂等键和相同请求内容。保留 expected_binding_version；版本冲突应返回给上层，禁止自动换用新版本向新绑定会话提交原任务。业务层如何获取当前绑定由007处理，006不隐藏此语义。
+- 类型和语义：以契约给定字段为准，未完整冻结的响应形状只做保守类型定义、记录待协调项，不自行发明字段。保留 created/bound 部分成功、accepted/cancel_requested 非终态、unknown 状态、CAPABILITY_UNAVAILABLE、CANCEL_UNSAFE、STEER_UNSAFE 等；不能将取消受理报告为已取消。
+- HTTP 接口映射（完整请求/返回以契约第3–6、8–10、12节为准）：
+
+| 类别 | 方法与路径（相对于 /api/qi/v1/dsh） |
+| --- | --- |
+| 会话 | GET /sessions；POST /sessions；GET /sessions/{session_id} |
+| 绑定 | GET /binding；PUT /binding；POST /binding/unbind |
+| 任务 | POST /tasks；GET /tasks；GET /tasks/{task_id}；POST /tasks/{task_id}/guidance；POST /tasks/{task_id}/cancel |
+| 交接 | POST /sessions/{session_id}/handover-summary |
+| 汇报模式 | GET /reporting-mode；PUT /reporting-mode |
+| 健康与同步 | GET /health；GET /capabilities；GET /sync |
+
+GET /events 属于008，不在006实现持续 SSE 订阅。创建/绑定/提交/引导/取消/模式修改等副作用操作使用幂等键；交接摘要 POST 按契约判断并保守处理，不凭方法名发明服务端行为。创建会话优先 workspace_id；006不得向语音模型暴露任意 cwd；工作区授权与工具参数由007/插件负责。
+
+## 5. 禁止越界
+
+- 不重新设计产品架构、MOSS 连接、固件、个人知识库、插件内部会话执行与任务映射。
+- 不直接操作 DSH Session Controller，尤其禁止 Session 级 cancel 作为 task_id 精准取消的回退。STEER_UNSAFE 不自动改 queue。
+- 不实现真实 qi_* 工具注册、MOSS 主动汇报、SSE 重放或额外服务器。不要改变接口字段、状态、汇报模式定义。
+- 保持任务001–005现有代码；发现缺陷先记录，若阻塞006则明确报告并说明最小修复范围。禁止把005的未验收状态写成完成。
+
+## 6. 集中验收待办（本阶段不执行）
+
+用户于2026-12-05决定暂缓测试：006/007/008继续开发，集中测试时再统一运行；本轮仅允许源码阅读、静态差异/接口核对，保留已有测试代码、登记待测用例，不运行测试套件、真实外部调用或硬件联调。验收要求不取消。
+
+- 001–005：Node.js >=22.19.0 下审查依赖锁文件，编译并运行仓库原始34项与任务005的13项测试；真实 MOSS 无副作用工具注册、调用、结果确认及续答。
+- 005静态审查待办（本次未修代码）：tools.ts 的 prune 删除终态 call_id 后旧调用可能再次执行；跨重连去重也不持久。新增 pruning 测试未给 quick 工具注册 value 参数 schema，仅核对结果 ID，无法证明成功执行路径。client.ts 当前在握手未 ready 时也分发工具事件；还需核对官方参数 revision/cancel 语义及结果续答字段；不能仅凭 AbortSignal 断言非合作处理器已停止。007接入副作用工具前须解决或安全隔离这些风险，不能依赖内存去重替代 HTTP 幂等与目标任务校验。
+- 006：loopback 与重定向、独立 Token、所有接口映射、参数编码、错误封装、超时/断线不确定状态、同键同请求重试、版本冲突、部分成功、权限拒绝、精准取消/引导拒绝、真实宿主连接。
+- 007：业务工具与真实契约映射、幂等关联及断线对账、旧绑定保护、操作权限与取消区分。
+- 008：SSE 心跳/断线恢复/去重/游标失效 /sync、会话隔离与 L0/L1/L2 汇报。
+- 009：真实 MOSS—网关—DSH 工作流及设备联调，按契约第14节与 V1.1 验收。
+
+测试推迟是开发顺序调整，不是测试通过或降低验收标准。任何实际执行情况均如实记录。
+
+## 7. Codex 本次交付
+
+提交006独立分支与 Draft PR（关联 Issue #6），更新本目录 README、交接/状态记录及必要索引；报告修改文件、逐项接口映射、静态核查、待验证事项、实际 commit/PR 链接和下一任务。提交后重读差异。不要直接写 main，不改其他人的 PR，不改 docs/archive/，不提交真实凭证、个人数据、dist 或 node_modules。没有测试证据就明确写未测试。006完成代码交付后，下一任务为007，不自动跨任务开发。
