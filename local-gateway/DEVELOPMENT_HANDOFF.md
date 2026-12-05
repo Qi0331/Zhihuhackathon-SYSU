@@ -1,6 +1,6 @@
 # 本地语音网关｜开发交接与待办
 
-> 更新：2026-12-05。当前下一任务：**006 DSH HTTP 客户端**（[Issue #6](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)）。
+> 更新：2026-12-05。下一任务：**007 MOSS 工具与 DSH 业务适配**。006 已提交代码、待验收（[Issue #6](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)）。
 > 本文为开发执行入口，不是新产品架构或接口规范；不替代 V1.1 与正式接口契约。
 > 用户决定：先推进开发，集中执行测试；任何尚未验收的任务不得标记 Done。
 
@@ -8,10 +8,10 @@
 
 1. 检查本地工作区是否干净，获取 GitHub 最新 main 与分支、PR 状态；不要覆盖其他开发者工作。
 2. 阅读根目录 AGENTS.md、README.md、docs/PRODUCT_ARCHITECTURE_V1.1.md、docs/PROJECT_STATUS_AND_DECISIONS.md、docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md、docs/research/08-open-source-reuse-and-plugin-gaps.md、本目录 README.md。
-3. 读取 PR #5 分支的实际源码、package.json、tsconfig.json 和已有测试文件；重点关注 src/moss/client.ts、tools.ts、lifecycle.ts。当前没有 DSH HTTP 客户端，不要重新初始化整个网关。
+3. 读取 PR #5 分支的实际源码、package.json、tsconfig.json 和已有测试文件；重点关注 src/moss/client.ts、tools.ts、lifecycle.ts。006 分支另有 src/dsh/client.ts、responses.ts 及 test/dsh-client.test.mjs，不要重新初始化整个网关。
 4. 完整阅读 [PR #4 的 V1.0 接口规范（固定提交）](https://github.com/Qi0331/Zhihuhackathon-SYSU/blob/f9cace5466c2718900a882fbe5139c68355004c3/docs/protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)。若 main 尚未包含该文档，可用 `git show f9cace5466c2718900a882fbe5139c68355004c3:docs/protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md`（先获取该分支）。比较当前 PR #4 HEAD；如其已更新或合并，以经确认的最新契约为准，遇语义冲突先报告协调，不自行改协议。
 
-## 2. 交接时仓库状态
+## 2. 006 开发基线（历史快照）
 
 | 项目 | 基线 / 状态 |
 | --- | --- |
@@ -29,12 +29,14 @@
 | --- | --- | --- |
 | 001–004 | MOSS 协议、握手、连接、播放协调、语音生命周期 | 基础代码已有；目标环境及真实服务待验收 |
 | 005 | MOSS 工具注册、分发、结果确认与续答 | PR #5 已提交初版，未完成验收，仍有审查待办 |
-| 006 | DSH HTTP 客户端 | **下一任务**，尚未实现 |
+| 006 | DSH HTTP 客户端 | 代码已交付，仅静态核对，待集中测试 |
 | 007 | MOSS 工具与 DSH 业务适配 | 依赖006及005安全边界；尚未实现 |
 | 008 | SSE 订阅、重放、状态同步与主动汇报 | 依赖006；尚未实现 |
 | 009 | 全链路联合验收 | 依赖007/008与实际插件；未执行 |
 
 任务005历史记录为临时副本新增13项测试通过及严格编译通过（Node.js 22.16.0 / TS 5.8.3）；本次交接未重跑或独立复核这些结果，不能视为当前 Git HEAD 完整验证。原34项正式测试未全量回归；目标 Node.js >=22.19.0、全新依赖安装、真实 MOSS、DSH 插件、设备均待验收。
+
+006 基线为 PR #5 的 d2ae5b14，PR #4 HEAD 与锁定契约一致。方法索引、显式重试约定和未冻结字段见[网关 README](README.md#dsh-http-客户端任务-006)。007 接手时先核对依赖 PR 状态和第 6 节的工具安全待办。
 
 ## 4. 任务006详细范围
 

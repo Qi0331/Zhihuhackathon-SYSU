@@ -4,7 +4,7 @@
 
 ## 下一任务与开发交接
 
-当前任务005初版已提交 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)，尚未验收。下一任务为 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)。先阅读 [开发交接与待办](DEVELOPMENT_HANDOFF.md)，从 PR #5 分支最新 HEAD 继续，不从 main 重建工程。
+当前任务005初版已提交 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)，尚未验收。本分支已开发 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)。先阅读 [开发交接与待办](DEVELOPMENT_HANDOFF.md)，下一任务为007，先处理005安全审查待办。
 
 2026-12-05 用户决定暂缓测试，先完成开发再集中测试。下列环境命令用于后续集中验收，当前不执行；已有历史验证结果未在本次交接中重新核实。
 
@@ -59,9 +59,33 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 - 新增 `test/tools.test.mjs`、`test/tool-client.test.mjs`、`test/lifecycle-tools.test.mjs` 共 13 项测试，覆盖注册、schema 校验、重复调用、`response.done` 兜底、结果确认、超时、取消、迟到确认、并发释放、终态调用记录回收及客户端/生命周期集成。在本地临时验证副本中，TypeScript 严格编译通过，新增 13 项测试 **13/13 通过**。原有 34 项测试尚未使用仓库中的原始测试文件全量重跑；本次也未在项目要求的 Node.js >=22.19.0 环境运行。当前验证环境为 Node.js 22.16.0 / TypeScript 5.8.3，不能替代目标版本验收或真实 MOSS/DSH 联调。工具调用状态仅保存在当前语音连接内；断线会中止本地处理器，不提供跨连接的工具调用结果持久化。任务 007 接入 DSH 时必须依靠接口幂等键和任务状态查询处理“插件已受理但语音连接先断开”的不确定结果。
 - 当前只有工具框架和模拟测试工具；尚未注册真实 `qi_*` DSH 工具、连接 DSH HTTP API 或接入 SSE。网关—DSH API V1.0 仍在 [PR #4](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/4) 审查中，不假设其已进入 `main`。
 
+## DSH HTTP 客户端（任务 006）
+
+`src/dsh/client.ts` 导出 `createDshClient(env, transport?, timeoutMs?)`。由宿主传入受控配置：`QI_DSH_ORIGIN` 填写 HTTP(S) loopback IP 源地址（127/8 或 [::1]，端口按宿主配置），`QI_DSH_API_TOKEN` 独立配置。默认采用原生 fetch，每次请求含响应体读取默认限时 10 秒。插件仍负责来源、Token 和会话权限校验。
+
+各方法返回待发送操作。例如 `const op = client.submitTask({ instruction, expected_binding_version })`，再调用 `await op.send(signal)`。副作用操作在准备时保存序列化请求和幂等键。中止、超时、断线或无效响应后，受理情况可能未知；上层如决定重试，在同一进程保留并再次发送原 op，每次产生新的追踪 ID。交接摘要按契约作为无请求体的读取操作，不假设插件对它提供幂等去重。
+
+| 客户端方法 | HTTP 方法和相对路径 |
+| --- | --- |
+| listSessions / createSession | GET / POST `/sessions` |
+| getSession | GET `/sessions/{session_id}` |
+| getBinding / bind | GET / PUT `/binding` |
+| unbind | POST `/binding/unbind` |
+| submitTask / listTasks | POST / GET `/tasks` |
+| getTask | GET `/tasks/{task_id}` |
+| guideTask | POST `/tasks/{task_id}/guidance` |
+| cancelTask | POST `/tasks/{task_id}/cancel` |
+| handoverSummary | POST `/sessions/{session_id}/handover-summary` |
+| getReportingMode / setReportingMode | GET / PUT `/reporting-mode` |
+| health / capabilities / sync | GET `/health`、`/capabilities`、`/sync` |
+
+`kind` 区分 success、plugin、protocol、network、timeout 和 aborted。成功信封保留插件 data，调用方仍需检查 created/bound 和任务状态。插件错误保留 HTTP 状态、追踪 ID、code、retryable，以固定消息替换可能含私人路径的服务端自由文本。绑定冲突直接返回。客户端不自动重发、刷新绑定或降级引导/取消操作。
+
+按 V1.0 静态核对了 17 项 HTTP 映射。任务列表、引导、设置模式、同步快照的完整返回形状及创建后绑定失败的替代表达仍需与插件核对。当前支持明确的 created=true、bound=false 部分成功。既有测试保留，新增离线用例覆盖显式重试快照、绑定冲突及地址边界。本轮未编译或运行测试；集中验证清单见[开发交接第 6 节](DEVELOPMENT_HANDOFF.md)。
+
 ## 未实现与验证边界
 
-尚无完整产品级自动重连策略、用户身份管理、实际采集及播放器、真实播放进度与停止确认、设备服务、真实 DSH 工具、DSH HTTP 客户端、SSE 事件订阅或正式记忆策略。仅支持默认纯 PCM 媒体配置；不支持修改媒体格式。音频采集节奏由上层负责，接收不代表播放。初始化超时 15 秒、上行缓冲上限 32000 字节是可配置的暂定实现值，不是产品验收阈值。握手类只处理初始化阶段，不承担后续运行期配置或任务状态。后续不得将收到音频与实际播放等同，也不得将语音中断等同于取消工作。
+尚无完整产品级自动重连策略、用户身份管理、实际采集及播放器、真实播放进度与停止确认、设备服务、真实 DSH 工具、SSE 事件订阅或正式记忆策略。仅支持默认纯 PCM 媒体配置；不支持修改媒体格式。音频采集节奏由上层负责，接收不代表播放。初始化超时 15 秒、上行缓冲上限 32000 字节是可配置的暂定实现值，不是产品验收阈值。握手类只处理初始化阶段，不承担后续运行期配置或任务状态。后续不得将收到音频与实际播放等同，也不得将语音中断等同于取消工作。
 
 官方依据（2026-12-02）：[实时对话场景指南](https://platform.moss.cn/docs/scenarios/moss-live/)、[实时接口参考](https://platform.moss.cn/docs/reference/moss-live/)；项目依据：[V1.1](../docs/PRODUCT_ARCHITECTURE_V1.1.md)、[复用调研](../docs/research/08-open-source-reuse-and-plugin-gaps.md)。
 
