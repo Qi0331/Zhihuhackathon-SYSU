@@ -50,7 +50,7 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 - 参数校验支持 JSON Schema 子集：object、array、string、number、integer、boolean、null、properties、required、additionalProperties、items、enum、长度/数值/数组边界。未支持的 schema 关键字会在注册时拒绝。
 - 按 `call_id` 去重，兼容 `response.function_call_arguments.done` 与 `response.done` 中的重复调用项；异步执行不阻塞 WebSocket 收发；支持执行超时、并发上限、结果长度限制、错误结果封装及 `response.function_call.cancel_requested` 取消信号。取消只中止对应本地处理器并丢弃迟到结果，不代表取消 DSH 工作，也不能回滚已发生的副作用。
 - 结果通过 `conversation.item.create` 回传；只在收到对应 `conversation.item.created` 确认后发送 `response.create`。确认超时会记录错误；迟到确认仍可触发一次续答。当前不对结果帧做盲目自动重试，因为官方协议没有承诺重复提交的幂等语义。
-- 新增 `test/tools.test.mjs`、`test/tool-client.test.mjs`、`test/lifecycle-tools.test.mjs` 共 12 项测试，覆盖注册、schema 校验、重复调用、`response.done` 兜底、结果确认、超时、取消、迟到确认、并发释放及客户端/生命周期集成。新增 12 项测试在隔离测试环境通过，TypeScript 严格编译通过；环境为 Node.js 22.16.0 / TypeScript 5.8.3，低于 `package.json` 声明的 Node.js >=22.19.0，不能替代目标环境验收。
+- 新增 `test/tools.test.mjs`、`test/tool-client.test.mjs`、`test/lifecycle-tools.test.mjs` 共 12 项测试，覆盖注册、schema 校验、重复调用、`response.done` 兜底、结果确认、超时、取消、迟到确认、并发释放及客户端/生命周期集成。在本地临时验证副本中，使用当前基础源码和本次改动执行 TypeScript 严格编译及完整测试：原有 34 项 + 新增 12 项，共 **46/46 通过**。环境为 Node.js 22.16.0 / TypeScript 5.8.3，低于 `package.json` 声明的 Node.js >=22.19.0，不能替代目标版本验收或真实 MOSS/DSH 联调。工具调用状态仅保存在当前语音连接内；断线会中止本地处理器，不提供跨连接的工具调用结果持久化。任务 007 接入 DSH 时必须依靠接口幂等键和任务状态查询处理“插件已受理但语音连接先断开”的不确定结果。
 - 当前只有工具框架和模拟测试工具；尚未注册真实 `qi_*` DSH 工具、连接 DSH HTTP API 或接入 SSE。网关—DSH API V1.0 仍在 [PR #4](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/4) 审查中，不假设其已进入 `main`。
 
 ## 未实现与验证边界
