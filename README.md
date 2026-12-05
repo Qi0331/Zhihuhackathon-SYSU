@@ -29,6 +29,7 @@
 - [个人知识库与主动记忆需求（v0.6）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
 - [ESP32-S3 自研音频板方案（v0.3）](docs/hardware/01-esp32-s3-custom-audio-board.md)
 - [团队协作规范（v0.3，具体分工待定）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
+- [跨模块接口规范导航](docs/protocols/README.md)
 - [现行技术调研导航](docs/research/README.md)
 - [开源复用与社区插件功能差距](docs/research/08-open-source-reuse-and-plugin-gaps.md)
 
