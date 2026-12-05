@@ -1,12 +1,16 @@
 import type { PlaybackReceipt } from './playback.js';
 import { MossHandshake } from './handshake.js';
 import { mossConfig, parseServerEvent, readAudioContext, type AttachOptions, type Fields, type ServerEvent } from './protocol.js';
+import { MossToolRegistry, MossToolRuntime, type ToolRuntimeError, type ToolRuntimeOptions } from './tools.js';
 
 export type AudioContext = ReturnType<typeof readAudioContext>;
 export type SocketFactory = (url: string, headers: Record<string, string>) => WebSocket;
 export type ClientOptions = {
   attach?: AttachOptions;
   configuration?: Fields;
+  tools?: MossToolRegistry;
+  toolRuntime?: ToolRuntimeOptions;
+  onToolError?: (error: ToolRuntimeError) => void;
   timeoutMs?: number;
   maxBufferedBytes?: number;
   onEvent?: (event: ServerEvent) => void;
@@ -32,13 +36,32 @@ export class MossClient {
   private reject?: (error: Error) => void;
   private readonly timeout: number;
   private readonly maxBuffered: number;
+  private readonly toolConfiguration?: Fields;
+  private readonly toolRuntime?: MossToolRuntime;
   constructor(private readonly options: ClientOptions = {}, private readonly factory = nodeSocket) {
     this.timeout = options.timeoutMs ?? 15000;
     this.maxBuffered = options.maxBufferedBytes ?? 32000;
     if (!Number.isFinite(this.timeout) || this.timeout <= 0 || !Number.isSafeInteger(this.maxBuffered) || this.maxBuffered <= 0) throw new Error('Invalid client limits');
+    if (options.configuration && Object.prototype.hasOwnProperty.call(options.configuration, 'tools')) {
+      throw new Error('Register executable tools through MossToolRegistry, not configuration.tools');
+    }
+    if (options.tools) {
+      const snapshot = options.tools.snapshot();
+      if (snapshot.definitions.length > 0) {
+        this.toolConfiguration = { ...(options.configuration ?? {}), tools: snapshot.definitions };
+        this.toolRuntime = new MossToolRuntime(snapshot, {
+          sendToolOutput: (callId, output) => this.sendJson({ action: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output } }),
+          requestResponse: callIds => this.sendJson({ action: 'response.create', response: { call_ids: callIds } })
+        }, { ...options.toolRuntime, onError: error => {
+          try { options.onToolError?.(error); } catch { /* diagnostics are isolated */ }
+          try { options.toolRuntime?.onError?.(error); } catch { /* diagnostics are isolated */ }
+        } });
+      }
+    }
   }
   get state() { return this.phase; }
   get session() { return this.handshake.session; }
+  private sessionConfiguration(): Fields | undefined { return this.toolConfiguration ?? this.options.configuration; }
 
   connect(env: Record<string, string | undefined>): Promise<void> {
     if (this.phase !== 'idle') return Promise.reject(new Error('Client is single-use'));
@@ -54,7 +77,7 @@ export class MossClient {
         this.timer = setTimeout(() => this.finish('MOSS initialization timeout'), this.timeout);
         socket.addEventListener('open', () => {
           if (this.phase === 'closed') { this.closeSocket(); return; }
-          try { this.sendJson(this.handshake.start(this.options.attach, this.options.configuration)); }
+          try { this.sendJson(this.handshake.start(this.options.attach, this.sessionConfiguration())); }
           catch { this.finish('MOSS attach failed'); }
         });
         socket.addEventListener('message', (message) => {
@@ -84,6 +107,7 @@ export class MossClient {
         if (this.phase !== 'ready' || this.pendingAudio) throw new Error('Unexpected audio context');
         this.pendingAudio = readAudioContext(event);
       }
+      this.toolRuntime?.handleEvent(event);
       this.options.onEvent?.(event);
     } else {
       if (!(data instanceof ArrayBuffer) || this.phase !== 'ready' || !this.pendingAudio || !data.byteLength || data.byteLength % 2) throw new Error('Invalid PCM frame');
@@ -138,6 +162,7 @@ export class MossClient {
     this.micEnabled = false;
     this.pendingAudio = undefined;
     this.handshake.close();
+    this.toolRuntime?.close();
     clearTimeout(this.timer);
     this.reject?.(new Error(reason)); this.reject = undefined; this.resolve = undefined;
     this.closeSocket();
