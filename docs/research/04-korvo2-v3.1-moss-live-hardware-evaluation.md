@@ -6,15 +6,17 @@
 > 当前硬件方向：ESP32-S3 自研音频 PCB；Korvo-2 V3.1 用于参考音频拓扑、原理图、PCB 布局及可选实体对照  
 > 使用场景：桌面近场 0.3–1 米；语音体验优先，兼顾设备体积
 
+系统部署遵循 [V1.1](../PRODUCT_ARCHITECTURE_V1.1.md)；设备连接本地电脑网关，再接入第三方 MOSS-Live。
+
 ## 一、先说结论
 
 **当前优先推进 ESP32-S3 自研音频 PCB，不直接把 Korvo-2 V3.1 作为小七的默认研发主板。**
 
 Korvo-2 是一块包含 ESP32-S3 主控、双麦克风、ES7210 音频 ADC、ES8311 音频 Codec、NS4150 功放及 AEC 参考采集路径的完整开发板。它的价值在于提供可研究的官方音频拓扑、原理图和 PCB 布局，也可以在需要快速建立实体基准时作为可选对照板。
 
-当前自研板拟参考 Korvo-2 的双麦克风、ES7210、ES8311、NS4150 和 DAC 输出回采路径，再按小七的外壳、接口和麦克风/扬声器位置重新设计。是否额外采购 Korvo-2 实体板尚未决定；它不是自研板设计的前置条件，也不是当前必须采购的主板。
+当前自研板拟参考 Korvo-2 的 ES7210、ES8311、NS4150 和 DAC 输出回采路径；模拟麦克风数量（单麦 MR 或双麦 MMR）待定，再按小七的外壳、接口和麦克风/扬声器位置重新设计。是否额外采购 Korvo-2 实体板尚未决定；它不是自研板设计的前置条件，也不是当前必须采购的主板。
 
-**重要限制：** Korvo-2 的硬件基础不等于已经兼容 MOSS-Live 或实现自然打断。无论参考板还是自研板，都需要开发固件、重采样、AEC、云端 WSS、播放进度回执，并完成真实声学和系统验证。
+**重要限制：** Korvo-2 的硬件基础不等于已经兼容 MOSS-Live 或实现自然打断。无论参考板还是自研板，都需要开发固件、重采样、AEC、设备至本地电脑链路、播放进度回执，并完成真实声学和系统验证。
 
 ## 二、尺寸与开发板定位
 
@@ -31,16 +33,14 @@ Korvo-2 是一块包含 ESP32-S3 主控、双麦克风、ES7210 音频 ADC、ES8
 | 部件 | 数量 | 实际作用 |
 |---|---:|---|
 | ESP32-S3-WROOM-1 | 1 | 主控、Wi-Fi、音频任务、播放状态机 |
-| 板载麦克风 | 2 × MSM381A3729H9BPC | 模拟输出、全向、顶部声孔 MEMS；接入 ES7210 |
+| 板载麦克风 | 2 | 同步采集近端人声和扬声器回声 |
 | ES7210 | 1 | 四通道模拟音频采集 ADC，可接入双麦克风与 AEC 回声参考 |
 | ES8311 | 1 | 音频 Codec，提供单声道 DAC 等功能 |
 | NS4150 | 1 | 3 W 单声道 Class-D 扬声器功放 |
 | AEC 参考采集电路 | 1 组 | 将 DAC 或功放输出路径参考经 ES7210 采回 |
 | 供电、USB-UART、按键、扩展接口 | 若干 | 研发时供电、烧录、调试和扩展 |
 
-乐鑫官方原理图的 AMICx2 电路使用两颗 MSM381A3729H9BPC 模拟 MEMS 麦克风，分别接入 ES7210 的麦克风输入通道。制造商数据手册标注其典型灵敏度 -38 dBV、SNR 65 dBA、PSRR 70 dB、AOP 123 dB SPL。它是 Korvo-2 的原配参考麦克风，也是自研板可回退的低风险备选；当前自研板首板优先候选已调整为 Syntiant SPK01A0LR5H-1 × 2，主要考虑其更高的 SNR/AOP 和语音带宽指标。SPK01A0 是底部声孔，必须重新设计 PCB 声孔、密封垫和外壳声道，不能直接复制 Korvo-2 的顶部声孔布局。
-
-乐鑫官方注明：AEC 参考有两种兼容方案——ES8311 DAC 输出或 NS4150 功放输出；**DAC 输出是默认且推荐选项**，经 ES7210 的 ADC_MIC3P/ADC_MIC3N 采集。该电路只是提供回声参考，不是“自动消回声芯片”，仍需 ESP-SR AEC 算法。
+乐鑫官方注明：AEC 参考有两种兼容方案——ES8311 DAC 输出或 NS4150 功放输出；**DAC 输出是默认且推荐选项**，经 ES7210 的 ADC_MIC3P/ADC_MIC3N 采集。它不是“自动消回声芯片”，仍需 ESP-SR AEC 算法。
 
 该板主控模组的实际 Flash/PSRAM 配置必须按采购实物版本核对，不应将现有 YD-ESP32-23 的 N16R8 参数直接写成 Korvo-2 的既定配置。
 
@@ -86,7 +86,7 @@ Korvo-2 **不会开箱自动拥有 MOSS-Live 的语义打断功能**。推荐的
 - MOSS-Live：根据连续上行语音和交互上下文决定是否真正打断。
 - 小七固件：收到服务端 response.audio.stop 后，尽快停止旧回答，清空相应旧音频队列，防止新旧音频混播。
 - 播放同步器：依据实际播放状态发送 playback.chunk.completed、playback.stopped 等回执。
-- 云端 Voice Gateway：保存 API Key、转发 MOSS 原生事件、管理会话和设备。
+- 本地 Voice Gateway：安全管理 API Key、转发 MOSS 原生事件、管理会话和设备。
 
 **重点区别：** 模型下发 response.audio.stop 是打断控制信号；response.interrupted 是后续终态事件；response.audio.done 是服务端音频发送结束，不等于设备已播放完成。
 
@@ -133,10 +133,10 @@ Korvo-2 **不会开箱自动拥有 MOSS-Live 的语义打断功能**。推荐的
 
 | 验证项 | 预期验收证据 |
 |---|---|
-| 48 kHz 同步音频采集/播放 | 双麦克风、参考通道和扬声器可以持续同时工作 |
+| 48 kHz 同步音频采集/播放 | 所选麦克风配置、参考通道和扬声器可以持续同时工作 |
 | 16 kHz AFE 输入适配 | 所有采集通道重采样后同步，采样无异常 |
 | AEC 双讲 | 小七播放时能保留 0.3–1 米用户讲话，并抑制自身回声 |
-| 网络与模型接入 | 设备经云端 WSS 连续接收/上传 PCM，API Key 不落到固件 |
+| 网络与模型接入 | 设备经本地电脑网关连续收发 PCM（本地协议待定），API Key 不落到固件 |
 | 原生打断 | MOSS 发出 stop 后旧播放立即停止，用户新输入不丢失 |
 | 播放回执 | 已播与未播音频不混淆，分 chunk 回执可核验 |
 | 稳定性 | 长时间播放与采集并行运行，记录 CPU、RAM、抖动和丢帧 |
@@ -151,12 +151,6 @@ Korvo-2 **不会开箱自动拥有 MOSS-Live 的语义打断功能**。推荐的
 - [Korvo-2 V3.1 官方原理图](https://dl.espressif.com/dl/schematics/SCH_ESP32-S3-Korvo-2_V3.1.2_20240116.pdf)
 - [ESP-IDF ESP32-S3 I2S 官方文档](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/peripherals/i2s.html)
 - [ESP-SR AFE 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/audio_front_end/README.html)
-- [乐鑫麦克风设计指南](https://docs.espressif.com/projects/esp-sr/zh_CN/latest/esp32s3/audio_front_end/Espressif_Microphone_Design_Guidelines.html)
-- [ESP-SR ESP32-S3 AEC 官方文档](https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/acoustic_echo_cancellation/README.html)
-- [敏芯微 MSM381A3729H9BPC 产品页](https://www.memsensing.com/product/176.html)
-- [Syntiant SiSonic 模拟麦克风产品目录](https://www.syntiant.com/platform/sensors-and-microphones/mems/)
-- [SPK01A0LR5H-1（Raptor）数据手册 Rev B-1](https://static1.squarespace.com/static/6488b0b8150a045d2d112999/t/674f627e6bc4e37ca8bbdc72/1733255808364/Raptor_SPK01A0LR5H_datasheet_Rev%2BB-1_Syntiant.pdf)
-- [MSM381A3729H9BPC 数据手册（V1.1）](https://uploadcdn.oneyac.com/attachments/files/brand_pdf/memsensing/9B/12/MEMSensing-MSM381A3729H9BPC.pdf)
 - [MOSS-Live 官方实时接口](https://platform.moss.cn/docs/reference/moss-live/)
 - [MOSS-Live 模型能力说明](https://platform.moss.cn/docs/models/moss-live-1.0)
 
@@ -164,7 +158,7 @@ Korvo-2 **不会开箱自动拥有 MOSS-Live 的语义打断功能**。推荐的
 
 - **当前硬件主线**：ESP32-S3 自研音频 PCB。
 - **Korvo-2 定位**：官方参考设计和可选实体对照板，不是首选整板或默认采购项。
-- **自研板拟定音频拓扑**：双模拟 MEMS 麦克风 + ES7210 + ES8311 + NS4150 系列功放 + ES8311 DAC 输出回采 AEC。
-- **采样率设计**：初步按 48 kHz 设备侧音频时钟采集/播放，并将麦克风与参考通道同步重采样至 16 kHz ESP-SR AEC/上行；首轮优先验证直接 AEC API，若采用 AFE 再按其 input_format 组织数据；具体配置待数据手册审查和首板验证。
-- **尚未冻结**：主控模组完整订货号、麦克风最终型号（首板优先候选 SPK01A0LR5H-1 × 2，尚待样品/供货/底部声孔结构核验；Korvo 原配 MSM381A3729H9BPC × 2 为参考备选）、功放准确型号、回采外围、电源、时钟、GPIO、PCB 层叠和声学结构。
+- **自研板拟定音频拓扑**：模拟 MEMS 麦克风（单麦或双麦待定） + ES7210 + ES8311 + NS4150 系列功放 + ES8311 DAC 输出回采 AEC。
+- **采样率设计**：初步按 48 kHz 设备侧音频时钟采集/播放，并将麦克风与参考通道同步重采样至 16 kHz AFE/上行；具体配置待数据手册审查和首板验证。
+- **尚未冻结**：主控模组完整订货号、麦克风数量及型号、功放准确型号、回采外围、电源、时钟、GPIO、PCB 层叠和声学结构。
 - **本阶段**：先完成器件审查和设计讨论，不修改固件或部署系统；是否采购 Korvo-2 实体板另行决定。

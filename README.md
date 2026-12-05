@@ -1,85 +1,58 @@
-# 小七（Qi）实时语音 AI 硬件系统
+# 小七（Qi）｜N+1 工作流控制
 
-小七是知乎黑客松全国赛中的独立实时语音 AI 硬件项目。当前目标是以 MOSS-Live 为首选实时语音引擎，以 ESP32-S3 为设备终端，以云端服务作为语音会话、设备连接和业务能力的中枢。
+小七是知乎黑客松全国赛独立实时语音 AI 硬件项目。通过全双工语音利用用户的听觉注意力，在不改变原有电脑工作方式的基础上，增加一个可并行监督和控制的智能体工作流。
 
-项目重点不是普通语音问答，而是自然实时交互：全双工采集与播放、原生语义打断、准确的音频播放进度管理，以及可持续扩展的个人知识库和长期记忆。
+**当前唯一产品架构基线：[小七全国赛产品架构 V1.1（2026-11-27）](docs/PRODUCT_ARCHITECTURE_V1.1.md)。** 旧云端部署方案已被替代；以下为目标架构，不代表全部功能已实现。
+
+## 核心体验
+
+- 通过统一语音助手创建或接管一个 DSH 工作会话，任务运行中主动接收关键进展。
+- 支持语音检索与切换会话、工作流交接摘要、追问、过程引导和精准取消；同时保留电脑端查看与手动操作。
+- 简要/详细双汇报模式仅通过重要性筛选改变主动汇报频率，支持语音切换；不改变单次汇报详略。语音结束后工作继续，符合策略的关键事件可触发主动汇报。
+- 可自然聊天、查询个人资料与长期记忆；只有小七当前绑定的工作会话获得额外知识和记忆工具权限。
+- 知乎 CLI / Skill 作为 DSH 的外部工作工具。全国赛只适配 DSH；其他 Agent 与商业化愿景留待后续。
+
+## 部署与组成
+
+| 部署区域 | 模块 |
+|---|---|
+| 实体设备 | ESP32-S3、麦克风（数量待定）、音频处理/AEC、功放、扬声器、屏幕 |
+| 用户本地电脑 | 连接管理前端、本地语音网关、自研 DSH 插件、DSH、知乎 CLI、个人知识库、Qi Mem |
+| 第三方云端 | MOSS-Live、DeepSeek API、知乎开放平台 |
+
+不额外部署自研云端服务器；运行依赖本地电脑及外部服务网络连接。硬件协议、进程组织、事件判断算法、MOSS 记忆协作均待验证。
 
 ## 项目资料入口
 
-- [项目现阶段总览与决策记录](docs/PROJECT_STATUS_AND_DECISIONS.md)
-- [团队协作与开发规范（v0.2）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
-- [个人知识库与主动记忆需求文档（讨论稿 v0.5）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
-- [ESP32-S3 自研音频板方案讨论稿（v0.2）](docs/hardware/01-esp32-s3-custom-audio-board.md)
-- [前期技术调研总览](docs/research/README.md)
+- [项目介绍 V2.0：PA + 开发者工作流](docs/PRODUCT_INTRODUCTION_V2.md)（产品介绍材料；技术架构仍以 V1.1 为准）
 
-## 技术调研
+- [产品架构 V1.1：模块、边界、控制闭环与架构图](docs/PRODUCT_ARCHITECTURE_V1.1.md)
+- [现阶段总览与决策记录（含过期信息替代对照）](docs/PROJECT_STATUS_AND_DECISIONS.md)
+- [个人知识库与主动记忆需求（v0.6）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
+- [ESP32-S3 自研音频板方案（v0.3）](docs/hardware/01-esp32-s3-custom-audio-board.md)
+- [团队协作规范（v0.3，具体分工待定）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
+- [跨模块接口规范导航](docs/protocols/README.md)
+- [现行技术调研导航](docs/research/README.md)
+- [开源复用与社区插件功能差距](docs/research/08-open-source-reuse-and-plugin-gaps.md)
+- [本地语音网关开发说明](local-gateway/README.md)
+- [今晚网关联调：启动命令、配置和验收场景](local-gateway/EVENING_TEST.md)
+- [网关开发交接与下一任务（009）](local-gateway/DEVELOPMENT_HANDOFF.md)
 
-- [01 MOSS-Live 与云端实时语音架构](docs/research/01-moss-live-and-cloud-architecture.md)
-- [02 ESP32-S3 音频与硬件选型评估](docs/research/02-esp32s3-audio-hardware.md)
-- [03 MVP、风险与分阶段验收计划](docs/research/03-mvp-validation-and-risks.md)
-- [04 Korvo-2 V3.1 介绍与 MOSS-Live 适配分析](docs/research/04-korvo2-v3.1-moss-live-hardware-evaluation.md)
-- [05 知乎 S3 开放能力与 API 接入调研](docs/research/05-zhihu-s3-open-platform-api-inventory.md)
-- [06 小七知识库与长期记忆架构建议](docs/research/06-knowledge-base-and-personal-memory-architecture.md)
-- [07 Meta Muse 与开源个人 Agent 项目调研](docs/research/07-meta-muse-and-open-source-agent-references.md)
-- [知乎开放平台资料索引与来源摘录](docs/research/zhihu-platform/README.md)
-
-## 当前阶段
-
-**阶段：产品需求讨论、技术调研、架构论证与硬件方案准备。**
-
-目前只维护需求、调研、架构建议和硬件设计基线，尚未进入正式固件或云端服务开发。所有硬件和技术建议均为阶段性结论，需经原理图审查和实机测试后才能冻结。
-
-## 当前阶段性方向
-
-1. MOSS-Live 1.0 是首选实时语音引擎；优先验证原生实时交互、语义打断和播放回执。
-2. 设备通过 WSS 只连接小七自己的 Voice Gateway；MOSS API Key 和知乎凭证只保存在云端。
-3. 当前优先推进 ESP32-S3 自研音频 PCB；Korvo-2 V3.1 作为重要参考设计和可选对照平台，尚未冻结最终硬件。
-4. 自研板拟采用 ESP32-S3 模组 + ES7210 + ES8311 + NS4150 系列功放 + 双模拟 MEMS 麦克风，并参考 Korvo-2 的 DAC 回采 AEC 路径。
-5. 目标场景为桌面近场 0.3–1 米；硬件具备全双工/AEC 的设计基础不代表实际效果已经验证。
-6. 当前不考虑 ESP32-P4；是否需要更高性能主控以后只根据实测瓶颈重新评估。
-7. 云端建议设置长期运行的 Voice Gateway；MVP 采用模块化单体，不急于拆微服务。
-8. 小智 v2.2.4 / v2.5.2 仅作为底层音频、AEC/AFE、编解码和驱动参考，不继承其整体业务架构。
-9. 知乎 API 作为外部知识来源按需使用；凭证只保存在云端。
-10. 个人资料第一版只支持用户主动上传；长期记忆需要主动发现候选信息并适时询问用户。具体需求见需求文档。
+- [架构图导航](docs/architecture/README.md)
+- [历史归档（仅供追溯）](docs/archive/README.md)
 
 ## 当前硬件记录
 
-**当前拟推进的自研板方向（方案讨论中，未冻结）：**
-- ESP32-S3-WROOM-1-N16R8 作为主控模组候选，具体订货号与存储配置待核对。
-- ES7210 多通道音频 ADC。
-- ES8311 音频 Codec / DAC。
-- NS4150 系列扬声器功放，优先参考 Korvo-2 V3.1 的具体设计。
-- 两颗匹配的模拟 MEMS 麦克风，首板优先候选 SPK01A0LR5H-1 × 2（底部声孔结构待验证）；Korvo 原配 MSM381A3729H9BPC × 2 保留为参考备选。
-- 4 Ω / 3 W 扬声器作为第一轮测试规格，型号待试听。
-- ES8311 DAC 输出回采作为首选 AEC 参考路径，外围网络按官方参考电路审查。
+优先自研 ESP32-S3 音频 PCB；Korvo-2 V3.1 是参考和可选对照，不是默认采购项；不考虑 ESP32-P4。候选 ESP32-S3-WROOM-1-N16R8、ES7210、ES8311、NS4150 系列、模拟 MEMS 麦克风（单麦或双麦待定）、DAC 回采 AEC、4 Ω / 3 W 扬声器。具体器件、BOM、PCB、屏幕和声学设计需审查及实测。旧 YD-ESP32-23 单麦克风方案保留作为对照。
 
-**参考平台：**
-- ESP32-S3-Korvo-2 V3.1，作为音频拓扑、原理图和 PCB 布局参考；是否采购实体板尚未确认。
+## 项目状态及边界
 
-**已有旧硬件/对照平台：**
-- YD-ESP32-23 2022-V1.3；
-- ESP32-S3-N16R8，16 MB Flash、8 MB PSRAM；
-- INMP441 麦克风、MAX98357A 功放、8 Ω / 3 W 扬声器；
-- 0.91 英寸 SSD1306 OLED、3 个轻触按键、16×16 LED 点阵。
+产品层架构已确认；MOSS/DSH 联调、会话接管、关键事件汇报、全双工及 AEC、知乎实际调用、会话级知识权限等仍待验证。现有仓库文档及候选设计不是交付完成证明。
 
-旧硬件保留作对照，不代表当前自研板主线。现有资料中的 GPIO 接线仍需按实物原理图复核。
+截至 2026-12-05，本地语音网关任务 001–004 的协议、连接、播放协调和生命周期基础代码已存在；任务 005 的 MOSS 工具注册、调用分发、结果确认与续答框架正在独立分支开发。本地临时验证副本中新增 13 项工具调用测试通过，TypeScript 严格编译通过；原有 34 项测试尚未使用仓库中的原始测试文件全量重跑。运行环境 Node.js 22.16.0 低于项目要求的 >=22.19.0，仍需目标版本验收，且尚未进行真实 MOSS 连接或 DSH 联调。006 分支已实现 DSH HTTP 客户端，待集中验证。007 分支提供业务工具适配，008 分支提供 SSE 重放、绑定复核与主动汇报；网关—DSH API V1.0 规范位于尚未合并的 [PR #4](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/4)。详见 [本地网关开发说明](local-gateway/README.md)。
 
-## 项目边界
+2026-12-05 开发安排：任务005初版位于 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)（Draft，未验收）；本分支已开发 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)，待验收，007 工具适配代码已开发、待验收，008 已提交代码，下一任务为009集中验收。用户决定先完成开发后集中测试，保留全部验收要求；历史测试记录未经本次交接重跑，不代表当前提交完整通过。详见 [开发交接](local-gateway/DEVELOPMENT_HANDOFF.md)。
 
-- 小七是独立项目，不依赖 MuSSE、iWiki 或其他既有个人知识库系统。
-- 正式运行不依赖 Windows 本地服务。
-- 不把 MOSS API Key 或知乎密钥写入固件、前端或 Git。
-- 不直接复制小智的服务端协议或 Application 状态机。
-- 不把“模型已生成、云端已发送、DMA 已提交”和“用户实际听到”视为同一个播放状态。
-- 不在当前阶段擅自初始化正式固件工程、部署云端服务或宣称硬件验证完成。
+小七独立于 MuSSE（前校赛项目）、iWiki；正式固件采用独立小七工程（方案 B），选择性复用小智底层固件（v2.6.0 优先研究，v2.5.2 对照，最终版本未冻结），并以 dsh-moss-live 社区插件为 MOSS/DSH 接入改造基础；不继承原业务架构。具体复用范围、许可与实机联调待验证。不得将模型已生成、网络已发送、DMA 已提交与用户实际听到混为一谈。API 凭证与真实个人数据不得提交 Git、写入固件、前端源码或日志。
 
-## 证据与状态说明
-
-文档使用以下区分：
-
-- **官方已确认：** 有当前官方文档、芯片数据手册或指定版本源码直接支持。
-- **阶段性建议：** 根据已知能力提出的推荐，尚未在小七实机验证。
-- **待验证：** 需要通过真实硬件、网络、API 或用户测试确认。
-- **未冻结：** 尚未做最终产品或技术决策。
-
-所有 API 凭证、个人数据和真实用户资料均不得提交到仓库。
+现行文档与历史归档分离；默认只阅读现行目录。旧版完整快照及 V1.0 架构位于 `docs/archive/`，与当前架构冲突时以 V1.1 为准。
