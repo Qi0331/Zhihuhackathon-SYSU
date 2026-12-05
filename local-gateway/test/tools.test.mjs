@@ -169,3 +169,18 @@ test('cancelling a non-cooperative handler releases a concurrency slot', async (
   assert.equal(s.sent[0].output, 'next-result');
   s.runtime.close();
 });
+
+test('prunes terminal call records before reaching the per-connection memory cap', async () => {
+  const registry = new MossToolRegistry().register({ name: 'quick', description: 'quick' }, args => args.value);
+  const s = setup(registry, { maxRememberedCalls: 2 });
+  for (const id of ['one', 'two']) {
+    s.runtime.handleEvent(call(id, 'quick', JSON.stringify({ value: id })));
+    await tick();
+    s.runtime.handleEvent(ack(id));
+    await tick();
+  }
+  s.runtime.handleEvent(call('three', 'quick', JSON.stringify({ value: 'three' })));
+  await tick();
+  assert.deepEqual(s.sent.map(x => x.callId), ['one', 'two', 'three']);
+  s.runtime.close();
+});
