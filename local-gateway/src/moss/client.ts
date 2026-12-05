@@ -30,6 +30,7 @@ export class MossClient {
   private handshake = new MossHandshake();
   private phase: 'idle' | 'connecting' | 'ready' | 'closed' = 'idle';
   private micEnabled = false;
+  private commentary?: { id: string; finish(accepted: boolean): void };
   private pendingAudio?: AudioContext;
   private timer?: ReturnType<typeof setTimeout>;
   private resolve?: () => void;
@@ -103,6 +104,8 @@ export class MossClient {
           this.resolve?.(); this.resolve = undefined; this.reject = undefined;
         }
       }
+      if (event.action === 'session.commentary.appended' && this.commentary &&
+          event.data?.client_event_id === this.commentary.id) this.commentary.finish(true);
       if (event.action === 'response.audio.context') {
         if (this.phase !== 'ready' || this.pendingAudio) throw new Error('Unexpected audio context');
         this.pendingAudio = readAudioContext(event);
@@ -128,6 +131,26 @@ export class MossClient {
     const socket = this.openSocket();
     if (socket.bufferedAmount + pcm.byteLength > this.maxBuffered) throw new Error('MOSS audio backpressure');
     socket.send(new Uint8Array(pcm));
+  }
+  async report(summary: string, eventId: string, status: 'in_progress' | 'completed' | 'failed', signal: AbortSignal) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(eventId));
+    const id = 'qi.dsh.' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    signal.throwIfAborted();
+    if (this.phase !== 'ready' || this.commentary) throw new Error('Voice unavailable');
+    return new Promise<void>((resolve, reject) => {
+      const abort = () => finish(false);
+      const finish = (accepted: boolean) => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        this.commentary = undefined;
+        if (accepted) resolve(); else reject(new Error('Commentary acknowledgement unavailable'));
+      };
+      const timer = setTimeout(abort, this.timeout);
+      this.commentary = { id, finish };
+      signal.addEventListener('abort', abort, { once: true });
+      try { this.sendJson({ action: 'session.commentary.append', event_id: id, content: summary, status }); }
+      catch { finish(false); }
+    });
   }
   sendPlaybackReceipt(receipt: PlaybackReceipt): void {
     if (this.phase !== 'ready') throw new Error('MOSS client not ready');
@@ -162,6 +185,7 @@ export class MossClient {
     this.micEnabled = false;
     this.pendingAudio = undefined;
     this.handshake.close();
+    this.commentary?.finish(false);
     this.toolRuntime?.close();
     clearTimeout(this.timer);
     this.reject?.(new Error(reason)); this.reject = undefined; this.resolve = undefined;
