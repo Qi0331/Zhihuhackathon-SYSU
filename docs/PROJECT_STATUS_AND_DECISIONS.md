@@ -62,7 +62,7 @@ N+1、单会话绑定、本地部署、知识授权、语音和工作生命周�
 - 当前开发基线为 `local/moss-gateway-foundation` 的四个既有提交；工具调用工作在其基础上独立分支 `feat/moss-tool-runtime` 开展，不覆盖原基础分支。
 - 任务 001–004 已有 MOSS 协议、握手、连接、播放回执和语音生命周期基础代码；不代表真实 MOSS 或硬件联调完成。
 - 任务 005 新增 `MossToolRegistry` / `MossToolRuntime`：工具注册及稳定快照、基础 JSON Schema 子集参数校验、同步/异步工具定义、call_id 去重、异步执行、结果回传确认、续答、超时和工具调用取消。 `MossClient` 与 `VoiceSessionManager` 已接入该框架。
-- 本次新增 12 项隔离模拟测试通过，TypeScript 严格编译通过；运行环境 Node.js 22.16.0 / TypeScript 5.8.3，低于 `package.json` 声明的 Node.js >=22.19.0。既有 34 项测试未在本次变更后全量重跑，真实 MOSS 连接和 DSH 联调均未完成。
+- 在本地临时验证副本中，使用当前基础源码及本次改动执行 TypeScript 严格编译和完整测试：既有 34 项 + 新增 12 项，共 46/46 通过。运行环境 Node.js 22.16.0 / TypeScript 5.8.3，低于 `package.json` 声明的 Node.js >=22.19.0；尚未在目标 Node.js 版本、全新依赖安装或真实 MOSS/DSH 环境验收。工具调用状态当前仅保存在语音连接内，断线会中止本地处理器；任务 007 必须使用接口幂等键和任务状态查询处理提交请求的断线不确定性。
 - 任务 005 目前没有注册真实 `qi_*` DSH 工具。任务 006 DSH HTTP 客户端、任务 007 业务适配、任务 008 SSE 事件接入尚未实现。
 - 网关—DSH API V1.0 设计契约在 [PR #4](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/4)，尚未合并；后续 HTTP 客户端和业务适配必须以其最终审查版本为准。
 
