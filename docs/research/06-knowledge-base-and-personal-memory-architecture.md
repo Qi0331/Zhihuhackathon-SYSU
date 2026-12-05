@@ -1,6 +1,6 @@
 # 06. 个人知识与长期记忆：当前架构和研究方向
 
-> 2026-11-27 整理｜产品需求以 [需求 v0.6](../requirements/01-personal-knowledge-and-proactive-memory.md) 及 [V1.1](../PRODUCT_ARCHITECTURE_V1.1.md) 为准。技术栈、数据库、模型和接口均待验证。
+> 2026-11-27 整理；2026-12-05 更新｜产品需求以 [需求 v0.6](../requirements/01-personal-knowledge-and-proactive-memory.md) 及 [V1.1](../PRODUCT_ARCHITECTURE_V1.1.md) 为准。技术栈、数据库、模型和接口均待验证。
 
 ## 1. 当前分工
 
