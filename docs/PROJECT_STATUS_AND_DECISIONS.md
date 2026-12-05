@@ -86,3 +86,13 @@ N+1、单会话绑定、本地部署、知识授权、语音和工作生命周�
 - [技术调研目录](research/README.md)
 - [团队协作规范（v0.3，人员分工待定）](development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
 - [跨模块接口规范导航](protocols/README.md)
+
+## 5. 2026-12-05 产品介绍 V2.0 与 PA 架构对齐
+
+- 已将项目介绍材料 V2.0（原文件日期 2026-12-02）整理为 [PRODUCT_INTRODUCTION_V2.md](PRODUCT_INTRODUCTION_V2.md)，作为产品介绍与演示材料，不替代 V1.1 技术架构基线。
+- PA 与开发者工作流是两条业务能力线，不是两个必须手动切换的语音人格。MOSS-Live 仍为统一语音入口；V1.1 明确不需要个人助手/工作控制模式切换。
+- V2.0 使用“PA 本地服务”作为个人助理业务的逻辑集合。V1.1 已确认个人知识库与 Qi Mem 本地部署，但 PA 是否独立进程、其网关 API、待办/日程/提醒调度实现仍未冻结。
+- [Qi Mem System](https://github.com/Qi0331/qi-mem-system) 是独立长期记忆仓库，不是完整 PA 系统。2026-12-05 检查的 main 提交为 6dc9da670058f1c61a24ecd7c6b939d16632cbf5；当前 README 展示 Python 记忆核心与本地交互入口，尚未提供已确认的小七网关常驻服务 API，候选记忆确认、拒绝冷却、多用户隔离及稳定上层接口仍列为后续改造。
+- [dsh-moss-live](https://github.com/HudsonHuang/dsh-moss-live) 上游已演进到 package 0.1.5、main commit 7b105402db0c62920022169b9f3c57216507015d。该版本先向绑定 DSH 会话主 Agent 提交任务，主 Agent 可自行回答或委派子代理；无法使用绑定会话路径时才回退子代理。旧研究所引用的 f967e... 版本行为已过时，详见 [开源复用调研](research/08-open-source-reuse-and-plugin-gaps.md)。
+- 上述检查是静态仓库审查，不代表 Qi Mem、PA 服务、MOSS 网关或 DSH 插件已经端到端集成。
+

@@ -92,7 +92,7 @@ flowchart TB
 
 MOSS-Live 面向用户处理实时交流与意图；自研适配模块和插件将工具调用转换成确定性的 DSH 原生操作，不额外引入一个独立调度 Agent 作为必需组件。简单对话由 MOSS-Live 自行处理；实际工作委派至当前绑定的 DSH 会话。
 
-接入方向：评估 MOSS-Live 的自定义工具及客户端任务委派（client delegation / custom harness）；对 DSH 进行适配，注册会话与控制工具，并回传事件、进度和结果。采用 [dsh-moss-live](https://github.com/HudsonHuang/dsh-moss-live) 社区插件作为重点复用与改进基础，复用其 MOSS 接入、本地中继、工具注册、会话绑定及结果回传，扩展硬件接入和工作流持续控制。不是官方 DSH 适配，也不代表本项目已经集成或实测。社区插件默认优先为语音任务创建子智能体，失败时可向绑定会话排队提交；小七默认直接控制当前唯一绑定的工作会话，允许该会话内部自主使用子智能体。保留底层并行能力，不将多会话并行语音控制作为本次产品目标。详见 [开源复用与功能差距](research/08-open-source-reuse-and-plugin-gaps.md)。参考 [MOSS-Live 接入文档](https://platform.moss.cn/en/docs/scenarios/moss-live/)。
+接入方向：评估 MOSS-Live 的自定义工具及客户端任务委派（client delegation / custom harness）；对 DSH 进行适配，注册会话与控制工具，并回传事件、进度和结果。采用 [dsh-moss-live](https://github.com/HudsonHuang/dsh-moss-live) 社区插件作为重点复用与改进基础，复用其 MOSS 接入、本地中继、工具注册、会话绑定及结果回传，扩展硬件接入和工作流持续控制。不是官方 DSH 适配，也不代表本项目已经集成或实测。历史调研所用 f967e... 版本采用子智能体优先；截至 2026-12-03，上游 main（package 0.1.5，commit [7b105402](https://github.com/HudsonHuang/dsh-moss-live/commit/7b105402db0c62920022169b9f3c57216507015d)）已改为优先向绑定会话的主 Agent 提交任务，必要时才回退子代理。该上游实现行为不等于小七产品策略；小七仍以直接控制当前唯一绑定工作会话为默认目标，允许该会话内部自主使用子智能体。保留底层并行能力，不将多会话并行语音控制作为本次产品目标。详见 [开源复用与功能差距](research/08-open-source-reuse-and-plugin-gaps.md)。参考 [MOSS-Live 接入文档](https://platform.moss.cn/en/docs/scenarios/moss-live/)。
 
 ## 4. 工作会话管理与控制
 
