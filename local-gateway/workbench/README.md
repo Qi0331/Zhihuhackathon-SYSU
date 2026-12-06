@@ -1,0 +1,9 @@
+# 小七工作台
+
+在 Windows 双击 [启动工作台.cmd](启动工作台.cmd)，打开本机 http://127.0.0.1:8787/。服务需要 Python 3.10 或更高版本。关闭运行窗口即可停止。网页、图谱组件和刘看山动画均随仓库分发。
+
+工作台以只读方式轮询板端网关的 /health、Qi Mem 当前保存的 JSON 文件和已配置的 DSH 插件。在工作台目录可运行 `py -3 server.py --open`，使用 `--gateway-port`、`--port`、`--memory-store` 对齐自定义端口和存档。默认存档与 Windows 板端网关相同。语音连接与存档可独立使用。旧网关尚未上报的设备与会话状态在页面上标为未知。
+
+工作会话读取本机插件的 binding、sessions、tasks。通过启动进程的环境变量 QI_DSH_ORIGIN 和 QI_DSH_API_TOKEN 配置，只允许 loopback 地址。不要将令牌写入网页。列表显示插件返回的最近一页；筛选在本页内进行。真实 DSH 语音控制仍待任务 009 验收。
+
+视觉参考 [Awesome Design MD 的 Apple 分析](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/apple/DESIGN.md)。交互图谱采用 [force-graph 1.52.1](https://github.com/vasturiano/force-graph)，许可随 web/force-graph-LICENSE 分发。

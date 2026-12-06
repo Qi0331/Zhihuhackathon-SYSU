@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>小七工作台</title><link rel="stylesheet" href="/style.css"><script defer src="/graph.js"></script><script defer src="/app.js"></script></head><body>
+<header><div class="bar"><a class="brand" href="#home"><b>Qi</b> 小七工作台</a><nav aria-label="主导航"><a href="#home">概览</a><a href="#sessions">工作会话</a><a href="#memory">个人记忆</a><a href="#devices">设备与连接</a></nav></div></header>
+<main>
+<section id="home"><p id="today" class="eyebrow"></p><h1>工作台概览</h1><article class="hero"><div><p class="eyebrow">当前工作会话</p><h2 id="current">读取中…</h2><p id="taskLine"></p><a class="pill" href="#sessions">查看工作会话&nbsp; ›</a></div><img src="/kanshan.gif" alt="刘看山坐在电脑前"></article>
+<div class="cards"><article><a class="next" href="#memory" aria-label="打开个人记忆">↗</a><h3>个人记忆</h3><div class="metric" id="count">—</div><p id="latest"></p></article><article><a class="next" href="#devices" aria-label="打开设备与连接">↗</a><h3>设备与连接</h3><div id="quick"></div></article></div></section>
+<section id="sessions" hidden><p class="eyebrow">DSH</p><h1>工作会话</h1><div class="cards"><article><h3>最近会话</h3><input id="sessionSearch" type="search" aria-label="筛选会话" placeholder="筛选已载入的会话"><div id="sessionList"></div></article><article><h3>当前绑定任务</h3><div id="tasks"></div></article></div></section>
+<section id="devices" hidden><p class="eyebrow">本地网关</p><h1>设备与连接</h1><article id="connections"></article></section>
+<section id="memory" hidden><p class="eyebrow">Qi Mem</p><h1>个人记忆</h1><div class="memoryGrid"><article><h3>最近记忆</h3><input id="search" type="search" placeholder="搜索记忆…" aria-label="搜索记忆"><div id="notes"></div></article><article class="plot"><div class="plotHead"><h3>关系图谱</h3><button id="fit">查看全图</button></div><div id="graph" role="img" aria-label="可缩放的记忆关系图，亦可通过左侧列表选择节点"></div><p id="graphEmpty"></p></article><article><h3>记忆详情</h3><div id="detail"></div></article></div></section>
+<footer><span id="stamp" aria-live="polite"></span><button id="refresh">刷新</button></footer></main></body></html>
