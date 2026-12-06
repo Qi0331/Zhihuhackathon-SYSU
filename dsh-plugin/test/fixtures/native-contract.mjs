@@ -8,6 +8,7 @@ import { controllerMethods } from '../../lib/environment.mjs';
 import { pendingApprovalsAtOpen, verifyQuestions } from './pending-input.mjs';
 import { verifySteer } from './steer.mjs';
 import { verifyWorkspaces } from './workspace.mjs';
+import { verifyToolScope } from './tools-n10.mjs';
 
 export const name = 'qi-dsh-m0-native-contract';
 export const inject = ['webServer', 'sessionController', 'remoteAccess', 'llm', 'tools', 'approval', 'userQuestions'];
@@ -338,6 +339,8 @@ async function run(ctx, root, result) {
     result.STEER = await verifySteer({ ctx, api, cwd, watch, until, signal, textResponse, toolResponse,
       setScript(script) { scripted = script; } });
     result.N7 = await verifyWorkspaces({ ctx, api, root, watch, signal, textResponse,
+      setScript(script) { scripted = script; } });
+    result.N10 = await verifyToolScope({ ctx, api, cwd, watch, until, signal, textResponse, toolResponse,
       setScript(script) { scripted = script; } });
   } finally {
     approve = releaseFirstTool = releaseModel = true;

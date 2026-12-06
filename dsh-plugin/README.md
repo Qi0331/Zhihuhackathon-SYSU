@@ -37,7 +37,7 @@ node dsh-plugin/bin/doctor.mjs --origin http://127.0.0.1:3080
 npm --prefix dsh-plugin test
 ```
 
-Windows 上可用已安装的 DSH 0.2.1-rc.3 桌面程序复跑原生契约测试。测试覆盖 M0、N8 的审批、阻塞式和定时提问，插话（`steer`）的去向和计时，以及 N7 工作区读取和按工作区创建会话。脚本创建新的 DSH home 和测试工作区，使用固定响应的本地模型替身，并把报告写入 Git 忽略的 `.m0-work/`。将示例中的可执行文件路径替换成本机实际安装路径。
+Windows 上可用已安装的 DSH 0.2.1-rc.3 桌面程序复跑原生契约测试。测试覆盖 M0、N8 的审批、阻塞式和定时提问，插话（`steer`）的去向和计时，N7 工作区读取和按工作区创建会话，以及 N10 工具按会话作用域注册。脚本创建新的 DSH home 和测试工作区，使用固定响应的本地模型替身，并把报告写入 Git 忽略的 `.m0-work/`。将示例中的可执行文件路径替换成本机实际安装路径。
 
 ```powershell
 New-Item -ItemType Directory -Force dsh-plugin/.m0-work | Out-Null

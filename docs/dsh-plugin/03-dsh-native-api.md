@@ -36,6 +36,7 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 | `webServer` | 注册路由、读取 `getOrigin()` |
 | `sessionController` | 会话与任务的全部操作 |
 | `sessions` | 同步检查会话是否存在（上游用 `ctx.sessions.get(id)`） |
+| `tools` | M3 知识/记忆工具：通过绑定会话 Agent 的 `agent.ctx.tools.register()` 按作用域注册，不做全局注册。 [N10 验证记录](12-n10-tool-scope-validation.md) |
 | `workspaceController` | 读取工作区列表以校验 `workspace_id`。0.2.1-rc.3 没有 `list`/`get`，用 `follow` 首帧读取；插件不调用其登记、改名、删除等写方法。 [N7 验证记录](10-n7-workspace-validation.md) |
 
 `agents` 和 `subagents` 只在需要子代理路径时使用，小七默认不需要。
@@ -170,7 +171,7 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 | N7 | 已验证 0.2.1-rc.3 用 `workspaceController.follow` 首帧读取工作区列表、按 `workspaceId` 创建会话及重试表现、相关错误码。 [验证记录](10-n7-workspace-validation.md) |
 | N8 | 已验证 0.2.1-rc.3 的审批、阻塞式及定时提问刷新与重连表现；该版本无 `state()`，已对实际可用的 `projections/list` 采样。 [验证记录](07-n8-pending-input-validation.md) |
 | N9 | 已验证测试 profile 中独立 Token 可通过 `anonymous` 路由，无需 DSH Peer |
-| N10 | DSH 插件能否向模型注册工具，工具调用时能否得知调用方会话 ID（关系到知识/记忆授权） |
+| N10 | 已验证 0.2.1-rc.3 可把工具注册在单个 Agent 的作用域内（`agent.ctx.tools.register()`），只有该会话能看到和调用，撤销从下一步起生效；执行时 `exec.agent` 给出调用方会话；子代理不继承，可在 `agent/created` 中单独注册。 [验证记录](12-n10-tool-scope-validation.md) |
 | N11 | 已验证 `tool/call` 在审批和执行之前，`tool/result` 按模型顺序提交，已记录进程内跟随采样 |
 | N12 | 插件级（不限定 Agent）的 `tools/result`、`agent/status` 监听器能否收到所有会话的事件；监听器中能否取得调用方会话 ID |
 | N13 | 0.2.1-rc.3 的工具审批实测 `approval/asked` 可带 `callId`，结束用审批请求 ID 配对；该版本无 `state().pendingInput` 接口。 [验证记录](07-n8-pending-input-validation.md) |
