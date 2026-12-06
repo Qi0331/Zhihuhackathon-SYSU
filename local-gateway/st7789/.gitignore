@@ -1,0 +1,4 @@
+__pycache__/
+.venv/
+device-token.txt
+*.wav

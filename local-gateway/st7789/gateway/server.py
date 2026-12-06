@@ -1,0 +1,185 @@
+"""Run: python server.py [--mock]. Cloud key is read only on this computer."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import hmac
+import json
+import logging
+import os
+from pathlib import Path
+import secrets
+import socket
+import wave
+
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+
+from bridge import Bridge, ProtocolError, configure_moss
+from mock_moss import MockMoss
+
+LOG = logging.getLogger('xiaoqi-moss')
+ENDPOINT = 'wss://api.mosi.cn/v1/realtime?model=moss-live-1.0'
+HERE = Path(__file__).resolve().parent
+
+
+def read_token(path: Path) -> str:
+    token = os.environ.get('QIMOSS_DEVICE_TOKEN', '').strip()
+    if not token:
+        if not path.exists():
+            path.write_text(secrets.token_urlsafe(32), encoding='ascii')
+        token = path.read_text(encoding='ascii').strip()
+    if not (16 <= len(token) <= 160) or any(ch.isspace() for ch in token):
+        raise ValueError('Device token must contain 16..160 non-whitespace characters')
+    return token
+
+
+def local_addresses() -> list[str]:
+    values = {'127.0.0.1'}
+    with contextlib.suppress(OSError):
+        values.update(addr[4][0] for addr in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
+    return sorted(values)
+
+
+async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None, echo_mode='auto') -> None:
+    hello = json.loads(await asyncio.wait_for(device.recv(), timeout=10))
+    if (not isinstance(hello, dict) or hello.get('type') != 'hello' or hello.get('version') != 1 or
+            hello.get('input_rate') != 16000 or hello.get('output_rate') != 24000):
+        raise ProtocolError('Firmware must use Qi PCM protocol v1, input 16 kHz, output 24 kHz')
+    session_id = await configure_moss(moss, instructions)
+    echo = None
+    if echo_mode == 'auto' and hello.get('aec') is False:
+        from echo_control import PlaybackEchoControl
+        echo = PlaybackEchoControl()
+    LOG.info('Gateway playback echo control: %s', 'active' if echo else 'bypass')
+    bridge = Bridge(device.send, moss.send, echo_control=echo)
+    await bridge.device_json({'type': 'hello', 'version': 1, 'session_id': session_id})
+    LOG.info('Device connected; AEC reference configured: %s', bool(hello.get('aec')))
+    activity = {'last_receipt': asyncio.get_running_loop().time()}
+
+    async def from_device():
+        recorded = 0
+        async for message in device:
+            if isinstance(message, str):
+                event = json.loads(message)
+                if isinstance(event, dict) and event.get('type', '').startswith('playback.'):
+                    activity['last_receipt'] = asyncio.get_running_loop().time()
+            elif record_mic is not None and bridge.listening and recorded < 16000 * 2 * 60:
+                part = message[:16000 * 2 * 60 - recorded]
+                record_mic.writeframesraw(part)
+                recorded += len(part)
+            await bridge.on_device(message)
+
+    async def from_moss():
+        async for message in moss:
+            if isinstance(message, str):
+                event = json.loads(message)
+                if event.get('action') == 'response.audio.started':
+                    activity['last_receipt'] = asyncio.get_running_loop().time()
+            await bridge.on_moss(message)
+
+    async def watchdog():
+        while True:
+            await asyncio.sleep(1)
+            if bridge.inflight and asyncio.get_running_loop().time() - activity['last_receipt'] > playback_timeout:
+                raise ProtocolError('Device playback receipts timed out; check speaker/I2S firmware')
+
+    tasks = [asyncio.create_task(coro) for coro in (from_device(), from_moss(), bridge.sender(), watchdog())]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if echo:
+            LOG.info('Echo control: filtered %d of %d capture frames with recent playback',
+                     echo.filtered_frames, echo.active_frames)
+
+
+async def run(args) -> None:
+    token = read_token(args.token_file)
+    key = os.environ.get('MOSS_API_KEY', '').strip()
+    if not args.mock and not key:
+        raise SystemExit('未设置 MOSS_API_KEY。请运行 start-gateway.ps1，或先使用 --mock 测试本地音频。')
+    semaphore = asyncio.Semaphore(1)
+
+    async def handler(device):
+        auth = device.request.headers.get('Authorization', '')
+        if not hmac.compare_digest(auth, 'Bearer ' + token):
+            await device.close(1008, 'Invalid device token')
+            return
+        if semaphore.locked():
+            await device.close(1013, 'One device at a time')
+            return
+        async with semaphore:
+            try:
+                if args.mock:
+                    mock = MockMoss()
+                    try:
+                        with contextlib.ExitStack() as stack:
+                            path = getattr(args, 'record_mic', None)
+                            recorder = stack.enter_context(wave.open(str(path), 'wb')) if path else None
+                            if recorder:
+                                recorder.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+                            await relay(device, mock, args.instructions, record_mic=recorder, echo_mode=getattr(args, "echo_control", "auto"))
+                    finally:
+                        await mock.close()
+                else:
+                    async with connect(ENDPOINT, additional_headers={'Authorization': 'Bearer ' + key},
+                                       max_size=2 * 1024 * 1024, max_queue=16, compression=None,
+                                       open_timeout=15, ping_interval=20, ping_timeout=20) as moss:
+                        await relay(device, moss, args.instructions, echo_mode=getattr(args, "echo_control", "auto"))
+            except ConnectionClosed:
+                LOG.info('Conversation closed')
+            except Exception as exc:
+                # Avoid dumping authenticated request objects, headers or key-bearing tracebacks.
+                LOG.error('Session failed (%s): %s', type(exc).__name__,
+                          str(exc) if isinstance(exc, ProtocolError) else 'Check API access and network')
+                message = str(exc) if isinstance(exc, ProtocolError) else 'MOSS 连接失败，请检查 API Key、账户权限和网络。'
+                with contextlib.suppress(ConnectionClosed):
+                    await device.send(json.dumps({'type': 'error', 'message': message}, ensure_ascii=False))
+            finally:
+                await device.close()
+
+    async def process_request(connection, request):
+        if request.path == '/health':
+            return connection.respond(200, json.dumps({'ok': True, 'mode': 'mock' if args.mock else 'moss', 'protocol': 1}))
+        if request.path not in ('/', '/device'):
+            return connection.respond(404, 'Not found\n')
+        return None
+
+    async with serve(handler, args.host, args.port, max_size=4096, max_queue=16,
+                     compression=None, ping_interval=20, ping_timeout=20, process_request=process_request):
+        LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')
+        for addr in local_addresses():
+            LOG.info('Gateway address: ws://%s:%d/device', addr, args.port)
+        LOG.info('Device token file: %s (contents are not printed)', args.token_file)
+        LOG.info('Keep this window open during conversations. Ctrl+C exits.')
+        await asyncio.Future()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--host', default='0.0.0.0')
+    parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--echo-control', choices=['auto', 'off'], default='auto')
+    parser.add_argument('--mock', action='store_true', help='Offline tone test, no API key, no AI/ASR')
+    parser.add_argument('--token-file', type=Path, default=HERE / 'device-token.txt')
+    parser.add_argument('--instructions', default='用简短自然的中文回答。用户修正问题时，按最新要求继续对话。')
+    parser.add_argument('--record-mic', type=Path, help='With --mock, explicitly record up to 60 seconds of microphone PCM to WAV')
+    args = parser.parse_args()
+    if args.record_mic and not args.mock:
+        parser.error('--record-mic is only available with --mock')
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+    try:
+        asyncio.run(run(args))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == '__main__':
+    main()
