@@ -30,7 +30,8 @@ function choose(id, focus) {
   selected = id;
   showNotes();
   if (!graph) return;
-  graph.nodeColor(n => n.id === selected ? "#0066cc" : n.role === "Primary" ? "#808aaa" : "#c1b1a0");
+  if (localMode) drawGraph();
+  graph.nodeCanvasObject(paintNode);
   const node = graph.graphData().nodes.find(n => n.id === selected);
   if (focus && Number.isFinite(node?.x)) { graph.centerAt(node.x,node.y,effect); graph.zoom(2,effect); }
 }
@@ -59,36 +60,95 @@ function showNotes() {
 function memoryEmpty() {
   return ({error:"存档读取失败",loading:"正在读取…"})[mem.status] || "暂无已保存的记忆";
 }
+let localMode = false, hover = null, neighbors = new Map();
+const dayPrefix = "date/";
+function dayOf(time) {
+  const match = /^(\d{4})-?(\d{2})-?(\d{2})/.exec(time || "");
+  return match && match.slice(1).join("-");
+}
+function buildMap() {
+  const nodes = mem.notes.map(n => ({id:n.id, title:n.title}));
+  const ids = new Set(nodes.map(n => n.id));
+  const days = new Map(), seen = new Set(), links = [];
+  const connect = (a,b,calendar) => {
+    const key = JSON.stringify([a,b].sort());
+    if (a === b || seen.has(key)) return;
+    seen.add(key); links.push({source:a,target:b,calendar});
+  };
+  for (const n of mem.notes) {
+    for (const other of n.links) if (ids.has(other)) connect(n.id,other,false);
+    const day = dayOf(n.time);
+    if ($("dates").checked && day) {
+      if (!days.has(day)) {
+        let id = dayPrefix + day;
+        while (ids.has(id)) id += "/";
+        days.set(day,id); nodes.push({id,title:day,calendar:true});
+      }
+      connect(n.id,days.get(day),true);
+    }
+  }
+  neighbors = new Map(nodes.map(n => [n.id,new Set()]));
+  for (const l of links) {
+    neighbors.get(l.source).add(l.target); neighbors.get(l.target).add(l.source);
+  }
+  if (!localMode || !selected) return {nodes,links};
+  const visible = new Set([selected,...(neighbors.get(selected) || [])]);
+  return {nodes:nodes.filter(n => visible.has(n.id)),links:links.filter(l => visible.has(l.source) && visible.has(l.target))};
+}
+function paintNode(n,ctx,scale) {
+  const active = n.id === selected;
+  const near = !hover || hover === n.id || neighbors.get(hover)?.has(n.id);
+  const r = n.calendar ? 5 : Math.min(8, 4+Math.sqrt(neighbors.get(n.id)?.size || 0));
+  ctx.save(); ctx.translate(n.x,n.y); ctx.globalAlpha = near ? 1 : .30;
+  if (active) {
+    ctx.beginPath();ctx.arc(0,0,r+4,0,Math.PI*2);
+    ctx.strokeStyle="#b7a2ff";ctx.lineWidth=1/scale;ctx.stroke();
+  }
+  ctx.fillStyle=n.calendar ? "#66caba" : active ? "#c5adff" : "#b5b5c9";
+  ctx.beginPath();
+  if (n.calendar) {ctx.moveTo(0,-r-1);ctx.lineTo(r+1,0);ctx.lineTo(0,r+1);ctx.lineTo(-r-1,0);ctx.closePath();}
+  else ctx.arc(0,0,r,0,Math.PI*2);
+  ctx.fill();
+  if (scale>.55 || active || n.id===hover) {
+    ctx.font=(12/scale)+"px system-ui";ctx.textAlign="center";
+    const title=Array.from(n.title),label=title.length>15 ? title.slice(0,14).join("")+"…" : n.title;
+    ctx.lineWidth=4/scale;ctx.strokeStyle="#22232c";ctx.strokeText(label,0,r+17/scale);
+    ctx.fillStyle=n.calendar ? "#9adacf" : "#ebe8f5";ctx.fillText(label,0,r+17/scale);
+  }
+  ctx.restore();
+}
 function drawGraph() {
   if ($("memory").hidden) return;
   const el = $("graph");
   if (!graph) {
-    graph = new ForceGraph(el).nodeLabel(() => "").nodeRelSize(5).linkColor(() => "#a5b5ca")
-      .onNodeClick(n => choose(n.id,true)).cooldownTicks(75)
-      .nodeCanvasObjectMode(() => "after").nodeCanvasObject((n,ctx,scale) => {
-        if (scale < 0.75 && n.id !== selected) return;
-        const size = 11/scale;
-        ctx.font = size+"px sans-serif"; ctx.fillStyle = "#363642"; ctx.textAlign = "center";
-        ctx.fillText(n.title.slice(0,12),n.x,n.y+6+size);
-      });
+    graph = new ForceGraph(el).backgroundColor("transparent").nodeLabel(() => "")
+      .nodeCanvasObject(paintNode).nodeRelSize(7).linkWidth(1)
+      .linkLineDash(l => l.calendar ? [3,4] : null)
+      .linkColor(l => !hover || l.source.id===hover || l.target.id===hover ? (l.calendar ? "#59827f" : "#a598c5") : "#44444d")
+      .onNodeHover(n => {hover=n?.id;graph.nodeCanvasObject(paintNode);})
+      .onNodeClick(n => {if (!n.calendar) choose(n.id,true);})
+      .cooldownTicks(85);
+    graph.d3Force("link").distance(90);
+    graph.d3Force("charge").strength(-330);
     new ResizeObserver(() => {
       if (el.clientWidth) graph.width(el.clientWidth).height(el.clientHeight);
     }).observe(el);
   }
   graph.width(el.clientWidth).height(el.clientHeight);
-  const key = JSON.stringify(mem.notes.map(n => [n.id,n.title,n.role,n.links]));
+  const key = JSON.stringify([mem.notes.map(n => [n.id,n.title,n.time,n.links]),$("dates").checked,localMode,localMode && selected]);
   if (key !== signature) {
-    signature = key;
-    const ids = new Set(mem.notes.map(n => n.id)), seen = new Set(), links = [];
-    for (const n of mem.notes) for (const k of n.links) {
-      const pair = JSON.stringify([k,n.id].sort());
-      if (ids.has(k) && !seen.has(pair)) {seen.add(pair);links.push({source:n.id,target:k});}
-    }
-    graph.graphData({nodes:mem.notes.map(n => ({...n})),links});
-    choose(selected,false);
+    signature = key;hover=null;
+    const model=buildMap();
+    graph.graphData(model);
+    graph.onEngineStop(() => {graph.zoomToFit(effect,55);graph.onEngineStop(()=>{});});
+    text("mapCount",mem.notes.length+" 条记忆");
   }
   text("graphEmpty",mem.notes.length ? "" : memoryEmpty());
 }
+$("local").onclick = () => {
+  localMode=!localMode;$("local").setAttribute("aria-pressed",String(localMode));drawGraph();
+};
+$("dates").onchange=drawGraph;
 function showSessions() {
   const list = $("sessionList"), tasks = $("tasks");
   list.replaceChildren(); tasks.replaceChildren();
