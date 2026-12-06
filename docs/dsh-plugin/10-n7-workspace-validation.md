@@ -41,9 +41,12 @@
 3. **错误码**：工作区不存在或已删除时返回 `404 WORKSPACE_NOT_FOUND`，与 `SESSION_NOT_FOUND` 一致，MOSS 能明确告诉用户“找不到这个工作区”（[V1.0.2 C7](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#8-c7-workspace_not_found)）。
 4. **MOSS 按名称找工作区**：契约新增 `GET /workspaces`，返回 DSH 已登记工作区的 ID 和标题，不返回目录路径；网关按白名单过滤后交给 MOSS。标题以 DSH 为准，用户在 DSH 改名后语音侧自动更新（[V1.0.2 C6](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#7-c6-列出工作区)）。未采用的方案是在网关配置“名称=ID”，用户改名后需手动同步。
 
-第 3、4 条是接口变更，网关确认 V1.0.2 后生效。在此之前插件不提供 `GET /workspaces`；工作区不存在时暂时返回 `INVALID_ARGUMENT`，因为网关只接受已知错误码（`local-gateway/src/dsh/client.ts:12`）。
+5. **在工作区中找会话**：`GET /sessions` 增加可选参数 `workspace_id`，可与内容搜索组合，默认隐藏 DSH 中已归档的会话；会话列表项带所属工作区 ID（[V1.0.2 C8](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#9-c8-按工作区查找会话)）。这样用户说“继续某项目里关于某事的对话”时，MOSS 能先找工作区、再在其中找会话。
+
+第 3–5 条是接口变更，网关确认 V1.0.2 后生效。在此之前插件不提供 `GET /workspaces`；工作区不存在时暂时返回 `INVALID_ARGUMENT`，因为网关只接受已知错误码（`local-gateway/src/dsh/client.ts:12`）。
 
 ## 5. 限制
 
 - 隔离 profile 开始时没有工作区。按源码说明，桌面版首次使用会初始化一个默认工作区（`initializeDefault`），本次未在用户的真实 DSH 中核对。
-- 工作区列表还带有已归档和已置顶的会话。`GET /sessions` 是否隐藏 DSH 中已归档的会话，本次未定。
+- 按工作区筛选会话时默认隐藏 DSH 中已归档的会话（C8）；不带 `workspace_id` 的全局会话列表是否也隐藏，本次未定。
+- DSH 界面里新建的会话是否都归在某个工作区下，需要在用户的真实 DSH 中核对。

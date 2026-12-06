@@ -113,6 +113,7 @@
 | `running`、`agent_available`、`blank` | 同名字段 |
 | `is_bound` | 与绑定服务比对 |
 
+- **按工作区筛选**（[V1.0.2 C8](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#9-c8-按工作区查找会话) 草案，待网关确认）：带 `workspace_id` 时读一次工作区列表，只保留其 `sessionIds` 中、且不在 `archivedSessionIds` 中的会话；工作区不存在返回 `WORKSPACE_NOT_FOUND`。与 `query` 同时使用时先搜索、后筛选。列表项和 §3.2 单个会话增加可选的 `workspace_id`，取自工作区列表，不属于任何工作区时省略。
 - **不返回**：`cwd`、`snippet`（搜索摘录可能含私人内容，契约没有这个字段）、`origin`、队列内容。
 - **子会话**：带 `parentSessionId` 的子会话默认过滤掉（候选，Q13）。
 

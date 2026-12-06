@@ -35,7 +35,7 @@
 
 ### M2 控制与摘要
 
-- 创建会话（`workspace_id`）及创建后自动绑定；列出工作区（`GET /workspaces`）。N7 已实测，Q14 已确认，接口部分待网关确认 V1.0.2。
+- 创建会话（`workspace_id`）及创建后自动绑定；列出工作区（`GET /workspaces`）；会话列表按工作区筛选。N7 已实测，Q14 已确认，接口部分待网关确认 V1.0.2。
 - 运行中引导：`queue` 与满足条件的 `steer`。0.2.1-rc.3 按独占当前轮、“下一轮”队列为空、跟随无缺口三个条件开放插话（Q22，[04 §6](04-module-design.md#6-运行中引导)）。
 - 精准取消：只做排队任务的移除。0.2.1-rc.3 不开放运行中取消（2026-12-06 确认，04 §7），009 的取消场景只验证排队任务。
 - 交接摘要 A 版（规则抽取）。
@@ -52,7 +52,7 @@
 | `sessions.list` / `bind` | true | true | true |
 | `sessions.search` | 取决于宿主全文索引是否启用 | 同 M1 | 同 M1 |
 | `sessions.create` | false | true | true |
-| `sessions.workspaces`（V1.0.2 C6 草案） | 无此字段 | true（网关确认后） | true |
+| `sessions.workspaces`（V1.0.2 C6、C8 草案） | 无此字段 | true（网关确认后） | true |
 | `sessions.handover_summary` | false | true | true |
 | `tasks.submit` / `status` | true | true | true |
 | `tasks.guidance` | false | true | true |
@@ -125,7 +125,7 @@
 | Q11 | 知识/记忆工具的注册机制（N10）与数据服务接口 | 跨模块接口 | 插件 + 知识记忆模块 |
 | Q12 | 提交给 DSH 的内容是否加“小七语音”来源标记，以及标记形式 | 产品 | 项目负责人 |
 | Q13 | 会话列表是否过滤子代理的子会话 | 产品 | 插件 + 网关 |
-| Q14 | 已确认（2026-12-06）：存在性以 DSH 登记为准，语音侧授权沿用网关 `QI_WORKSPACE_IDS`；新增 `404 WORKSPACE_NOT_FOUND` 和 `GET /workspaces`（[变更说明 V1.0.2 C6、C7](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#7-c6-列出工作区)），接口部分待网关确认。依据 N7（[10](10-n7-workspace-validation.md)） | 技术 + 跨模块接口 | 项目负责人 + 网关 |
+| Q14 | 已确认（2026-12-06）：存在性以 DSH 登记为准，语音侧授权沿用网关 `QI_WORKSPACE_IDS`；新增 `404 WORKSPACE_NOT_FOUND`、`GET /workspaces`，会话列表可按工作区筛选并带所属工作区 ID（[变更说明 V1.0.2 C6–C8](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#7-c6-列出工作区)），接口部分待网关确认。依据 N7（[10](10-n7-workspace-validation.md)） | 技术 + 跨模块接口 | 项目负责人 + 网关 |
 | Q15 | 管理前端如何读取绑定状态 | 跨模块接口 | 前端 + 网关 + 插件 |
 | Q16 | 代码目录、新建工程还是 fork、负责人 | 团队 | 项目负责人 |
 | Q17 | SSE 并发连接数上限 | 技术 | 网关 + 插件 |
