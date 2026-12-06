@@ -43,18 +43,18 @@ def local_addresses() -> list[str]:
     return sorted(values)
 
 
-async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None, echo_mode='auto') -> None:
+async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None, echo_mode='auto', memory=None) -> None:
     hello = json.loads(await asyncio.wait_for(device.recv(), timeout=10))
     if (not isinstance(hello, dict) or hello.get('type') != 'hello' or hello.get('version') != 1 or
             hello.get('input_rate') != 16000 or hello.get('output_rate') != 24000):
         raise ProtocolError('Firmware must use Qi PCM protocol v1, input 16 kHz, output 24 kHz')
-    session_id = await configure_moss(moss, instructions)
+    session_id = await configure_moss(moss, instructions, memory=memory is not None)
     echo = None
     if echo_mode == 'auto' and hello.get('aec') is False:
         from echo_control import PlaybackEchoControl
         echo = PlaybackEchoControl()
     LOG.info('Gateway playback echo control: %s', 'active' if echo else 'bypass')
-    bridge = Bridge(device.send, moss.send, echo_control=echo)
+    bridge = Bridge(device.send, moss.send, echo_control=echo, memory=memory)
     await bridge.device_json({'type': 'hello', 'version': 1, 'session_id': session_id})
     LOG.info('Device connected; AEC reference configured: %s', bool(hello.get('aec')))
     activity = {'last_receipt': asyncio.get_running_loop().time()}
@@ -92,9 +92,13 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
         for task in done:
             task.result()
     finally:
+        bridge.listening = False
+        tasks.extend(bridge.memory_tasks - bridge.memory_writes)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        # Finish authorized commands even if the device disconnects immediately after speaking.
+        await asyncio.gather(*bridge.memory_writes, return_exceptions=True)
         if echo:
             LOG.info('Echo control: filtered %d of %d capture frames with recent playback; secondary path used on %d',
                      echo.filtered_frames, echo.active_frames, echo.reflected_frames)
@@ -105,6 +109,11 @@ async def run(args) -> None:
     key = os.environ.get('MOSS_API_KEY', '').strip()
     if not args.mock and not key:
         raise SystemExit('未设置 MOSS_API_KEY。请运行 start-gateway.ps1，或先使用 --mock 测试本地音频。')
+    memory = None
+    if getattr(args, "memory", None):
+        from personal_memory import PersonalMemory
+        memory = PersonalMemory(Path(os.environ["QI_MEM_ROOT"]), args.memory_store, args.memory == "deepseek")
+        LOG.info("Qi Mem ready (%s)", args.memory)
     semaphore = asyncio.Semaphore(1)
 
     async def handler(device):
@@ -132,7 +141,7 @@ async def run(args) -> None:
                     async with connect(ENDPOINT, additional_headers={'Authorization': 'Bearer ' + key},
                                        max_size=2 * 1024 * 1024, max_queue=16, compression=None,
                                        open_timeout=15, ping_interval=20, ping_timeout=20) as moss:
-                        await relay(device, moss, args.instructions, echo_mode=getattr(args, "echo_control", "auto"))
+                        await relay(device, moss, args.instructions, memory=memory, echo_mode=getattr(args, "echo_control", "auto"))
             except ConnectionClosed:
                 LOG.info('Conversation closed')
             except Exception as exc:
@@ -171,7 +180,11 @@ def main():
     parser.add_argument('--token-file', type=Path, default=HERE / 'device-token.txt')
     parser.add_argument('--instructions', default='用简短自然的中文回答。用户修正问题时，按最新要求继续对话。')
     parser.add_argument('--record-mic', type=Path, help='With --mock, explicitly record up to 60 seconds of microphone PCM to WAV')
+    parser.add_argument('--memory', choices=['local', 'deepseek'])
+    parser.add_argument('--memory-store', type=Path, default=Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "memory" / "board.json")
     args = parser.parse_args()
+    if args.mock and args.memory:
+        parser.error('--memory requires a voice session')
     if args.record_mic and not args.mock:
         parser.error('--record-mic is only available with --mock')
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')

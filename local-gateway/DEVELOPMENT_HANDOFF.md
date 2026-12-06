@@ -1,14 +1,18 @@
 # 本地语音网关｜开发交接与待办
 
-> 更新：2026-12-05。007 MOSS 工具与 DSH 业务适配已开发，待集中验收。008 SSE 事件接入已开发。下一任务：**009 集中验收**。006 已提交代码、待验收（[Issue #6](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)）。
-> 本文为开发执行入口，不是新产品架构或接口规范；不替代 V1.1 与正式接口契约。
-> 用户决定：先推进开发，集中执行测试；任何尚未验收的任务不得标记 Done。
+## 当前交接（2026-12-06）
 
-## 当前交接：桌面网关宿主
+| 测试对象 | 代码位置 | 已有记录 | 下一步 |
+| --- | --- | --- | --- |
+| 桌面网关与 DSH | main，任务 005–008 和桌面宿主已合入 | 已交付工具、HTTP 客户端、事件订阅与宿主入口 | 按[桌面联调指南](EVENING_TEST.md)使用真实插件执行任务 009 |
+| ST7789 语音与打断 | [PR #11](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/11) | 板载麦克风对话、外放和打断已有实机反馈 | 继续对照音量、距离和连续播报条件 |
+| 板端个人记忆 | [PR #12](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/12)，基于 #11 | 实机出现本地保存回执；个人记忆版本共 36 项本地测试通过 | 2026-12-06 用户反馈本轮板端记忆复测通过；可选 DeepSeek 单独验证 |
 
-从 `feat/gateway-host` 测试，基线为 PR #9 的 23a0580。启动与结果记录见[今晚联调说明](EVENING_TEST.md)。新增宿主、小七绑定后自动交接、SQLite 事件/待播游标、按需打开语音及桌面 PCM 采播。真实插件、MOSS 与硬件验证待执行。以下 006 的开发要求和限制保留作历史记录。
+板端使用单用户本地存档，支持自动保存用户自述的偏好、同句免记、自然查询、更正和删除。安装、凭证和验证步骤见[板端个人记忆指南](st7789/README.md#个人记忆)。可选 DeepSeek 关系分析及 DSH 访问记忆的授权仍待分别验证和接入。
 
-## 1. Codex 接手顺序
+## 历史记录 · 任务 006 接手顺序
+
+以下第 1–7 节保留开发时的分支基线、审查项目与交付约定。当前状态见上表。
 
 1. 检查本地工作区是否干净，获取 GitHub 最新 main 与分支、PR 状态；不要覆盖其他开发者工作。
 2. 阅读根目录 AGENTS.md、README.md、docs/PRODUCT_ARCHITECTURE_V1.1.md、docs/PROJECT_STATUS_AND_DECISIONS.md、docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md、docs/research/08-open-source-reuse-and-plugin-gaps.md、本目录 README.md。
