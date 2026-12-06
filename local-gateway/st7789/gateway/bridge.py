@@ -10,7 +10,7 @@ import asyncio
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 import json
-from personal_memory import MEMORY_TOOL, INSTRUCTIONS, HELP, command
+from personal_memory import MEMORY_TOOL, INSTRUCTIONS, HELP, MemoryDialogue
 import logging
 import secrets
 import struct
@@ -69,6 +69,8 @@ class Frame:
 class Bridge:
     def __init__(self, send_device: Send, send_moss: Send, *, credits: int = 8,
                  max_pending_frames: int = 500, echo_control=None, memory=None):
+        self.dialogue = MemoryDialogue()
+        self.final_text = ""
         self.memory = memory
         self.memory_tasks = set()
         self.memory_writes = set()
@@ -100,7 +102,14 @@ class Bridge:
 
     async def apply_memory(self, request, turn):
         try:
-            result = await asyncio.to_thread(self.memory.execute, request)
+            if request[0] == "propose":
+                result = {"status": "等待确认", "question": f"要我记下「{request[1]}」吗？"}
+            elif request[0] == "clarify":
+                result = {"status": "请再说一遍想让我记下的内容"}
+            elif request[0] == "decline":
+                result = {"status": "未保存"}
+            else:
+                result = await asyncio.to_thread(self.memory.execute, request)
         except Exception as exc:
             logging.getLogger(__name__).warning("Qi Mem %s failed (%s)", request[0], type(exc).__name__)
             result = {"status": "记忆操作失败，请检查本机网关"}
@@ -108,7 +117,7 @@ class Bridge:
         receipt = result.get("status", f"找到 {len(matches)} 条")
         logging.getLogger(__name__).info("Qi Mem %s | %s", request[0], receipt)
         if self.listening and self.speech_turn == turn:
-            lines = [item["text"] for item in matches]
+            lines = [result["question"]] if "question" in result else [item["text"] for item in matches]
             await self.device_json({"type": "tts", "state": "sentence_start",
                                     "text": ("本地记忆：" + "；".join([receipt, *lines]))[:480]})
         return result
@@ -116,7 +125,8 @@ class Bridge:
     def on_final_transcript(self, text):
         if self.transcribed.is_set():
             return
-        request = command(text)
+        self.final_text = text.strip()[:513]
+        request = self.dialogue.interpret(text, self.speech_turn)
         if request:
             task = asyncio.create_task(self.apply_memory(request, self.speech_turn))
             self.memory_result = task
@@ -125,15 +135,30 @@ class Bridge:
             self.memory_tasks.add(task)
             task.add_done_callback(self.finish_memory_task)
         else:
-            logging.getLogger(__name__).info("Qi Mem | 本轮未匹配明确记忆指令")
+            logging.getLogger(__name__).debug("Qi Mem | 无本地操作")
         self.transcribed.set()
 
-    async def memory_call(self, call_id, turn, ready):
+    async def memory_call(self, call_id, turn, ready, arguments):
         try:
             await asyncio.wait_for(ready.wait(), timeout=3)
             if self.speech_turn != turn or not self.listening:
                 return
             result = await asyncio.shield(self.memory_result) if self.memory_result else {"status": HELP}
+            # MOSS can recognize novel phrasings. Its arguments may request a lookup or an offer, never a write.
+            try:
+                args = json.loads(arguments or "{}")
+            except (TypeError, ValueError):
+                args = {}
+            if isinstance(args, dict) and 0 < len(self.final_text) <= 512:
+                keyword = args.get("keyword")
+                if args.get("intent") == "recall" and isinstance(keyword, str) and 0 < len(keyword.strip()) <= 64:
+                    if not self.memory_result or result.get("matches") == []:
+                        result = await self.apply_memory(("recall", keyword.strip()), turn)
+                elif not self.memory_result and args.get("intent") == "propose" and "我" in self.final_text:
+                    if not any(word in self.final_text for word in ("别记", "不要", "不用", "密码", "密钥")):
+                        offer = self.dialogue.propose(self.final_text.strip("。， "), turn)
+                        if offer:
+                            result = await self.apply_memory(offer, turn)
         except asyncio.TimeoutError:
             result = {"status": "尚未收到完整指令，请再说一次"}
         except Exception as exc:
@@ -150,7 +175,7 @@ class Bridge:
         if not self.listening or not isinstance(call_id, str) or not call_id or self.memory_turn == self.speech_turn:
             return
         self.memory_turn = self.speech_turn
-        task = asyncio.create_task(self.memory_call(call_id, self.speech_turn, self.transcribed))
+        task = asyncio.create_task(self.memory_call(call_id, self.speech_turn, self.transcribed, data.get("arguments")))
         self.memory_tasks.add(task)
         task.add_done_callback(self.finish_memory_task)
 
@@ -388,6 +413,8 @@ class Bridge:
             if enabled != self.listening:
                 self.listening = enabled
                 if self.memory and not enabled:
+                    self.dialogue.pending = None
+                    self.dialogue.previous = None
                     self.speech_turn += 1
                     self.memory_result = None
                     self.transcribed = asyncio.Event()
@@ -457,7 +484,7 @@ async def configure_moss(ws, instructions: str, memory=False) -> str:
     await exchange({'action': 'session.update', 'session': {'persona': {'name': '小七',
                     'prompt': '你叫小七，是一个友善、简洁的中文语音助手。'},
                     'instructions': instructions + (INSTRUCTIONS if memory else '') + '\n遇到难题或日常逗乐，先调用一次 show_expression 再自然回答。'
-                    '普通问答直接回答。表情仅供屏幕显示，勿念出标签、解释选图或重复调用。',
+                    '与个人资料无关的普通问答直接回答。表情仅供屏幕显示，勿念出标签、解释选图或重复调用。',
                     'tools': [FACE_TOOL, MEMORY_TOOL] if memory else [FACE_TOOL]}}, 'session.updated')
     media = await exchange({'action': 'media.configure', 'input_audio': {'format': 'pcm16'},
                             'output_audio': {'format': 'pcm16', 'sample_rate': RATE},
