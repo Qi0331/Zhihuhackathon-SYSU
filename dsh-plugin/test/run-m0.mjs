@@ -156,10 +156,10 @@ try {
     await writeFile(join(root, 'm1-report.json'), `${JSON.stringify(report, null, 2)}\n`);
   } else {
     const reportFile = join(root, 'native-contract.json');
-    await waitFor(() => existsSync(reportFile), 'DSH did not finish the native assertions', 65000);
+    await waitFor(() => existsSync(reportFile), 'DSH did not finish the native assertions', 120000);
     report = JSON.parse(await readFile(reportFile, 'utf8'));
     assert.equal(report.failure, undefined);
-    for (const id of ['N1', 'N2', 'N3', 'N4', 'N5', 'N8', 'N11']) assert.ok(report[id], id);
+    for (const id of ['N1', 'N2', 'N3', 'N4', 'N5', 'N8', 'N11', 'STEER']) assert.ok(report[id], id);
     report.N9 = { anonymousWithoutPeer: true, tokenRequired: true, forwardedRejected: true };
   }
   console.log(JSON.stringify(report, null, 2));

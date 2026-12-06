@@ -174,3 +174,4 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 | N11 | 已验证 `tool/call` 在审批和执行之前，`tool/result` 按模型顺序提交，已记录进程内跟随采样 |
 | N12 | 插件级（不限定 Agent）的 `tools/result`、`agent/status` 监听器能否收到所有会话的事件；监听器中能否取得调用方会话 ID |
 | N13 | 0.2.1-rc.3 的工具审批实测 `approval/asked` 可带 `callId`，结束用审批请求 ID 配对；该版本无 `state().pendingInput` 接口。 [验证记录](07-n8-pending-input-validation.md) |
+| N14 | 0.2.1-rc.3 的插话（`steer`）去向与误投窗口已实测：运行中进入当前轮，空闲时自开一轮，目标轮结束且队列下一项已开始时误投；窗口本机不超过 5 ms。 [验证记录](09-steer-validation.md) |

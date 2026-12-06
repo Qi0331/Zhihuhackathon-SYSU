@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { controllerMethods } from '../../lib/environment.mjs';
 import { pendingApprovalsAtOpen, verifyQuestions } from './pending-input.mjs';
+import { verifySteer } from './steer.mjs';
 
 export const name = 'qi-dsh-m0-native-contract';
 export const inject = ['webServer', 'sessionController', 'remoteAccess', 'llm', 'tools', 'approval', 'userQuestions'];
@@ -127,6 +128,7 @@ async function run(ctx, root, result) {
   }, { global: true });
 
   let response = 'hold';
+  let scripted;
   let modelEntered = false;
   let releaseModel = false;
   let approvalAt;
@@ -136,7 +138,12 @@ async function run(ctx, root, result) {
   let secondToolFinished = false;
   let questionCall;
 
-  ctx.llm.registerAdapter([provider], adapter(async function* ({ signal: cancelled }) {
+  ctx.llm.registerAdapter([provider], adapter(async function* (options) {
+    if (scripted) {
+      yield* scripted(options);
+      return;
+    }
+    const { signal: cancelled } = options;
     const current = response;
     if (current !== 'error') response = 'text';
     if (current === 'hold' || current === 'cancel') {
@@ -326,6 +333,9 @@ async function run(ctx, root, result) {
         return api.prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: content('N8 fixture request') }, signal());
       },
     }));
+
+    result.STEER = await verifySteer({ ctx, api, cwd, watch, until, signal, textResponse, toolResponse,
+      setScript(script) { scripted = script; } });
   } finally {
     approve = releaseFirstTool = releaseModel = true;
     await live.close();
