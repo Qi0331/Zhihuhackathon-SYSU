@@ -1,0 +1,395 @@
+"""Qi PCM v1 <-> MOSS-Live. No cloud credentials or codec library in this module.
+
+The LAN protocol uses raw 16 kHz mono PCM upstream. Downstream messages are
+QPCM | epoch:u32le | frame:u32le | <=480 samples of 24 kHz mono PCM S16LE.
+Device DMA receipts, not network sends, advance MOSS playback acknowledgements.
+"""
+from __future__ import annotations
+
+import asyncio
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field
+import json
+import secrets
+import struct
+from typing import Awaitable, Callable
+
+Send = Callable[[str | bytes], Awaitable[None]]
+RATE = 24000
+FRAME_SAMPLES = 480
+HEADER = struct.Struct('<4sII')
+SCENE_ICONS = {'hard_problem': 'confused', 'playful': 'laughing'}
+FACE_TOOL = {
+    'type': 'function', 'name': 'show_expression',
+    'description': '给小七的屏幕选择本轮表情。需要多步推理、排查或权衡时选 hard_problem；讲笑话、玩梗时选 playful。',
+    'parameters': {'type': 'object', 'properties': {
+        'scene': {'type': 'string', 'enum': list(SCENE_ICONS)}},
+        'required': ['scene'], 'additionalProperties': False},
+}
+
+
+class ProtocolError(ValueError):
+    pass
+
+
+@dataclass
+class Chunk:
+    chunk_id: str
+    total_samples: int
+    played_samples: int = 0
+    acknowledged: bool = False
+
+
+@dataclass
+class Reply:
+    run_id: str
+    turn_id: str
+    epoch: int
+    chunks: list[Chunk] = field(default_factory=list)
+    done: bool = False
+    stop_requested: bool = False
+    stopped: bool = False
+    completed: bool = False
+
+
+@dataclass
+class Frame:
+    reply: Reply
+    chunk: Chunk
+    frame_id: int
+    pcm: bytes
+
+    @property
+    def samples(self) -> int:
+        return len(self.pcm) // 2
+
+
+class Bridge:
+    def __init__(self, send_device: Send, send_moss: Send, *, credits: int = 8,
+                 max_pending_frames: int = 500, echo_control=None):
+        self.echo_control = echo_control
+        self._send_device = send_device
+        self._send_moss = send_moss
+        self._device_lock = asyncio.Lock()
+        self._moss_lock = asyncio.Lock()
+        self._changed = asyncio.Event()
+        self.replies: OrderedDict[tuple[str, str], Reply] = OrderedDict()
+        self._epochs: dict[int, Reply] = {}
+        self.pending: deque[Frame] = deque()
+        self.inflight: dict[int, Frame] = {}
+        self._context: tuple[str, str, str] | None = None
+        self._epoch = secrets.randbelow(1_000_000_000) + 1
+        self._frame = 0
+        self.credits = credits
+        self.max_pending_frames = max_pending_frames
+        self.listening = False
+        self.user_speaking = False
+        self.waiting_for_reply = False
+        self.scene_icon = None
+        self.speech_turn = 0
+        self.face_calls = OrderedDict()
+        self.pending_face_results = {}
+
+    async def show_icon(self, icon: str) -> None:
+        await self.device_json({'type': 'llm', 'emotion': icon})
+
+    async def choose_face(self, data: dict) -> None:
+        call_id = data.get('call_id')
+        if (data.get('name') != FACE_TOOL['name'] or not isinstance(call_id, str)
+                or not call_id or call_id in self.face_calls):
+            return
+        self.face_calls[call_id] = True
+        if len(self.face_calls) > 256:
+            oldest, _ = self.face_calls.popitem(last=False)
+            self.pending_face_results.pop(oldest, None)
+        try:
+            args = json.loads(data.get('arguments'))
+        except (TypeError, ValueError):
+            args = None
+        scene = args.get('scene') if isinstance(args, dict) and set(args) == {'scene'} else None
+        icon = SCENE_ICONS.get(scene) if isinstance(scene, str) else None
+        applied = bool(icon and self.listening and not self.user_speaking)
+        if applied:
+            self.scene_icon = icon
+            await self.show_icon(icon)
+        self.pending_face_results[call_id] = self.speech_turn
+        await self.moss_json({'action': 'conversation.item.create', 'item': {
+            'type': 'function_call_output', 'call_id': call_id,
+            'output': json.dumps({'applied': applied})}})
+
+    async def device_json(self, value: dict) -> None:
+        async with self._device_lock:
+            await self._send_device(json.dumps(value, ensure_ascii=False))
+
+    async def moss_json(self, value: dict) -> None:
+        async with self._moss_lock:
+            await self._send_moss(json.dumps(value, ensure_ascii=False))
+
+    @staticmethod
+    def _identity(data: dict) -> tuple[str, str]:
+        values = (data.get('run_id'), data.get('turn_id'))
+        if not all(isinstance(v, str) and v and len(v) <= 256 for v in values):
+            raise ProtocolError('MOSS reply has missing or invalid run_id/turn_id')
+        return values
+
+    def _reply(self, data: dict) -> Reply | None:
+        return self.replies.get(self._identity(data))
+
+    async def _start(self, data: dict) -> Reply:
+        key = self._identity(data)
+        if key in self.replies:
+            return self.replies[key]
+        for previous in list(self.replies.values()):
+            if not previous.completed and not previous.stop_requested:
+                await self._stop(previous)
+        # Bound retained tombstones while retaining recent stopped identities so
+        # late audio contexts cannot resurrect an interrupted reply.
+        while len(self.replies) >= 256:
+            old_key, old = next(iter(self.replies.items()))
+            if not (old.stopped or old.completed):
+                raise ProtocolError('Too many unfinished replies')
+            self.replies.pop(old_key)
+            self._epochs.pop(old.epoch, None)
+        if self.echo_control:
+            self.echo_control.reset()
+        self._epoch += 1
+        reply = Reply(*key, self._epoch)
+        self.replies[key] = reply
+        self._epochs[reply.epoch] = reply
+        await self.device_json({'type': 'audio.start', 'epoch': reply.epoch})
+        if self.listening and not self.user_speaking:
+            self.waiting_for_reply = False
+            await self.show_icon(self.scene_icon or 'happy')
+        return reply
+
+    async def on_moss(self, message: str | bytes) -> None:
+        if isinstance(message, bytes):
+            if self._context is None:
+                raise ProtocolError('PCM received without response.audio.context')
+            run_id, turn_id, chunk_id = self._context
+            self._context = None
+            reply = self.replies.get((run_id, turn_id))
+            if reply is None:
+                raise ProtocolError('Audio received for an unknown reply')
+            if reply.stop_requested or reply.completed:
+                return
+            if len(message) % 2:
+                raise ProtocolError('PCM16 must contain whole samples')
+            if any(chunk.chunk_id == chunk_id for chunk in reply.chunks):
+                raise ProtocolError('Duplicate audio chunk_id')
+            count = max(1, (len(message) + FRAME_SAMPLES * 2 - 1) // (FRAME_SAMPLES * 2))
+            if len(self.pending) + count > self.max_pending_frames:
+                raise ProtocolError('Playback backlog exceeds 10 seconds; ending session instead of dropping speech')
+            chunk = Chunk(chunk_id, len(message) // 2)
+            reply.chunks.append(chunk)
+            for i in range(count):
+                self._frame += 1
+                pcm = message[i * FRAME_SAMPLES * 2:(i + 1) * FRAME_SAMPLES * 2]
+                self.pending.append(Frame(reply, chunk, self._frame, pcm))
+            self._changed.set()
+            return
+        event = json.loads(message)
+        if not isinstance(event, dict):
+            raise ProtocolError('MOSS event must be an object')
+        action = event.get('action')
+        data = event.get('data') or {}
+        if not isinstance(data, dict):
+            raise ProtocolError('MOSS event data must be an object')
+        if action == 'response.function_call_arguments.done':
+            await self.choose_face(data)
+        elif action == 'conversation.item.created':
+            item = data.get('item')
+            if isinstance(item, dict) and item.get('type') == 'function_call_output':
+                call_id = item.get('call_id')
+                if isinstance(call_id, str) and self.pending_face_results.pop(call_id, None) == self.speech_turn:
+                    if not self.user_speaking:
+                        await self.moss_json({'action': 'response.create', 'response': {'call_ids': [call_id]}})
+        elif action == 'input.speech.started' and self.listening:
+            self.speech_turn += 1
+            self.user_speaking = True
+            self.waiting_for_reply = False
+            self.scene_icon = None
+            await self.show_icon('microphone')
+        elif action == 'input.speech.stopped' and self.listening and self.user_speaking:
+            self.user_speaking = False
+            self.waiting_for_reply = True
+            await self.show_icon('thinking')
+        elif action == 'response.audio.started':
+            await self._start(data)
+        elif action == 'response.audio.context':
+            if self._context is not None:
+                raise ProtocolError('An audio context was not followed by its binary chunk')
+            run_id, turn_id = self._identity(data)
+            chunk_id = data.get('chunk_id')
+            if not isinstance(chunk_id, str) or not chunk_id or len(chunk_id) > 256:
+                raise ProtocolError('Invalid audio chunk_id')
+            if (run_id, turn_id) not in self.replies:
+                await self._start(data)
+            self._context = (run_id, turn_id, chunk_id)
+        elif action == 'response.audio.done':
+            reply = self._reply(data)
+            if reply:
+                reply.done = True
+                await self._finish_if_played(reply)
+        elif action in ('response.audio.stop', 'response.interrupted'):
+            reply = self._reply(data)
+            if reply:
+                await self._stop(reply)
+        elif action == 'response.ended':
+            reply = self._reply(data)
+            if reply and data.get('status') != 'completed':
+                await self._stop(reply)
+        elif action in ('input.transcript.updated', 'input.transcript.done'):
+            text = data.get('text')
+            if isinstance(text, str):
+                await self.device_json({'type': 'stt', 'text': text[-480:]})
+        elif action in ('output.transcript.updated', 'output.transcript.done'):
+            text = data.get('text')
+            if isinstance(text, str):
+                await self.device_json({'type': 'tts', 'state': 'sentence_start', 'text': text[-480:]})
+        elif action in ('error', 'session.closing'):
+            # Do not forward arbitrary upstream error bodies or credentials.
+            raise ProtocolError('MOSS closed or rejected the session; check API access and account status')
+        # Speech activity is an OLED signal, not an instruction to stop playback.
+
+    async def _stop(self, reply: Reply) -> None:
+        if reply.stop_requested or reply.completed:
+            return
+        reply.stop_requested = True
+        if self.echo_control:
+            self.echo_control.reset()
+        self.pending = deque(f for f in self.pending if f.reply is not reply)
+        await self.device_json({'type': 'audio.stop', 'epoch': reply.epoch})
+        if self.listening:
+            await self.show_icon((self.scene_icon or 'thinking') if self.waiting_for_reply else 'microphone')
+        self._changed.set()
+
+    async def _finish_if_played(self, reply: Reply) -> None:
+        if (reply.done and not reply.stop_requested and not reply.completed and
+                all(c.acknowledged for c in reply.chunks)):
+            reply.completed = True
+            await self.moss_json({'action': 'playback.completed', 'run_id': reply.run_id, 'turn_id': reply.turn_id})
+            await self.device_json({'type': 'audio.end', 'epoch': reply.epoch})
+            if self.listening:
+                await self.show_icon((self.scene_icon or 'thinking') if self.waiting_for_reply else 'microphone')
+
+    async def sender(self) -> None:
+        while True:
+            self._changed.clear()
+            active = sum(not frame.reply.stop_requested for frame in self.inflight.values())
+            if not self.pending or active >= self.credits:
+                await self._changed.wait()
+                continue
+            frame = self.pending.popleft()
+            if frame.reply.stop_requested:
+                continue
+            async with self._device_lock:
+                # A stop may have arrived while this task waited for the lock.
+                if frame.reply.stop_requested:
+                    continue
+                self.inflight[frame.frame_id] = frame
+                await self._send_device(HEADER.pack(b'QPCM', frame.reply.epoch, frame.frame_id) + frame.pcm)
+                if self.echo_control and not frame.reply.stop_requested:
+                    self.echo_control.render(frame.pcm)
+
+    async def on_device(self, message: str | bytes) -> None:
+        if isinstance(message, bytes):
+            if not self.listening:
+                return
+            if len(message) % 2 or not (0 < len(message) <= 3840):
+                raise ProtocolError('Invalid microphone PCM frame')
+            async with self._moss_lock:
+                await self._send_moss(self.echo_control.capture(message) if self.echo_control else message)
+            return
+        event = json.loads(message)
+        if not isinstance(event, dict):
+            raise ProtocolError('Device message must be an object')
+        kind = event.get('type')
+        if kind == 'listen':
+            enabled = event.get('enabled')
+            if not isinstance(enabled, bool):
+                raise ProtocolError('listen.enabled must be boolean')
+            if enabled != self.listening:
+                self.listening = enabled
+                await self.moss_json({'action': 'mic_state', 'enabled': enabled})
+                if enabled:
+                    await self.show_icon('microphone')
+            return
+        if kind not in ('playback.frame', 'playback.stopped'):
+            raise ProtocolError('Unsupported device message')
+        epoch, frame_id, samples = (event.get(k, 0) for k in ('epoch', 'frame', 'samples'))
+        if any(type(v) is not int or v < 0 for v in (epoch, frame_id, samples)):
+            raise ProtocolError('Invalid playback receipt')
+        reply = self._epochs.get(epoch)
+        if not reply or reply.completed or reply.stopped:
+            return  # Late receipt for a closed session/reply.
+        frame = self.inflight.get(frame_id)
+        if kind == 'playback.frame':
+            if not frame:
+                return  # Idempotent duplicate receipt.
+            if frame.reply is not reply or samples != frame.samples:
+                raise ProtocolError('Playback receipt does not match a sent frame')
+            self.inflight.pop(frame_id)
+            frame.chunk.played_samples += samples
+            if frame.chunk.played_samples == frame.chunk.total_samples and not frame.chunk.acknowledged:
+                frame.chunk.acknowledged = True
+                await self.moss_json({'action': 'playback.chunk.completed', 'run_id': reply.run_id,
+                                      'turn_id': reply.turn_id, 'chunk_id': frame.chunk.chunk_id})
+            self._changed.set()
+            await self._finish_if_played(reply)
+        else:
+            if not reply.stop_requested:
+                raise ProtocolError('Unexpected playback.stopped receipt')
+            head = next((c for c in reply.chunks if not c.acknowledged), None)
+            played = head.played_samples if head else 0
+            if frame_id:
+                if not frame or frame.reply is not reply or frame.chunk is not head or samples > frame.samples:
+                    raise ProtocolError('Invalid partial frame in stopped receipt')
+                played += samples
+            elif samples:
+                raise ProtocolError('Partial samples require a frame identifier')
+            reply.stopped = True
+            await self.moss_json({'action': 'playback.stopped', 'run_id': reply.run_id,
+                                  'turn_id': reply.turn_id, 'played_audio_ms': played * 1000 / RATE})
+            self.inflight = {key: f for key, f in self.inflight.items() if f.reply is not reply}
+            self._changed.set()
+
+
+async def configure_moss(ws, instructions: str) -> str:
+    """Wait for each configuration acknowledgement before the device can upload."""
+    async def exchange(message: dict, expected: str) -> dict:
+        await ws.send(json.dumps(message, ensure_ascii=False))
+        async with asyncio.timeout(15):
+            async for raw in ws:
+                if not isinstance(raw, str):
+                    raise ProtocolError('Unexpected audio during session setup')
+                event = json.loads(raw)
+                if event.get('action') in ('error', 'session.closing'):
+                    raise ProtocolError('MOSS session setup failed')
+                if event.get('action') == expected:
+                    data = event.get('data') or {}
+                    if data.get('error'):
+                        raise ProtocolError('MOSS rejected session configuration')
+                    return data
+        raise ProtocolError('MOSS disconnected during session setup')
+
+    attached = await exchange({'action': 'attach_session', 'session_id': None}, 'session_attached')
+    await exchange({'action': 'session.update', 'session': {'persona': {'name': '小七',
+                    'prompt': '你叫小七，是一个友善、简洁的中文语音助手。'},
+                    'instructions': instructions + '\n遇到难题或日常逗乐，先调用一次 show_expression 再自然回答。'
+                    '普通问答直接回答。表情仅供屏幕显示，勿念出标签、解释选图或重复调用。',
+                    'tools': [FACE_TOOL]}}, 'session.updated')
+    media = await exchange({'action': 'media.configure', 'input_audio': {'format': 'pcm16'},
+                            'output_audio': {'format': 'pcm16', 'sample_rate': RATE},
+                            'playback': 'client'}, 'media.configured')
+    # Some API versions include the negotiated format. Reject a conflicting one;
+    # do not silently play 48 kHz bytes through a 24 kHz DAC.
+    output = media.get('output_audio', {})
+    if not isinstance(output, dict) or output.get('format') != 'pcm16' or output.get('sample_rate') != RATE or output.get('channels', 1) != 1:
+        raise ProtocolError('MOSS returned an unsupported output audio format')
+    if media.get('playback', 'client') != 'client':
+        raise ProtocolError('MOSS must use client playback acknowledgements')
+    session_id = attached.get('session_id')
+    if not isinstance(session_id, str) or not session_id:
+        raise ProtocolError('MOSS did not return a session identifier')
+    return session_id
