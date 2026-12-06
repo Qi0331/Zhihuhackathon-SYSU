@@ -13,6 +13,6 @@
 | 知乎 | [CLI 与 API](05-zhihu-s3-open-platform-api-inventory.md) / [原始资料索引](zhihu-platform/README.md) | 历史接口快照，实际调用待验证 |
 | 个人智能 | [知识库与长期记忆](06-knowledge-base-and-personal-memory-architecture.md) / [Meta Muse 与开源参考](07-meta-muse-and-open-source-agent-references.md) | Qi Mem 独立仓库已存在；网关服务 API 与端到端集成待开发 |
 
-本地语音网关与 DSH 插件的外部 API 契约已单独整理为 [接口规范 V1.0](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)，当前为设计已确认、实现与联合验收待验证。
+本地语音网关与 DSH 插件的外部 API 契约已单独整理为 [接口规范 V1.0](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)，当前为设计已确认、实现与联合验收待验证。插件内部设计草案见 [DSH 插件设计文档](../dsh-plugin/README.md)。
 
 旧部署、旧排期及旧分工不在本目录中作为现行方案保留，完整旧研究可在 [历史归档](../archive/README.md) 中追溯。原始来源摘录保留其历史语境，不构成项目开发指令。

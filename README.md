@@ -43,6 +43,7 @@
 - [跨模块接口规范导航](docs/protocols/README.md)
 - [现行技术调研导航](docs/research/README.md)
 - [开源复用与社区插件功能差距](docs/research/08-open-source-reuse-and-plugin-gaps.md)
+- [小七 DSH 插件设计文档（设计草案，未实现）](docs/dsh-plugin/README.md)
 - [本地语音网关开发说明](local-gateway/README.md)
 - [小七板载麦克风：ST7789 语音网关、个人记忆与外放打断复测](local-gateway/st7789/README.md)
 - [今晚网关联调：启动命令、配置和验收场景](local-gateway/EVENING_TEST.md)
