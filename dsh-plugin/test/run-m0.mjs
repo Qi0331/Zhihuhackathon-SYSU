@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { environmentPaths, healthPath, loadToken, loopbackOrigin } from '../lib/environment.mjs';
+
+const { values } = parseArgs({ options: { 'desktop-exe': { type: 'string' }, bundle: { type: 'string' } } });
+assert.ok(values['desktop-exe'] && values.bundle, 'Usage: node test/run-m0.mjs --desktop-exe <path> --bundle <tgz>');
+const executable = resolve(values['desktop-exe']);
+const bundle = resolve(values.bundle);
+assert.ok(existsSync(executable) && existsSync(bundle), 'The DSH executable and bundle archive must exist');
+
+const pluginDir = fileURLToPath(new URL('../', import.meta.url));
+const work = join(pluginDir, '.m0-work');
+await mkdir(work, { recursive: true });
+const root = await mkdtemp(join(work, 'run-'));
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(DSH_|QI_DSH_|DEEPSEEK_)/i.test(key)));
+Object.assign(env, {
+  ELECTRON_RUN_AS_NODE: '1',
+  DSH_HOME: join(root, 'home'),
+  DSH_TELEMETRY_MODE: 'DISABLED',
+  QI_DSH_M0_ROOT: root,
+  PNPM_HOME: join(root, 'pnpm'),
+});
+const cli = join(dirname(executable), 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js');
+const dshArgs = ['--expose-internals', cli];
+const profile = ['--profile', 'qi-m0'];
+const redact = (line) => line.replace(/([?&]token=)[^&\s]+/g, '$1[redacted]');
+
+function start(command, args, onLine = () => {}) {
+  const child = spawn(command, args, { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const lines = [];
+  for (const stream of [child.stdout, child.stderr]) {
+    createInterface({ input: stream }).on('line', (raw) => {
+      const line = redact(raw);
+      lines.push(line);
+      onLine(line);
+    });
+  }
+  const closed = new Promise((done) => {
+    child.once('error', (error) => done({ error }));
+    child.once('close', (code) => done({ code }));
+  });
+  return { child, closed, lines };
+}
+
+async function execute(command, args, label) {
+  const proc = start(command, args);
+  const timer = setTimeout(() => proc.child.kill(), 60000);
+  try {
+    const { code, error } = await proc.closed;
+    if (error) throw error;
+    assert.equal(code, 0, `${label}\n${proc.lines.slice(-20).join('\n')}`);
+    return proc.lines;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const version = await execute(executable, [...dshArgs, '--version'], 'DSH version');
+assert.ok(version.includes('0.2.1-rc.3'), 'This probe targets desktop DSH 0.2.1-rc.3');
+await execute(executable, [...dshArgs, ...profile, '--from-default-profile', 'web', '--dump-config'], 'Initialize isolated profile');
+await execute(executable, [...dshArgs, 'plugin', ...profile, 'add', bundle,
+  '--store-dir', '.pnpm-store', '--node-linker', 'hoisted', '--ignore-scripts', '--offline'], 'Install bundle');
+const patch = join(root, 'native.patch.yml');
+await writeFile(patch, JSON.stringify([
+  { id: 'agent-default-model', config: { provider: 'qi-m0-fixture', model: 'fixture' } },
+  { id: 'session-title-llm', disabled: true },
+  { id: 'session-query-sqlite', config: { path: ':memory:', openAt: 'first-search' } },
+  { id: 'tools', config: { mode: 'native' } },
+  { insert: [{ id: 'qi-dsh-m0-native-contract', name: join(pluginDir, 'test/fixtures/native-contract.mjs').replaceAll('\\', '/') }] },
+]));
+
+let origin;
+const host = start(executable, [...dshArgs, ...profile, '--patch', patch, '--host', '127.0.0.1', '--port', '0', '--no-open'], (line) => {
+  const url = /dsh web: (https?:\/\/[^/?\s]+)/.exec(line)?.[1];
+  if (url) origin = loopbackOrigin(url);
+});
+let ended = false;
+void host.closed.then(() => { ended = true; });
+
+async function waitFor(check, description, timeout = 30000) {
+  const expires = Date.now() + timeout;
+  while (Date.now() < expires && !ended) {
+    const value = check();
+    if (value) return value;
+    await delay(50);
+  }
+  assert.fail(`${description}\n${host.lines.slice(-20).join('\n')}`);
+}
+
+try {
+  await waitFor(() => origin, 'DSH did not advertise its loopback address');
+  const { tokenFile } = environmentPaths(env);
+  await waitFor(() => existsSync(tokenFile), 'Bundle did not create a token file');
+  const { token } = loadToken(tokenFile, { env });
+  const url = `${origin}${healthPath}`;
+  const auth = { Authorization: `Bearer ${token}` };
+  for (const [headers, status, errorCode] of [
+    [{}, 401, 'AUTH_REQUIRED'],
+    [{ Authorization: 'Bearer deliberately-wrong' }, 401, 'AUTH_REQUIRED'],
+    [{ Origin: origin }, 401, 'AUTH_REQUIRED'],
+    [{ ...auth, Forwarded: 'for=127.0.0.1' }, 403, 'LOCAL_ONLY'],
+    [{ ...auth, 'X-Forwarded-For': '127.0.0.1' }, 403, 'LOCAL_ONLY'],
+    [{ ...auth, 'X-Real-IP': '127.0.0.1' }, 403, 'LOCAL_ONLY'],
+    [auth, 200, undefined],
+  ]) {
+    const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(5000) });
+    const result = await response.json();
+    assert.equal(response.status, status);
+    assert.equal(result.error?.code, errorCode);
+    if (status === 200) assert.equal(result.data?.status, 'ok');
+  }
+  const doctor = await execute(process.execPath, [join(pluginDir, 'bin/doctor.mjs'), '--origin', origin], 'Doctor');
+  console.log(doctor.join('\n'));
+  const reportFile = join(root, 'native-contract.json');
+  await waitFor(() => existsSync(reportFile), 'DSH did not finish the native assertions', 65000);
+  const report = JSON.parse(await readFile(reportFile, 'utf8'));
+  assert.equal(report.failure, undefined);
+  for (const id of ['N1', 'N2', 'N3', 'N4', 'N5', 'N11']) assert.ok(report[id], id);
+  report.N9 = { anonymousWithoutPeer: true, tokenRequired: true, forwardedRejected: true };
+  console.log(JSON.stringify(report, null, 2));
+} finally {
+  if (!ended) host.child.kill();
+  await host.closed;
+  await writeFile(join(root, 'host.log'), `${host.lines.join('\n')}\n`);
+  console.log(`M0 test directory: ${root}`);
+}
