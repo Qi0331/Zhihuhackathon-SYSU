@@ -10,6 +10,8 @@ import asyncio
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 import json
+from personal_memory import MEMORY_TOOL, INSTRUCTIONS, HELP, command
+import logging
 import secrets
 import struct
 from typing import Awaitable, Callable
@@ -66,7 +68,12 @@ class Frame:
 
 class Bridge:
     def __init__(self, send_device: Send, send_moss: Send, *, credits: int = 8,
-                 max_pending_frames: int = 500, echo_control=None):
+                 max_pending_frames: int = 500, echo_control=None, memory=None):
+        self.memory = memory
+        self.memory_tasks = set()
+        self.memory_turn = None
+        self.final_text = ''
+        self.transcribed = asyncio.Event()
         self.echo_control = echo_control
         self._send_device = send_device
         self._send_moss = send_moss
@@ -89,6 +96,38 @@ class Bridge:
         self.speech_turn = 0
         self.face_calls = OrderedDict()
         self.pending_face_results = {}
+
+    async def memory_call(self, call_id, turn, ready):
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=3)
+            if self.speech_turn != turn or not self.listening:
+                return
+            request = command(self.final_text)
+            result = await asyncio.to_thread(self.memory.execute, request) if request else {"status": HELP}
+        except asyncio.TimeoutError:
+            result = {"status": "尚未收到完整指令，请再说一次"}
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Memory operation failed (%s)", type(exc).__name__)
+            result = {"status": "记忆操作失败，请检查本机网关"}
+        if self.listening and self.speech_turn == turn:
+            self.pending_face_results[call_id] = turn
+            await self.moss_json({"action": "conversation.item.create", "item": {
+                "type": "function_call_output", "call_id": call_id,
+                "output": json.dumps(result, ensure_ascii=False)}})
+
+    def start_memory_call(self, data):
+        call_id = data.get("call_id")
+        if not self.listening or not isinstance(call_id, str) or not call_id or self.memory_turn == self.speech_turn:
+            return
+        self.memory_turn = self.speech_turn
+        task = asyncio.create_task(self.memory_call(call_id, self.speech_turn, self.transcribed))
+        self.memory_tasks.add(task)
+        task.add_done_callback(self.finish_memory_task)
+
+    def finish_memory_task(self, task):
+        self.memory_tasks.discard(task)
+        if not task.cancelled():
+            task.exception()
 
     async def show_icon(self, icon: str) -> None:
         await self.device_json({'type': 'llm', 'emotion': icon})
@@ -196,7 +235,10 @@ class Bridge:
         if not isinstance(data, dict):
             raise ProtocolError('MOSS event data must be an object')
         if action == 'response.function_call_arguments.done':
-            await self.choose_face(data)
+            if self.memory and data.get('name') == MEMORY_TOOL['name']:
+                self.start_memory_call(data)
+            else:
+                await self.choose_face(data)
         elif action == 'conversation.item.created':
             item = data.get('item')
             if isinstance(item, dict) and item.get('type') == 'function_call_output':
@@ -206,6 +248,8 @@ class Bridge:
                         await self.moss_json({'action': 'response.create', 'response': {'call_ids': [call_id]}})
         elif action == 'input.speech.started' and self.listening:
             self.speech_turn += 1
+            self.transcribed = asyncio.Event()
+            self.final_text = ''
             self.user_speaking = True
             self.waiting_for_reply = False
             self.scene_icon = None
@@ -242,6 +286,9 @@ class Bridge:
         elif action in ('input.transcript.updated', 'input.transcript.done'):
             text = data.get('text')
             if isinstance(text, str):
+                if self.memory and action == 'input.transcript.done' and self.listening:
+                    self.final_text = text
+                    self.transcribed.set()
                 await self.device_json({'type': 'stt', 'text': text[-480:]})
         elif action in ('output.transcript.updated', 'output.transcript.done'):
             text = data.get('text')
@@ -311,6 +358,10 @@ class Bridge:
                 raise ProtocolError('listen.enabled must be boolean')
             if enabled != self.listening:
                 self.listening = enabled
+                if self.memory and not enabled:
+                    self.speech_turn += 1
+                    self.final_text = ''
+                    self.transcribed = asyncio.Event()
                 await self.moss_json({'action': 'mic_state', 'enabled': enabled})
                 if enabled:
                     await self.show_icon('microphone')
@@ -355,7 +406,7 @@ class Bridge:
             self._changed.set()
 
 
-async def configure_moss(ws, instructions: str) -> str:
+async def configure_moss(ws, instructions: str, memory=False) -> str:
     """Wait for each configuration acknowledgement before the device can upload."""
     async def exchange(message: dict, expected: str) -> dict:
         await ws.send(json.dumps(message, ensure_ascii=False))
@@ -376,9 +427,9 @@ async def configure_moss(ws, instructions: str) -> str:
     attached = await exchange({'action': 'attach_session', 'session_id': None}, 'session_attached')
     await exchange({'action': 'session.update', 'session': {'persona': {'name': '小七',
                     'prompt': '你叫小七，是一个友善、简洁的中文语音助手。'},
-                    'instructions': instructions + '\n遇到难题或日常逗乐，先调用一次 show_expression 再自然回答。'
+                    'instructions': instructions + (INSTRUCTIONS if memory else '') + '\n遇到难题或日常逗乐，先调用一次 show_expression 再自然回答。'
                     '普通问答直接回答。表情仅供屏幕显示，勿念出标签、解释选图或重复调用。',
-                    'tools': [FACE_TOOL]}}, 'session.updated')
+                    'tools': [FACE_TOOL, MEMORY_TOOL] if memory else [FACE_TOOL]}}, 'session.updated')
     media = await exchange({'action': 'media.configure', 'input_audio': {'format': 'pcm16'},
                             'output_audio': {'format': 'pcm16', 'sample_rate': RATE},
                             'playback': 'client'}, 'media.configured')

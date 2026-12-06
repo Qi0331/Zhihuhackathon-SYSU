@@ -2,6 +2,38 @@
 
 用小七板载麦克风和喇叭测试 MOSS 对话、字幕、表情与播放打断。从团队的《小七-ST7789-网关交接包(1)》导入 Python 网关、配置脚本及原有 21 项测试。设备通过局域网 Qi PCM v1 连接本进程，本进程建立 MOSS 会话。本入口覆盖板端语音链路；DSH 工具与事件订阅见[业务网关](../README.md)，两条链路的统一会话接入仍待开发。
 
+## 个人记忆
+
+在已经配置好本地环境的测试电脑上，运行 `.\start-gateway.ps1 -Memory local`（普通语音入口继续使用 MOSS Key）。看到 `Qi Mem ready (local)` 后，让小七依次听下面几句。每句等它答完再说。
+
+| 想做什么 | 对小七说 |
+| --- | --- |
+| 保存 | 记住，我喜欢乌龙茶。 |
+| 跨会话查找 | 结束对话，重新唤醒后说“查记忆，乌龙茶”。 |
+| 查看最近三条 | 你现在记住了我什么？ |
+| 更正 | 把记忆“我喜欢乌龙茶”改成“我喜欢红茶”。口述时直接念内容。 |
+| 删除 | 忘记，我喜欢红茶。再开启新对话，说“查记忆，红茶”。 |
+
+网关按当前最终转写执行明确命令，更正和删除需要原文匹配。查找使用关键词，最多把三条匹配项及来源、时间返回当前 MOSS 语音会话。存档位于 `%LOCALAPPDATA%\XiaoQi\memory\board.json`，仅适合单用户绑定设备。在同一 Windows 用户下使用该设备的人能操作这份存档。已经送进当前语音会话的文字会保留在该会话上下文中。
+
+默认 `local` 使用 Qi Mem 的 ROAM 内核及本地关键词索引，每条明确记忆独立保存。选择 `-Memory deepseek` 时，脚本在本机隐藏提示输入 DeepSeek Key，ROAM 可将新事实和相关的已有事实发送给 DeepSeek 作关系判断或融合。模型名沿用上游默认 `deepseek-flash`，可在本机通过 `ROAM_LLM_MODEL` 设置账户可用的模型 ID。板端音频仍走 MOSS。个人文件检索、主动记忆确认和 DSH 会话授权尚待单独接入。
+
+### 新电脑准备
+
+已有 Git、Python 3.13 的 Windows 电脑，在 ST7789 网关目录执行一次。以下命令建立独立环境，克隆上游到当前用户目录，运行时无需额外下载向量模型。
+
+```powershell
+$env:QI_MEM_ROOT = Join-Path $env:USERPROFILE 'qi-memory-core'
+git clone https://github.com/Qi0331/qi-mem-system.git $env:QI_MEM_ROOT
+git -C $env:QI_MEM_ROOT checkout 6dc9da670058f1c61a24ecd7c6b939d16632cbf5
+py -3.13 -m venv "$env:USERPROFILE\.qi-memory-runtime"
+$env:QI_MEM_PYTHON = "$env:USERPROFILE\.qi-memory-runtime\Scripts\python.exe"
+& $env:QI_MEM_PYTHON -m pip install -r "$env:QI_MEM_ROOT\requirements.txt" -r .\gateway\requirements.txt
+.\start-gateway.ps1 -Memory local
+```
+
+新开 PowerShell 时重新设置上面的两个环境变量。如果测试包旁已有 `qi-memory-core` 和 `.qi-memory-runtime` 两个目录，脚本会自动使用。真实板端语音工具调用和 DeepSeek 云端调用须分别实测。
+
 ## 本次修复
 
 实机观察：距离约 40 厘米时，连续快读较难打断，降低喇叭音量后改善。此前 15 次成功触发的云端停止均已转发并收到设备回执。录音及打断日志均留在测试电脑。
