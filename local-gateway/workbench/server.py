@@ -29,7 +29,7 @@ def memories(path):
             if not isinstance(n["id"], str) or not isinstance(n["content"], str):
                 raise ValueError()
             notes.append(dict(id=n["id"], title=n.get("read_view") or n["content"], atom=n["content"],
-                              role=n.get("role", "Primary"), time=n.get("observed_at") or n.get("timestamp", ""),
+                              category=n.get("category"), role=n.get("role", "Primary"), time=n.get("observed_at") or n.get("timestamp", ""),
                               source=episodes.get(n.get("source_episode_id"), ""),
                               history=[{"at": h.get("at"), "relation": h.get("relation")} for h in n.get("relation_history", [])],
                               links=[k for k in [*n.get("links", []), *n.get("fused_member_ids", [])]

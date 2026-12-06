@@ -52,6 +52,7 @@ function showNotes() {
   function field(label,value) {
     if (value) detail.append(element("small",label),element("div",value,"detailText"));
   }
+  field("内容主题",topicsFor(n).join(" · "));
   field("当前表述",n.title); field("记录时间",n.time?.replace("T"," ").slice(0,19));
   if (n.atom !== n.title) field("原始事实",n.atom);
   field("来源原话",n.source);
@@ -61,30 +62,38 @@ function memoryEmpty() {
   return ({error:"存档读取失败",loading:"正在读取…"})[mem.status] || "暂无已保存的记忆";
 }
 let localMode = false, hover = null, neighbors = new Map();
-const dayPrefix = "date/";
-function dayOf(time) {
-  const match = /^(\d{4})-?(\d{2})-?(\d{2})/.exec(time || "");
-  return match && match.slice(1).join("-");
+const topicRules = [
+  ["饮品", /饮品|饮料|咖啡|奶茶|乌龙茶|红茶|绿茶|普洱|喝.{0,4}茶|苏打水|气泡水|矿泉水|可乐|豆浆|果汁|牛奶|啤酒/],
+  ["运动", /跑步|健身|游泳|骑行|羽毛球|篮球|瑜伽/],
+  ["音乐", /吉他|钢琴|听歌|音乐|唱歌|乐队/],
+  ["阅读", /读书|看书|小说|阅读|散文/],
+  ["出行", /旅游|旅行|高铁|航班|自驾/]
+];
+function topicsFor(note) {
+  const category = typeof note.category === "string" ? note.category.trim() : "";
+  if (category && !["uncategorized","general","未分类"].includes(category.toLowerCase())) return [category];
+  const content = note.title + " " + (note.atom || "");
+  return topicRules.filter(([, pattern]) => pattern.test(content)).map(([name]) => name);
 }
 function buildMap() {
   const nodes = mem.notes.map(n => ({id:n.id, title:n.title}));
   const ids = new Set(nodes.map(n => n.id));
-  const days = new Map(), seen = new Set(), links = [];
-  const connect = (a,b,calendar) => {
+  const topics = new Map(), seen = new Set(), links = [];
+  const connect = (a,b,topic) => {
     const key = JSON.stringify([a,b].sort());
     if (a === b || seen.has(key)) return;
-    seen.add(key); links.push({source:a,target:b,calendar});
+    seen.add(key); links.push({source:a,target:b,topic});
   };
   for (const n of mem.notes) {
     for (const other of n.links) if (ids.has(other)) connect(n.id,other,false);
-    const day = dayOf(n.time);
-    if ($("dates").checked && day) {
-      if (!days.has(day)) {
-        let id = dayPrefix + day;
+    if (!$("topics").checked) continue;
+    for (const name of topicsFor(n)) {
+      if (!topics.has(name)) {
+        let id = "topic/" + name;
         while (ids.has(id)) id += "/";
-        days.set(day,id); nodes.push({id,title:day,calendar:true});
+        topics.set(name,id); nodes.push({id,title:name,topic:true});
       }
-      connect(n.id,days.get(day),true);
+      connect(n.id,topics.get(name),true);
     }
   }
   neighbors = new Map(nodes.map(n => [n.id,new Set()]));
@@ -98,22 +107,30 @@ function buildMap() {
 function paintNode(n,ctx,scale) {
   const active = n.id === selected;
   const near = !hover || hover === n.id || neighbors.get(hover)?.has(n.id);
-  const r = n.calendar ? 5 : Math.min(8, 4+Math.sqrt(neighbors.get(n.id)?.size || 0));
+  const r = n.topic ? 5 : Math.min(8, 4+Math.sqrt(neighbors.get(n.id)?.size || 0));
   ctx.save(); ctx.translate(n.x,n.y); ctx.globalAlpha = near ? 1 : .30;
+  if (n.topic) {
+    ctx.scale(1/scale,1/scale);
+    ctx.font="600 15px system-ui";
+    const labelWidth=ctx.measureText(n.title).width+32;
+    ctx.fillStyle="#eef6f4";ctx.strokeStyle="#9abfb6";ctx.lineWidth=1;
+    ctx.beginPath();ctx.roundRect(-labelWidth/2,-16,labelWidth,32,16);ctx.fill();ctx.stroke();
+    ctx.fillStyle="#275e54";ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.fillText(n.title,0,1);ctx.restore();return;
+  }
   if (active) {
     ctx.beginPath();ctx.arc(0,0,r+4,0,Math.PI*2);
     ctx.strokeStyle="#b7a2ff";ctx.lineWidth=1/scale;ctx.stroke();
   }
-  ctx.fillStyle=n.calendar ? "#66caba" : active ? "#c5adff" : "#b5b5c9";
+  ctx.fillStyle=active ? "#7160aa" : "#8994ab";
   ctx.beginPath();
-  if (n.calendar) {ctx.moveTo(0,-r-1);ctx.lineTo(r+1,0);ctx.lineTo(0,r+1);ctx.lineTo(-r-1,0);ctx.closePath();}
-  else ctx.arc(0,0,r,0,Math.PI*2);
+  ctx.arc(0,0,r,0,Math.PI*2);
   ctx.fill();
   if (scale>.55 || active || n.id===hover) {
     ctx.font=(12/scale)+"px system-ui";ctx.textAlign="center";
     const title=Array.from(n.title),label=title.length>15 ? title.slice(0,14).join("")+"…" : n.title;
-    ctx.lineWidth=4/scale;ctx.strokeStyle="#22232c";ctx.strokeText(label,0,r+17/scale);
-    ctx.fillStyle=n.calendar ? "#9adacf" : "#ebe8f5";ctx.fillText(label,0,r+17/scale);
+    ctx.lineWidth=4/scale;ctx.strokeStyle="#ffffff";ctx.strokeText(label,0,r+17/scale);
+    ctx.fillStyle="#323943";ctx.fillText(label,0,r+17/scale);
   }
   ctx.restore();
 }
@@ -123,10 +140,10 @@ function drawGraph() {
   if (!graph) {
     graph = new ForceGraph(el).backgroundColor("transparent").nodeLabel(() => "")
       .nodeCanvasObject(paintNode).nodeRelSize(7).linkWidth(1)
-      .linkLineDash(l => l.calendar ? [3,4] : null)
-      .linkColor(l => !hover || l.source.id===hover || l.target.id===hover ? (l.calendar ? "#59827f" : "#a598c5") : "#44444d")
+      .linkLineDash(l => l.topic ? [3,4] : null)
+      .linkColor(l => !hover || l.source.id===hover || l.target.id===hover ? (l.topic ? "#94b4aa" : "#8b7eb5") : "#e6e9ec")
       .onNodeHover(n => {hover=n?.id;graph.nodeCanvasObject(paintNode);})
-      .onNodeClick(n => {if (!n.calendar) choose(n.id,true);})
+      .onNodeClick(n => {if (!n.topic) choose(n.id,true);})
       .cooldownTicks(85);
     graph.d3Force("link").distance(90);
     graph.d3Force("charge").strength(-330);
@@ -135,7 +152,7 @@ function drawGraph() {
     }).observe(el);
   }
   graph.width(el.clientWidth).height(el.clientHeight);
-  const key = JSON.stringify([mem.notes.map(n => [n.id,n.title,n.time,n.links]),$("dates").checked,localMode,localMode && selected]);
+  const key = JSON.stringify([mem.notes.map(n => [n.id,n.title,n.atom,n.category,n.links]),$("topics").checked,localMode,localMode && selected]);
   if (key !== signature) {
     signature = key;hover=null;
     const model=buildMap();
@@ -148,7 +165,7 @@ function drawGraph() {
 $("local").onclick = () => {
   localMode=!localMode;$("local").setAttribute("aria-pressed",String(localMode));drawGraph();
 };
-$("dates").onchange=drawGraph;
+$("topics").onchange=drawGraph;
 function showSessions() {
   const list = $("sessionList"), tasks = $("tasks");
   list.replaceChildren(); tasks.replaceChildren();

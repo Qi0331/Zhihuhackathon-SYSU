@@ -9,15 +9,15 @@ main:has(#memory:not([hidden])){width:min(1520px,96%);padding-top:26px}
 .memoryGrid{display:grid;grid-template-columns:minmax(175px,0.9fr) minmax(330px,3fr) minmax(185px,1fr);gap:0;border:1px solid #dcdbe3;border-radius:14px;overflow:hidden;background:#fff}
 .memoryGrid article{border-radius:0;padding:20px 16px}
 .memoryGrid article h3{font-size:15px;letter-spacing:0}
-.memoryGrid .plot{padding:0;display:flex;flex-direction:column;background:#22232c;color:#eeecf5}
-.plotHead{padding:14px 18px;border-bottom:1px solid #ffffff15;gap:8px}
+.memoryGrid .plot{padding:0;display:flex;flex-direction:column;background:#fff;color:#262933;border-inline:1px solid #e6e7eb}
+.plotHead{padding:14px 18px;border-bottom:1px solid #e9e9ee;gap:8px}
 .graphTools,.legend{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.graphTools button,.graphTools label{font-size:12px;color:#d3cfdf;border-radius:6px;padding:4px 7px;cursor:pointer}
-.graphTools button:hover,.graphTools button[aria-pressed=true]{background:#474057;color:white}
-.graphTools input{width:auto;margin:0 5px 0 0;accent-color:#baa2e9}
-#graph{height:clamp(390px,57vh,720px);background-image:radial-gradient(#ffffff17 .8px,transparent .8px);background-size:21px 21px}
-.legend{padding:11px 18px;color:#b9b6c6;font-size:11px;border-top:1px solid #ffffff15;gap:14px}.legend span:nth-child(2){color:#90d7c9}
+.graphTools button,.graphTools label{font-size:12px;color:#525869;border-radius:6px;padding:4px 7px;cursor:pointer}
+.graphTools button:hover,.graphTools button[aria-pressed=true]{background:#efeef6;color:#514472}
+.graphTools input{width:auto;margin:0 5px 0 0;accent-color:#7765a2}
+#graph{height:clamp(390px,57vh,720px);background-image:radial-gradient(#ececf0 .8px,transparent .8px);background-size:21px 21px}
+.legend{padding:11px 18px;color:#637080;font-size:11px;border-top:1px solid #e9e9ee;gap:14px}.legend span:nth-child(2){color:#35695c}
 .note[aria-pressed=true]{background:#efecf7;color:#51387a;box-shadow:inset 3px 0 #9982bc}
 #notes .note{font-size:14px;margin:3px 0;padding:10px}
-#graphEmpty{color:#e1dfeb}
+#graphEmpty{color:#545f68}
 @media(max-width:840px){.memoryGrid{grid-template-columns:1fr}.memoryGrid .plot{grid-row:1}#graph{height:360px}.plotHead{padding:12px}.memoryGrid #notes{max-height:185px}}
