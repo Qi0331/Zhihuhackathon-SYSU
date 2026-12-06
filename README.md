@@ -8,6 +8,7 @@
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
+| 查看硬件同学交付的 ESP-IDF 工程 | [固件源码与板型配置](https://github.com/Qi0331/Zhihuhackathon-SYSU/blob/firmware/st7789-handoff/firmware/README.md) |
 | 用小七的麦克风和喇叭对话，测试打断和个人记忆 | [ST7789 板端启动与实测指南](local-gateway/st7789/README.md) |
 | 连接桌面网关与 DSH 插件，验证工具和事件汇报 | [桌面网关联调指南](local-gateway/EVENING_TEST.md) |
 | 核对分支、已验证项目和下一轮验收 | [开发交接](local-gateway/DEVELOPMENT_HANDOFF.md) |
@@ -60,7 +61,7 @@
 
 截至 2026-12-06，DSH 接口契约、工具运行时、HTTP 客户端、业务工具、事件订阅及桌面宿主已合入 main。下一项业务网关验收是使用真实插件跑通工作流。[桌面宿主 PR #10](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/10)
 
-板端语音在 [PR #11](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/11) 中评审；[个人记忆 PR #12](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/12) 基于 #11，包含完整板端测试入口。已在实机观察到 MOSS 对话与本地保存回执。新版自动保存、重开存档和自然提问已通过本地回归，真实扬声器跨会话复述待复测。
+板端语音在 [PR #11](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/11) 中评审；[个人记忆 PR #12](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/12) 基于 #11，包含完整板端测试入口。已在实机观察到 MOSS 对话与本地保存回执。新版自动保存、重开存档和自然提问已通过本地回归，用户于 2026-12-06 反馈本轮板端记忆复测通过。
 
 小七独立于 MuSSE（前校赛项目）、iWiki；正式固件采用独立小七工程（方案 B），选择性复用小智底层固件（v2.6.0 优先研究，v2.5.2 对照，最终版本未冻结），并以 dsh-moss-live 社区插件为 MOSS/DSH 接入改造基础；不继承原业务架构。具体复用范围、许可与实机联调待验证。不得将模型已生成、网络已发送、DMA 已提交与用户实际听到混为一谈。API 凭证与真实个人数据不得提交 Git、写入固件、前端源码或日志。
 

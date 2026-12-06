@@ -2,6 +2,8 @@
 
 用小七板载麦克风和喇叭测试 MOSS 对话、字幕、表情与播放打断。从团队的《小七-ST7789-网关交接包(1)》导入 Python 网关、配置脚本及原有 21 项测试。设备通过局域网 Qi PCM v1 连接本进程，本进程建立 MOSS 会话。本入口覆盖板端语音链路；DSH 工具与事件订阅见[业务网关](../README.md)，两条链路的统一会话接入仍待开发。
 
+固件由硬件组交付，电脑端网关通过局域网连接板子。[固件源码与板型配置](https://github.com/Qi0331/Zhihuhackathon-SYSU/blob/firmware/st7789-handoff/firmware/README.md)
+
 ## 个人记忆
 
 在已经配置好本地环境的测试电脑上，运行 `.\start-gateway.ps1 -Memory local`（普通语音入口继续使用 MOSS Key）。看到 `Qi Mem ready (local)` 后，让小七依次听下面几句。每句等它答完再说。
@@ -36,7 +38,7 @@ $env:QI_MEM_PYTHON = "$env:USERPROFILE\.qi-memory-runtime\Scripts\python.exe"
 .\start-gateway.ps1 -Memory local
 ```
 
-新开 PowerShell 时重新设置上面的两个环境变量。如果测试包旁已有 `qi-memory-core` 和 `.qi-memory-runtime` 两个目录，脚本会自动使用。真实板端语音工具调用和 DeepSeek 云端调用须分别实测。
+新开 PowerShell 时重新设置上面的两个环境变量。如果测试包旁已有 `qi-memory-core` 和 `.qi-memory-runtime` 两个目录，脚本会自动使用。2026-12-06 用户反馈本轮板端记忆复测通过。可选 DeepSeek 云端关系分析仍待单独验证。
 
 ## 外放回声与打断
 
