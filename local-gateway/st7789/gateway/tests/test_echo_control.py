@@ -26,6 +26,7 @@ class EchoTests(unittest.TestCase):
             return 850 * np.sin(2 * np.pi * times[:, None] * freq + phase).sum(axis=1)
         self.render = pcm(speaker(np.arange(4800) / 24000))
         t = 0.1143 + np.arange(960) / 16000
+        self.reflection = 0.30 * speaker(t - 0.009)
         self.echo = 0.52 * speaker(t) + 0.18 * speaker(t - 0.00019)
         self.voice = 900 * np.sin(2 * np.pi * 207 * t) + rng.normal(0, 220, len(t))
         self.time = 1.0
@@ -42,6 +43,11 @@ class EchoTests(unittest.TestCase):
     def test_double_talk_preserves_independent_voice(self):
         result = self.filtered(self.echo + self.voice)
         self.assertLess(rms(result - self.voice), 0.4 * rms(self.voice))
+
+    def test_delayed_reflection_during_double_talk(self):
+        mixed = self.echo + self.reflection + self.voice
+        result = self.filtered(mixed)
+        self.assertLess(rms(result - self.voice), 0.35 * rms(self.reflection))
 
     def test_independent_voice_is_bit_exact(self):
         self.assertEqual(self.control.capture(pcm(self.voice)), pcm(self.voice))

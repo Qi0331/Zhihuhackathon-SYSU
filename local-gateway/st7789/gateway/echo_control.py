@@ -14,6 +14,7 @@ class PlaybackEchoControl:
         self.clock = clock
         self.active_frames = 0
         self.filtered_frames = 0
+        self.reflected_frames = 0
         self.reset()
 
     def reset(self):
@@ -56,16 +57,40 @@ class PlaybackEchoControl:
         half = self.taps // 2
         padded = np.pad(ref, half)
         windows = sliding_window_view(padded[lag:lag + n + 2 * half], self.taps)
-        fit = np.ascontiguousarray(windows[:n // 2], dtype=np.float64)
-        gram = fit.T @ fit
-        ridge = max(1.0, np.trace(gram) / self.taps * 0.01)
-        gram.flat[::self.taps + 1] += ridge
-        weights = np.linalg.solve(gram, fit.T @ mic[:n // 2])
-        predicted = windows @ weights
-        residual = mic - predicted
-        tail = residual[n // 2:]
-        original = mic[n // 2:]
+        residual = self._subtract(windows, mic)
+        split = n // 2
+        tail = residual[split:]
+        original = mic[split:]
         if tail @ tail >= 0.85 * (original @ original):
             return pcm
+
+        # A later acoustic reflection corresponds to an earlier position in the render history.
+        # Search only the training portion and require additional held-out improvement.
+        first = max(0, lag - 384)  # up to 24 ms after the dominant path
+        last = lag - self.taps
+        if n >= 640 and first <= last:
+            training = residual[:split]
+            candidates = ref[first:last + split]
+            dots = np.correlate(candidates, training, mode="valid")
+            energies = power[first + split:last + split + 1] - power[first:last + 1]
+            quality = dots * dots / (np.maximum(energies, 1) * max(float(training @ training), 1))
+            best = int(np.argmax(quality))
+            if quality[best] > 0.30 and energies[best] > split * 32**2:
+                pos = first + best
+                reflected = sliding_window_view(padded[pos:pos + n + 2 * half], self.taps)
+                candidate = self._subtract(np.column_stack((windows, reflected)), mic)
+                check = candidate[split:]
+                if check @ check < 0.75 * (tail @ tail):
+                    residual = candidate
+                    self.reflected_frames += 1
         self.filtered_frames += 1
         return np.clip(np.rint(residual), -32768, 32767).astype("<i2").tobytes()
+
+    def _subtract(self, windows, mic):
+        fit = np.ascontiguousarray(windows[:mic.size // 2], dtype=np.float64)
+        gram = fit.T @ fit
+        width = fit.shape[1]
+        ridge = max(1.0, np.trace(gram) / width * 0.01)
+        gram.flat[::width + 1] += ridge
+        weights = np.linalg.solve(gram, fit.T @ mic[:len(fit)])
+        return mic - windows @ weights
