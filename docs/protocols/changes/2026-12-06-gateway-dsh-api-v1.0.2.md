@@ -3,7 +3,7 @@
 > **状态：草案，待网关负责人确认**（2026-12-06）。确认前不修改接口规范正文，双方都不按本文单方面改变行为。
 > 提出方：小七 DSH 插件｜需确认方：本地语音网关
 > 目标文档：[网关—DSH 插件接口规范 V1.0](../LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)，在 [V1.0.1 草案](2026-12-06-gateway-dsh-api-v1.0.1.md)基础上继续修改，建议两份一起确认
-> 来源：[插件设计待决问题](../../dsh-plugin/05-implementation-and-validation.md#5-待决问题) Q2、Q19、Q23，[L1 分档与播放建议](../../dsh-plugin/04-module-design.md#92-l1-评估与汇报模式)，以及[网关 README](../../../local-gateway/README.md) 中“返回形状仍需与插件核对”的项
+> 来源：[插件设计待决问题](../../dsh-plugin/05-implementation-and-validation.md#5-待决问题) Q2、Q14、Q19、Q23，[N7 工作区验证](../../dsh-plugin/10-n7-workspace-validation.md)，[L1 分档与播放建议](../../dsh-plugin/04-module-design.md#92-l1-评估与汇报模式)，以及[网关 README](../../../local-gateway/README.md) 中“返回形状仍需与插件核对”的项
 > 流程依据：[团队协作规范第 3 节](../../development/TEAM_COLLABORATION_AND_DEVELOPMENT.md#3-接口变更)
 
 ## 1. 变更概览
@@ -15,8 +15,10 @@
 | C3 | 交接摘要无法确定目标时 `goal` 为空字符串 | 6.1 | 符合网关现有校验，无需改代码 |
 | C4 | 网关可以跳过过期的 L1 播报；插话使用被播报事件的 `task_id` | 7.4 | 网关可选行为；采用时网关需改存储和播报上下文 |
 | C5 | 任务列表与设置汇报模式的返回结构 | 5.3、8.2 | 按插件 M1 已实现的结构写入规范 |
+| C6 | 新增 `GET /workspaces`：列出 DSH 已登记的工作区 ID 和标题 | 4、9.2 | 新增接口和能力字段；网关需加工具才能使用 |
+| C7 | 新增错误码 `404 WORKSPACE_NOT_FOUND` | 4.2、12 | 新增错误码；网关按 `code` 处理即可 |
 
-版本：规范文档由 V1.0.1 改为 V1.0.2。各项都不改变已定义字段或错误码的含义，`/health` 返回的 `api_version` 仍为 `"1.0"`。
+版本：规范文档由 V1.0.1 改为 V1.0.2。C6、C7 是新增内容，其余各项不改变已定义字段或错误码的含义，`/health` 返回的 `api_version` 仍为 `"1.0"`。
 
 ## 2. C1 运行中引导的返回结构
 
@@ -117,22 +119,74 @@
 
 **网关侧**：建议把任务列表校验改为只接受带 `items` 数组的对象，并给设置模式加上与查询模式相同的校验（`responses.ts` 已有 `mode`）。
 
-## 7. 影响范围
+## 7. C6 列出工作区
+
+**原因**：语音创建会话需要 `workspace_id`（4.2），但规范没有列出工作区的接口。网关的创建工具只接受 `workspace_id`（`local-gateway/src/dsh/tools.ts:94`），用户说“在小七项目里新建会话”时，MOSS 不知道有哪些工作区、各叫什么。工作区由用户在 DSH 中添加和命名，标题以 DSH 为准。2026-12-06 项目确认采用本方案（Q14）。
+
+**变更**：在第 4 节增加 `GET /workspaces`：
+
+```json
+{
+  "request_id": "req-021",
+  "data": {
+    "items": [
+      {
+        "workspace_id": "1f0c6a52-8a1e-4c55-9f0e-2b7d3c9e4a10",
+        "title": "小七项目",
+        "updated_at": "2026-12-06T09:30:00Z"
+      }
+    ]
+  }
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `workspace_id` | DSH 工作区 ID，不透明字符串，可直接用于 `POST /sessions` |
+| `title` | DSH 中的工作区名称。用户在 DSH 改名后随之变化 |
+| `updated_at` | 工作区最近更新时间，ISO 8601 UTC |
+
+规则：
+
+1. 返回 DSH 中已登记的全部工作区，按 DSH 中的显示顺序排列。数量通常很少，不分页，没有查询参数。
+2. **不返回目录路径**和工作区下的会话列表（3.4、13）。
+3. 插件可以通过配置只返回部分工作区，默认不限制。**语音侧能用哪些工作区，由网关的白名单决定**：网关把结果交给 MOSS 之前，按 `QI_WORKSPACE_IDS` 过滤（`local-gateway/host/main.mjs:15`）。
+4. 只读，不需要幂等键。DSH 工作区服务不可用时返回 `DSH_UNAVAILABLE`。
+5. 9.2 能力查询在 `sessions` 下增加 `workspaces`（boolean），表示插件支持本接口。
+
+**插件侧实现依据**：0.2.1-rc.3 的 `workspaceController` 没有 `list` 方法，插件打开 `follow` 取首帧读取，开销约 0.03 ms（[N7 验证](../../dsh-plugin/10-n7-workspace-validation.md)）。
+
+**网关侧**：增加客户端方法、返回校验和一个只读工具（例如 `qi_list_workspaces`），按白名单过滤后交给 MOSS。`QI_WORKSPACE_IDS` 的用法不变。
+
+## 8. C7 `WORKSPACE_NOT_FOUND`
+
+**原因**：`POST /sessions` 的 `workspace_id` 在 DSH 中不存在或已被删除时，第 12 节没有合适的错误码。用 `INVALID_ARGUMENT` 时，MOSS 分不清是请求写错了还是工作区不在了。网关白名单里的 ID 也可能因为用户在 DSH 删除了工作区而失效。
+
+**变更**：
+
+1. 第 12 节增加一行：`404 | WORKSPACE_NOT_FOUND | 工作区不存在或已被删除`，`retryable` 为 `false`。
+2. 适用于 `POST /sessions` 带 `workspace_id` 的请求。
+3. **判定顺序**：参数校验 → 工作区是否存在 → 绑定版本（`bind_after_create` 为 `true` 时）→ 创建。工作区不存在时不会创建会话，也不改变绑定。
+
+**网关侧**：把 `WORKSPACE_NOT_FOUND` 加入已知错误码（`local-gateway/src/dsh/client.ts:12`）。MOSS 可以提示“找不到这个工作区，可能已在 DSH 中删除”。
+
+## 9. 影响范围
 
 | 模块 | 影响 | 需要的改动 |
 |---|---|---|
-| 小七 DSH 插件 | 引导、任务状态、交接摘要 | M2 按本文实现；C5 已是 M1 的现有行为。[插件设计 04](../../dsh-plugin/04-module-design.md) 已同步 |
-| 本地语音网关 | 引导返回、交接摘要、L1 播报 | C1–C3、C5 无需改代码，建议补返回校验；C4 采用时改待播存储和播报上下文 |
+| 小七 DSH 插件 | 引导、任务状态、交接摘要、工作区 | M2 按本文实现；C5 已是 M1 的现有行为。[插件设计 04](../../dsh-plugin/04-module-design.md) 已同步 |
+| 本地语音网关 | 引导返回、交接摘要、L1 播报、工作区 | C1–C3、C5 无需改代码，建议补返回校验；C4 采用时改待播存储和播报上下文；C6 增加工具并按白名单过滤；C7 加入已知错误码 |
 | MOSS 提示词 | 引导结果和空 `goal` 的说法 | 由网关负责人决定 |
 | 管理前端 | 无 | — |
 
-## 8. 兼容与发布
+## 10. 兼容与发布
 
-- 各项都不改变已定义字段或错误码的含义。C2 第 4 条扩大了 `queued` 的含义，网关目前不依赖 `queued` 做判断。
-- 插件 M1 中引导和交接摘要返回 `CAPABILITY_UNAVAILABLE`，`tasks.guidance` 和 `sessions.handover_summary` 为 `false`，不存在需要迁移的旧行为。
+- C6、C7 是新增内容，其余各项不改变已定义字段或错误码的含义。C2 第 4 条扩大了 `queued` 的含义，网关目前不依赖 `queued` 做判断。
+- 网关读到 `capabilities.sessions.workspaces` 为 `false` 或缺失时，不应调用 `GET /workspaces`。
+- 插件 M1 中创建会话、引导和交接摘要返回 `CAPABILITY_UNAVAILABLE`，对应能力为 `false`，不存在需要迁移的旧行为。
 - 发布顺序：网关负责人确认 V1.0.1 和 V1.0.2 → 插件方一次提交规范正文 V1.0.2，同步[接口导航](../README.md)和项目状态记录 → 插件 M2 按此实现 → 网关补返回校验，按需实现 C4。
 
-## 9. 联调与回归
+## 11. 联调与回归
 
 | 项 | 插件自动测试 | 联调检查 |
 |---|---|---|
@@ -141,15 +195,19 @@
 | C3 | 无法确定目标时 `goal` 为 `""`，`unknowns` 有说明，网关校验通过 | 接管一个只有标题、没有可用记录的会话，MOSS 不读出空目标 |
 | C4 | 无新增（事件字段已有） | 网关采用后：同一任务的旧 L1 被跳过，引导后的旧 L1 被跳过，L2 和必报事件照播 |
 | C5 | 已有 M1 测试覆盖 | 语音查询任务列表、切换模式 |
+| C6 | 列出工作区时不含路径；DSH 改名后标题随之变化；配置部分返回时只返回所选工作区 | 用户说出工作区名称，MOSS 能找到对应 ID 并创建会话；白名单外的工作区不出现 |
+| C7 | 不存在和已删除的工作区返回 404、`WORKSPACE_NOT_FOUND`、`retryable: false`，不创建会话、不改绑定 | 在 DSH 删除白名单中的工作区后用语音创建会话，MOSS 提示工作区已不存在 |
 
 回归：网关 `npm test`；插件 `npm --prefix dsh-plugin test`。
 
-## 10. 请网关负责人确认
+## 12. 请网关负责人确认
 
 - C1：返回字段；`status` 表示引导状态、`task_status` 表示任务状态的分工。
 - C2：第 2、3 条的终态规则；第 4 条扩大 `queued` 的含义；第 7 条取消规则。
 - C3：空字符串加 `unknowns` 说明的做法。
 - C4：是否采用，以及采用的时间。
 - C5：`GET /tasks` 不分页、`limit` 上限 100。
+- C6：接口路径、返回字段、白名单由网关过滤、能力字段 `sessions.workspaces`。
+- C7：404 与判定顺序。
 
 确认后由插件方与 V1.0.1 一起提交规范正文更新，并通知网关同步校验。

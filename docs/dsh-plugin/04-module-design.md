@@ -36,6 +36,7 @@
 |---|---|---|---|
 | GET `/health`、`/capabilities`、`/sync` | 健康与同步 | 否 | 否 |
 | GET `/sessions`、`/sessions/{id}` | 会话服务 | 否 | 否 |
+| GET `/workspaces`（[V1.0.2 C6](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#7-c6-列出工作区) 草案） | 会话服务 | 否 | 否 |
 | POST `/sessions` | 会话服务 + 绑定服务 | 是 | 是 |
 | GET `/binding` | 绑定服务 | 否 | 否 |
 | PUT `/binding`、POST `/binding/unbind` | 绑定服务 | 是 | 是 |
@@ -121,12 +122,25 @@
 
 ### 3.3 POST /sessions
 
-1. `workspace_id` 和 `cwd` 只能二选一。`cwd` 默认拒绝（配置项），`workspace_id` 需校验已在 DSH 登记（N7）或在白名单内。
-2. `bind_after_create` 默认为 `true`；此时 `expected_binding_version` 必填。
-3. 自动绑定时，先取得绑定锁并比较版本，不一致就**在创建前**返回 `409`，避免产生孤立的新会话。
-4. 调用 `sessionController.create`。DSH 可能复用一个空白会话，以返回的 `sessionId` 为准。
-5. 需要绑定时，在同一把锁内完成绑定（§4）。
-6. 会话已创建但绑定失败时，返回 `created: true, bound: false, session_id`，不报告为整体成功（契约 4.2）。
+依据 0.2.1-rc.3 实测（N7，[验证记录](10-n7-workspace-validation.md)）：
+
+1. `workspace_id` 和 `cwd` 只能二选一。`cwd` 默认拒绝（配置项）。插件不替用户登记新工作区。
+2. `workspace_id` 必须已在 DSH 登记：创建前读取工作区列表（`workspaceController.follow` 首帧，开销约 0.03 ms）。不存在时返回 `404 WORKSPACE_NOT_FOUND`（Q14 已确认，[V1.0.2 C7](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#8-c7-workspace_not_found) 待网关确认），不创建会话、不改绑定；网关确认前暂时返回 `INVALID_ARGUMENT`。语音侧授权由网关的工作区白名单负责。
+3. `bind_after_create` 默认为 `true`；此时 `expected_binding_version` 必填。
+4. 自动绑定时，先取得绑定锁并比较版本，不一致就**在创建前**返回 `409`，避免产生孤立的新会话。
+5. 插件先生成 `sessionId` 并写入幂等记录，再调用 `sessionController.create({ workspaceId, sessionId })`。重试时如果该会话已存在，直接沿用，不再调用 `create`：会话运行过一轮后再调用，DSH 会另建一个新 ID 的会话。
+6. 需要绑定时，在同一把锁内完成绑定（§4）。
+7. 会话已创建但绑定失败时，返回 `created: true, bound: false, session_id`，不报告为整体成功（契约 4.2）。
+8. 会话已创建但加入工作区失败（`session/workspace-attach-failed`）时，会话本身可用。候选：继续按请求绑定并记录日志，待定。
+
+### 3.4 GET /workspaces
+
+Q14 已确认，接口待网关确认（[V1.0.2 C6](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#7-c6-列出工作区)）。
+
+- 读取 `workspaceController.follow` 首帧，按 DSH 显示顺序返回 `workspace_id`、`title`、`updated_at`（毫秒转 ISO 8601 UTC）。
+- 不返回 `path`、`sessionIds`、归档和置顶信息。
+- 可选配置只返回部分工作区，默认不限制；语音侧授权由网关按白名单过滤。
+- 工作区服务不可用时返回 `DSH_UNAVAILABLE`，`capabilities.sessions.workspaces` 为 `false`。
 
 ## 4. 绑定服务
 
