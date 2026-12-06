@@ -1,0 +1,15 @@
+{
+    "target": "esp32s3",
+    "builds": [
+        {
+            "name": "qi-aec-lcd",
+            "sdkconfig_append": [
+                "CONFIG_QI_DISPLAY_ST7789_240X320=y",
+                "CONFIG_QI_MIC1_SLOT=0",
+                "CONFIG_QI_MIC2_SLOT=-1",
+                "CONFIG_QI_REFERENCE_SLOT=-1",
+                "CONFIG_QI_AUDIO_SLOT_LOG=y"
+            ]
+        }
+    ]
+}
