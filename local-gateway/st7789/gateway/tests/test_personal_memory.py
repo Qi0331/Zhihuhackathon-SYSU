@@ -1,13 +1,12 @@
 import asyncio
 import json
-import os
 from pathlib import Path
 import tempfile
 import threading
 import unittest
 
 from bridge import Bridge
-from personal_memory import PersonalMemory, MemoryDialogue, command
+from personal_memory import memory_root, PersonalMemory, MemoryDialogue, command
 
 
 class MemoryCommands(unittest.TestCase):
@@ -110,14 +109,12 @@ class VoiceMemory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[-1]["action"], "response.create")
 
     async def test_final_command_persists_without_model_tool(self):
-        if not os.environ.get("QI_MEM_ROOT"):
-            self.skipTest("requires installed Qi Mem")
         sent = []
         async def send(message):
             sent.append(json.loads(message))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "board.json"
-            root = Path(os.environ["QI_MEM_ROOT"])
+            root = memory_root()
             memory = PersonalMemory(root, path)
             try:
                 bridge = Bridge(send, send, memory=memory)
@@ -167,12 +164,11 @@ class VoiceMemory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[-1]["action"], "response.create")
 
 
-@unittest.skipUnless(os.environ.get("QI_MEM_ROOT"), "set QI_MEM_ROOT to exercise the installed upstream core")
 class CoreRoundTrip(unittest.TestCase):
     def test_persistence_edit_forget_and_single_owner(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp) / "board.json"
-            root = Path(os.environ["QI_MEM_ROOT"])
+            root = memory_root()
             memory = PersonalMemory(root, store)
             try:
                 memory.execute(("save", "我喜欢乌龙茶"))

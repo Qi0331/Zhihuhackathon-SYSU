@@ -37,19 +37,16 @@
 
 ### 新电脑准备
 
-已有 Git、Python 3.13 的 Windows 电脑，在 ST7789 网关目录执行一次。以下命令建立独立环境，克隆上游到当前用户目录，运行时无需额外下载向量模型。
+1. 在 Windows 安装 Python 3.13（64 位）。下载[正式仓库 main ZIP](https://github.com/Qi0331/Zhihuhackathon-SYSU/archive/refs/heads/main.zip)，完整解压，在 `local-gateway/st7789` 文件夹打开 PowerShell。Qi Mem 源码已包含在 [qi-mem/](qi-mem/README.md)。
+2. 运行下面的命令。首次启动会在 `gateway/.venv` 创建环境并从 Python 包源安装网关和记忆依赖，包括 PyTorch，需要联网及足够的磁盘空间。按提示输入 MOSS 和 DeepSeek Key。要使用本地记忆模式，将 `deepseek` 改成 `local`，只需 MOSS Key。
 
 ```powershell
-$env:QI_MEM_ROOT = Join-Path $env:USERPROFILE 'qi-memory-core'
-git clone https://github.com/Qi0331/qi-mem-system.git $env:QI_MEM_ROOT
-git -C $env:QI_MEM_ROOT checkout 6dc9da670058f1c61a24ecd7c6b939d16632cbf5
-py -3.13 -m venv "$env:USERPROFILE\.qi-memory-runtime"
-$env:QI_MEM_PYTHON = "$env:USERPROFILE\.qi-memory-runtime\Scripts\python.exe"
-& $env:QI_MEM_PYTHON -m pip install -r "$env:QI_MEM_ROOT\requirements.txt" -r .\gateway\requirements.txt
-.\start-gateway.ps1 -Memory local
+.\start-gateway.ps1 -Memory deepseek
 ```
 
-新开 PowerShell 时重新设置上面的两个环境变量。如果测试包旁已有 `qi-memory-core` 和 `.qi-memory-runtime` 两个目录，脚本会自动使用。2026-12-06 用户反馈本轮板端记忆复测通过。
+3. 换电脑时，用 USB 接上小七，让两者连到同一可互访的局域网。在同一文件夹打开第二个 PowerShell，运行 `.\configure-device.ps1 -Port COM7 -GatewayIP 192.168.1.23`。请把示例串口和 IP 替换为这台电脑的实际值。网关窗口出现 `Device connected` 后即可用小七说话，已有配套固件可继续使用。
+
+后续在同一目录运行启动命令即可。原电脑的记忆继续使用原存档，新电脑首次启动使用独立存档。已有开发环境可通过 `QI_MEM_ROOT` 和 `QI_MEM_PYTHON` 分别覆盖内核位置和预装依赖的解释器。普通部署可直接使用脚本默认值。
 
 ## 外放回声与打断
 

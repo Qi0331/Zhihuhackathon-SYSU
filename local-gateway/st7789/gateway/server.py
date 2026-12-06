@@ -111,8 +111,8 @@ async def run(args) -> None:
         raise SystemExit('未设置 MOSS_API_KEY。请运行 start-gateway.ps1，或先使用 --mock 测试本地音频。')
     memory = None
     if getattr(args, "memory", None):
-        from personal_memory import PersonalMemory
-        memory = PersonalMemory(Path(os.environ["QI_MEM_ROOT"]), args.memory_store, args.memory == "deepseek")
+        from personal_memory import PersonalMemory, memory_root
+        memory = PersonalMemory(memory_root(), args.memory_store, args.memory == "deepseek")
         LOG.info("Qi Mem ready (%s)", args.memory)
     semaphore = asyncio.Semaphore(1)
 
