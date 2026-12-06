@@ -35,7 +35,7 @@
 
 ### M2 控制与摘要
 
-- 创建会话（`workspace_id`）及创建后自动绑定。
+- 创建会话（`workspace_id`）及创建后自动绑定；列出工作区（`GET /workspaces`）。N7 已实测，Q14 已确认，接口部分待网关确认 V1.0.2。
 - 运行中引导：`queue` 与满足条件的 `steer`。0.2.1-rc.3 按独占当前轮、“下一轮”队列为空、跟随无缺口三个条件开放插话（Q22，[04 §6](04-module-design.md#6-运行中引导)）。
 - 精准取消：只做排队任务的移除。0.2.1-rc.3 不开放运行中取消（2026-12-06 确认，04 §7），009 的取消场景只验证排队任务。
 - 交接摘要 A 版（规则抽取）。
@@ -52,6 +52,7 @@
 | `sessions.list` / `bind` | true | true | true |
 | `sessions.search` | 取决于宿主全文索引是否启用 | 同 M1 | 同 M1 |
 | `sessions.create` | false | true | true |
+| `sessions.workspaces`（V1.0.2 C6 草案） | 无此字段 | true（网关确认后） | true |
 | `sessions.handover_summary` | false | true | true |
 | `tasks.submit` / `status` | true | true | true |
 | `tasks.guidance` | false | true | true |
@@ -124,7 +125,7 @@
 | Q11 | 知识/记忆工具的注册机制（N10）与数据服务接口 | 跨模块接口 | 插件 + 知识记忆模块 |
 | Q12 | 提交给 DSH 的内容是否加“小七语音”来源标记，以及标记形式 | 产品 | 项目负责人 |
 | Q13 | 会话列表是否过滤子代理的子会话 | 产品 | 插件 + 网关 |
-| Q14 | `workspace_id` 的校验方式（N7）与白名单来源 | 技术 | 插件 |
+| Q14 | 已确认（2026-12-06）：存在性以 DSH 登记为准，语音侧授权沿用网关 `QI_WORKSPACE_IDS`；新增 `404 WORKSPACE_NOT_FOUND` 和 `GET /workspaces`（[变更说明 V1.0.2 C6、C7](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#7-c6-列出工作区)），接口部分待网关确认。依据 N7（[10](10-n7-workspace-validation.md)） | 技术 + 跨模块接口 | 项目负责人 + 网关 |
 | Q15 | 管理前端如何读取绑定状态 | 跨模块接口 | 前端 + 网关 + 插件 |
 | Q16 | 代码目录、新建工程还是 fork、负责人 | 团队 | 项目负责人 |
 | Q17 | SSE 并发连接数上限 | 技术 | 网关 + 插件 |
@@ -135,4 +136,4 @@
 | Q22 | 已确认（2026-12-06）：0.2.1-rc.3 开放插话（`steer`），须同时满足归属轮次独占且为当前轮、插话前“下一轮”队列为空、跟随无缺口且不是 `degraded`，否则返回 `STEER_UNSAFE`。实测误投窗口本机不超过 5 ms（[09](09-steer-validation.md)，[04 §6](04-module-design.md#6-运行中引导)） | 产品 + 技术 | 项目负责人 |
 | Q23 | 交接摘要无法确定目标时 `goal` 的取值：已提议返回空字符串并在 `unknowns` 中说明，因为网关要求 `goal` 为字符串（[变更说明 V1.0.2 C3](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#4-c3-交接摘要的-goal)），待网关确认 | 契约补充 | 网关 + 插件，走接口变更流程 |
 
-涉及契约的 Q1、Q2、Q18、Q19、Q20、Q23，确认后应更新[接口规范](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)，并同步网关代码与[接口导航](../protocols/README.md)。
+涉及契约的 Q1、Q2、Q14、Q18、Q19、Q20、Q23，确认后应更新[接口规范](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)，并同步网关代码与[接口导航](../protocols/README.md)。

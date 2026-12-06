@@ -15,7 +15,7 @@
 - N1–N5、N9、N11 已核对。本机版本使用 `projections` 和 `page` 等原生方法。首步被拒绝时可能没有可归属的用户消息，任务需按证据处理。运行中取消仍仅有会话级操作。 [原生接口结果](dsh-plugin/06-m0-host-validation.md)
 - 总体设计、上游复用分析、任务状态机和阶段安排继续作为业务实现设计依据。 [DSH 插件设计文档](dsh-plugin/README.md)
 - 设计中发现的契约待补充项（`/sync` 游标字段名、引导响应结构、`NO_BOUND_SESSION` 未列入错误码表、`queue` 方式引导的结束语义、是否对网关开放会话活动状态）列于[待决问题](dsh-plugin/05-implementation-and-validation.md#5-待决问题)，须按接口变更流程确认，当前未修改契约。
-- 汇报模式默认值确定为简要，重启后保留上次设置。L1 判定先采用结构信号（方案 A），与额外模型（方案 C）的结合待定。`/sync` 游标字段名与 `NO_BOUND_SESSION` 状态码已起草[接口变更说明 V1.0.1](protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md)。引导返回结构、引导与任务结束、交接摘要 `goal` 取值、过期 L1 播报及任务列表与设置模式返回结构已起草 [V1.0.2](protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md)。两份均待网关负责人确认，规范正文未修改。
+- 汇报模式默认值确定为简要，重启后保留上次设置。L1 判定先采用结构信号（方案 A），与额外模型（方案 C）的结合待定。`/sync` 游标字段名与 `NO_BOUND_SESSION` 状态码已起草[接口变更说明 V1.0.1](protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md)。引导返回结构、引导与任务结束、交接摘要 `goal` 取值、过期 L1 播报、任务列表与设置模式返回结构、列出工作区及 `WORKSPACE_NOT_FOUND` 已起草 [V1.0.2](protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md)。两份均待网关负责人确认，规范正文未修改。
 
 ### M1 前置核对
 
@@ -31,6 +31,7 @@
 - M2 交接摘要采用 A 版：按规则从会话事件和插件任务抽取，不调用模型，证据不足的部分放进 `unknowns`（2026-12-06 确认）。
 - 插话（`steer`）已在 0.2.1-rc.3 实测，确认按条件开放（2026-12-06）：归属轮次独占且为当前轮、插话前“下一轮”队列为空、跟随无缺口时才插话，否则返回 `STEER_UNSAFE`。剩余风险是用户恰好在本机实测不超过 5 ms 的窗口内另外提交工作。 [插话验证](dsh-plugin/09-steer-validation.md)
 - L1 分档方向确认（2026-12-06）：简要模式只报用户插话还来得及起作用的时刻，即转入修改、验证结果、卡住三类；其余进展只在详细模式报。失败次数、时长、合并间隔等阈值与工具分类待定。 [L1 分档](dsh-plugin/04-module-design.md#92-l1-评估与汇报模式)
+- M2 已开始（分支 `feat/dsh-plugin-m2`）。N7 已在 0.2.1-rc.3 实测：工作区列表用 `workspaceController.follow` 首帧读取，按工作区创建会话可指定会话 ID，会话运行过一轮后重试会另建会话，插件需先查再建。Q14 确认（2026-12-06）：工作区存在性以 DSH 登记为准，语音侧授权沿用网关白名单，新增 `GET /workspaces` 让 MOSS 按名称找到工作区，新增 `WORKSPACE_NOT_FOUND`，写入 V1.0.2 草案待网关确认。 [N7 验证](dsh-plugin/10-n7-workspace-validation.md)
 
 ## 1. 当前确认的决策
 

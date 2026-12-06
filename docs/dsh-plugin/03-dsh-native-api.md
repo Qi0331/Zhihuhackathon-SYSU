@@ -36,7 +36,7 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 | `webServer` | 注册路由、读取 `getOrigin()` |
 | `sessionController` | 会话与任务的全部操作 |
 | `sessions` | 同步检查会话是否存在（上游用 `ctx.sessions.get(id)`） |
-| `workspaceController` | 校验 `workspace_id`、归档测试会话；具体方法本次未审查 |
+| `workspaceController` | 读取工作区列表以校验 `workspace_id`。0.2.1-rc.3 没有 `list`/`get`，用 `follow` 首帧读取；插件不调用其登记、改名、删除等写方法。 [N7 验证记录](10-n7-workspace-validation.md) |
 
 `agents` 和 `subagents` 只在需要子代理路径时使用，小七默认不需要。
 
@@ -46,7 +46,7 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 |---|---|---|---|
 | `list` | `(req, signal) → { items: SessionSummary[] }` | 不唤醒 Agent，按活跃度排序；按 `remoteAccess.allows` 过滤 | `GET /sessions` |
 | `search` | `({ query }, signal) → { items: { sessionId, snippet }[], hasMore }` | 按消息内容字面匹配，最多 20 条，摘录片段最长 240 字符 | `GET /sessions?query=` |
-| `create` | `({ workspaceId? \| cwd?, sessionId?, agentPreset? }) → { sessionId, agentPreset? }` | `workspaceId` 与 `cwd` 互斥；可能复用空白会话，返回的 ID 可能与请求不同 | `POST /sessions` |
+| `create` | `({ workspaceId? \| cwd?, sessionId?, agentPreset? }) → { sessionId, agentPreset? }` | `workspaceId` 与 `cwd` 互斥。传入的 `sessionId` 不存在时用它新建；已存在且仍为空白时复用；已运行过轮次时另建新 ID（N7）。只给 `cwd` 不会加入同目录的工作区 | `POST /sessions` |
 | `resolveAgent` | `(sessionId) → { agent } \| { error }` | 恢复或取得会话 Agent | 需要实时队列时使用 |
 | `prompt` | `({ requestId, sessionId, mode:'queue'\|'steer', content, clientTimeZone? }, signal) → { accepted: true }` | 先恢复会话；`queue` 进入下一轮，`steer` 插入当前轮；按 `requestId` 去重 | 提交任务、运行中引导 |
 | `updateQueue` | `({ sessionId, itemId, action }) → { accepted: true }` | `action` 为 `edit`（替换文本）、`remove` 或 `steer`；`steer` 只对下一轮的队列项且 Agent 正在运行时有效 | 移除排队任务、编辑排队任务 |
@@ -167,7 +167,7 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 | N4 | 已验证每轮一条排队提交、同一步的插入消息可逐条取得 `rpcId` |
 | N5 | 已验证 0.2.1-rc.3 以 `follow` 开局快照和 `page` 分页补齐 |
 | N6 | 0.2.1-rc.3 已核对，列表项的 `projections.values.title` 返回会话标题 |
-| N7 | `workspaceController` 中列出和校验工作区的方法 |
+| N7 | 已验证 0.2.1-rc.3 用 `workspaceController.follow` 首帧读取工作区列表、按 `workspaceId` 创建会话及重试表现、相关错误码。 [验证记录](10-n7-workspace-validation.md) |
 | N8 | 已验证 0.2.1-rc.3 的审批、阻塞式及定时提问刷新与重连表现；该版本无 `state()`，已对实际可用的 `projections/list` 采样。 [验证记录](07-n8-pending-input-validation.md) |
 | N9 | 已验证测试 profile 中独立 Token 可通过 `anonymous` 路由，无需 DSH Peer |
 | N10 | DSH 插件能否向模型注册工具，工具调用时能否得知调用方会话 ID（关系到知识/记忆授权） |
