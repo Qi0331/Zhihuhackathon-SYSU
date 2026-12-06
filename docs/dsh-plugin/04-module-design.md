@@ -1,7 +1,7 @@
 # 04 模块详细设计
 
 > 状态：设计草案，待评审；已规划但尚未实现（2026-12-06）
-> 外部行为以 [接口规范 V1.0](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md) 为准，下文用“契约 x.y”指代其章节。DSH 原生接口依据见 [03](03-dsh-native-api.md)，其中 N1–N10 为待核对项。
+> 外部行为以 [接口规范 V1.0](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md) 为准，下文用“契约 x.y”指代其章节。DSH 原生接口依据见 [03](03-dsh-native-api.md)，其中 N1–N13 为待核对项。
 > 标为“候选”的数值和做法均未冻结。
 
 ## 1. HTTP 层：鉴权与公共协议
@@ -191,14 +191,14 @@ stateDiagram-v2
 |---|---|---|
 | `accepted` | `prompt` 返回 `{ accepted: true }` | `task.accepted` |
 | `queued` | `state().queue` 中有 `rpcId === request_id` 的项；记下 `queue_item_id` | `task.queued` |
-| `running` | 持久化事件中出现 `source.rpcId === request_id` 的 `user/message`（或 `agent/inbox/spliced`），且之后有对应的 `turn/start`（两者关系待核对，N3/N4） | `task.started` |
+| `running` | `turn/start` 之后出现 `source.rpcId === request_id` 的 `user/message`，该轮即为归属轮次（[03 §4、§5.2](03-dsh-native-api.md#52-排队提交如何进入轮次)；N3/N4 待在锁定版本复核） | `task.started` |
 | `waiting_user` | 归属轮次进行中，且 `state().pendingInput` 非空。如果轮次不是独占的，只能报会话级等待（`task_id = null`） | `task.needs_user`（L2） |
-| `completed` | 归属轮次的 `turn/end` 显示正常结束；`result_summary` 取该轮最后一条 `assistant/message` 的文本（参考上游 `extractReply`） | `task.completed` |
-| `failed` | 归属轮次的 `turn/end` 显示失败，或该轮期间出现 `agent/error` | `task.failed` |
-| `cancelled` | 见 §7 | `task.cancelled` |
+| `completed` | 归属轮次的 `turn/end.reason.kind === 'completed'`；`result_summary` 取该轮最后一条 `assistant/message` 的文本（参考上游 `extractReply`） | `task.completed` |
+| `failed` | 归属轮次的 `turn/end.reason.kind` 为 `error`；`blocked` 暂按失败处理，含义待核对（N3） | `task.failed` |
+| `cancelled` | 归属轮次的 `turn/end.reason.kind === 'aborted'`，或排队项已移除，见 §7。不是小七发起的中止（例如用户在 DSH 界面点了停止）同样记为 `cancelled`，摘要中说明不是小七发起的 | `task.cancelled` |
 | `unknown` | 跟随缺口无法补齐、会话已被释放、历史需要迁移等，无法可靠归属 | `session.state_changed`（`task_id = null`） |
 
-**独占**：归属轮次只消费了本任务的提交和它自己的引导消息，没有用户手动输入或其他任务的消息。只有独占的轮次才允许 `steer` 和运行中取消。如果一轮同时消费了多个任务的消息，各任务都可以标记为 `running`/`completed`，但运行中取消和 `steer` 一律拒绝。
+**独占**：归属轮次只接收了本任务的提交和它自己的引导消息，没有用户手动输入或其他任务的消息。只有独占的轮次才允许 `steer` 和运行中取消。按 841f76d 源码，每轮最多从队列取一条提交，所以排队的任务天然各占一轮；打破独占的只可能是别人插入同一轮的消息（`next-step`，例如用户在 DSH 界面插话）。一旦出现这种情况，任务仍可标记为 `running`/`completed`，但运行中取消和 `steer` 一律拒绝。
 
 ### 5.5 查询
 
@@ -237,7 +237,7 @@ POST `/tasks/{task_id}/cancel`。
 | `running` 或 `waiting_user`，归属轮次独占且仍是当前轮 | 再读一次 `state()` 并比对序号（同 §6 第 2 步），然后 `cancel({ sessionId })` → `cancel_requested` |
 | 其他情况 | `409 CANCEL_UNSAFE`，绝不退化为取消整个会话（契约 5.5） |
 
-**确认**：只有归属轮次的 `turn/end` 显示被取消时，才推送 `task.cancelled`（需 N3 确认 `turn/end` 能区分取消）。若该轮正常结束，推送 `task.completed` 和 `task.cancel_failed`。若超时（候选 30 秒）仍未停止，推送 `task.cancel_failed`，状态回到 `running`。结果摘要中说明：取消不能回滚已经发生的文件修改、网络请求等副作用（契约 5.5 第 7 条）。
+**确认**：只有归属轮次的 `turn/end.reason.kind === 'aborted'` 时，才推送 `task.cancelled`（841f76d 中 `turn/end` 能区分取消，需在锁定版本复核，N3）。若该轮正常结束，推送 `task.completed` 和 `task.cancel_failed`。若超时（候选 30 秒）仍未停止，推送 `task.cancel_failed`，状态回到 `running`。结果摘要中说明：取消不能回滚已经发生的文件修改、网络请求等副作用（契约 5.5 第 7 条）。
 
 **无法消除的竞态**：DSH 只有会话级的 `cancel`，没有“仅当当前轮是 X 时才取消”的条件取消。在最后一次读取 `state()` 和调用 `cancel` 之间，该轮可能已经结束，而用户手动排队的下一轮恰好开始，此时取消会误伤用户的手动任务。插件在 DSH 宿主进程内运行，`cancel` 是同步调用，这个窗口很短，但不为零。缓解办法：
 
@@ -259,7 +259,7 @@ POST `/tasks/{task_id}/cancel`。
 
 ### 8.3 状态轮询
 
-`pendingInput` 的变化不会触发 `observeState`（[03 §1](03-dsh-native-api.md#1-结论速览)）。被跟踪会话中有 `running` 或 `waiting_user` 的插件任务时，按固定间隔（候选 2 秒，待实测，N8）读取 `state()`，从中获得：
+`pendingInput` 的变化不会触发 `observeState`（[03 §1](03-dsh-native-api.md#1-结论速览)）。当前绑定会话正在运行（包括用户手动提交的轮次），或被跟踪会话中有 `running` / `waiting_user` 的插件任务时，按固定间隔（候选 2 秒，待实测，N8）读取 `state()`，从中获得：
 
 - `pendingInput` 由空变为非空、或由非空变为空；
 - `queue` 中出现或消失本插件的 `rpcId`。
@@ -270,12 +270,53 @@ POST `/tasks/{task_id}/cancel`。
 |---|---|
 | `user/message` / `agent/inbox/spliced`（带 `rpcId`） | 某个提交被消费 |
 | 不带插件 `rpcId` 的用户消息 | 手动输入（用于判断是否独占） |
-| `turn/start` / `turn/end` | 轮次开始 / 结束（结束原因待核对） |
+| `turn/start` / `turn/end` | 轮次开始 / 结束；结束原因为 `completed`、`aborted`、`blocked`、`error` |
+| `step/start` / `step/end` | 一步（一次模型调用及其工具执行）开始 / 结束 |
 | `assistant/message` | 助手文本，可作为结果或进展的素材 |
-| 工具调用、文件读取等事件 | 普通执行活动（L0 素材，具体类型待核对） |
+| `tool/call` | 工具调用开始（审批或执行中），记下 `callId`、工具名、所在轮次和步 |
+| `tool/result` | 工具调用结束；`message.isError` 表示失败，`error.code` 为失败标识 |
 | `agent/error` | 执行错误 |
 | `state().pendingInput` | 需要审批、提问或其他输入 |
 | `state().queue` | 排队情况 |
+
+### 8.5 会话活动与工具调用检测
+
+插件为每个被跟踪会话维护一份**活动状态**，回答“会话现在在做什么”：
+
+| 字段 | 说明 |
+|---|---|
+| `phase` | `idle`（无运行中轮次）、`model`（等待模型输出）、`tool`（有未结束的工具调用）、`waiting_user`（有待用户处理的输入）、`unknown` |
+| `turn` / `step` | 当前轮次和步 |
+| `open_tools` | 未结束的工具调用：`callId`、工具名、对外类别、开始时间（取 `tool/call` 事件的时间） |
+| `since` | 进入当前 `phase` 的时间 |
+
+**推导规则**（只依据持久化事件和 `state()`）：
+
+1. `turn/start`、`step/start` → `model`。
+2. `tool/call` → 把该调用加入 `open_tools`，`phase` 变为 `tool`。
+3. `tool/result` → 按 `message.toolCallId` 移出 `open_tools`；集合为空时回到 `model`。`isError` 为真时记一条工具失败的事实。
+4. `state().pendingInput` 非空 → `waiting_user`。包含 `approval`，且 `open_tools` 中恰好只有一项时，认为审批的就是这一个调用；有多项时只报告“有工具在等待审批”（N13）。
+5. `turn/end` → 清空 `open_tools`，回到 `idle`。
+6. 跟随出现无法补齐的缺口 → `unknown`，直到下一次 `turn/start` 或 `turn/end`。
+
+**精度说明**：
+
+- `tool/result` 按模型给出的调用顺序提交（[03 §5.1](03-dsh-native-api.md#51-工具调用的写入时机)）。并行调用时，某个调用可能已完成但仍显示为未结束，因此 `open_tools` 是上限，时长是近似值。
+- 子代理通常表现为父会话里的一次长时间工具调用；子会话内部的工具活动默认不跟随（需要时按地址 `{ kind: 'subagent', ... }` 跟随，暂不纳入）。
+
+**对外信息裁剪**：
+
+- 只使用工具名和类别，**不转发 `arguments`**（可能含文件内容、路径或命令）和工具结果原文。
+- 类别映射是候选，例如：命令执行类 →“运行命令”；文件读写类 →“读写文件”；联网检索类 →“联网查询”；MCP 工具 →“调用外部工具”；无法归类 →“调用工具”。具体映射表在实现时按 DSH 实际工具名整理。
+
+**可选的低延迟来源**：持久化事件的延迟不满足要求时（N11），可以额外挂只读的宿主事件 `tools/result`、`agent/status`（N12）来提前得知结束或状态变化。这只用于提示，状态仍以持久化事件为准。**不挂** `tools/pre-execute`、`tools/execute`、`tools/post-execute` 这三个链式钩子（[03 §5.3](03-dsh-native-api.md#53-宿主的工具执行事件)）。
+
+**用途**：
+
+- 让 L2 摘要更具体，例如“需要你批准：运行命令”（§9.1）；
+- 交接摘要的 `in_progress`（§12）；
+- 供 L1 评估器参考，例如长时间运行的工具、连续失败；是否据此产生 L1 留给 Q8；
+- 对外查询：契约 V1.0 没有这个字段，网关暂时查不到。如果要支持“它现在在干嘛”这类追问，需要按接口变更流程增加字段（Q20）。在此之前只在插件内部使用。
 
 ## 9. 事件分级与汇报筛选
 
@@ -284,7 +325,7 @@ POST `/tasks/{task_id}/cancel`。
 | 契约事件 | `level` | `notify` |
 |---|---|---|
 | `task.accepted`、`task.queued`、`task.started`、`task.cancel_requested` | `null` | `false` |
-| `task.progress`（普通执行活动） | `L0` | `false` |
+| `task.progress`（普通执行活动：工具调用开始/结束、单次工具失败） | `L0` | `false` |
 | `task.progress`（关键进展） | `L1` | 按 §9.2 计算 |
 | `task.needs_user` | `L2` | `true` |
 | `task.completed`、`task.failed`、`task.cancelled` | `null` | `true`（必报，契约 7.4） |
@@ -292,7 +333,9 @@ POST `/tasks/{task_id}/cancel`。
 | `session.bound`、`session.unbound`、`session.state_changed` | `null` | `false` |
 | `stream.resync_required` | 不写入日志，见 §10 | — |
 
-普通执行活动不逐条推送（契约 7.4），先在内部记录，供交接摘要和查询使用；是否推送聚合后的 L0 事件（`notify: false`）待定，第一阶段不推送。
+普通执行活动不逐条推送（契约 7.4），先在内部记录（§8.5），供交接摘要和查询使用；是否推送聚合后的 L0 事件（`notify: false`）待定，第一阶段不推送。
+
+`task.needs_user` 的摘要在可能时带上等待的对象：`pendingInput` 为 `approval` 且能确定对应的工具调用时，写成“需要你批准：<工具类别>”；否则写成“需要你在电脑上处理一个审批/问题”。不朗读命令或参数原文，详情由用户在电脑上查看（候选，Q21）。
 
 ### 9.2 L1 评估与汇报模式
 
@@ -359,7 +402,7 @@ POST `/sessions/{session_id}/handover-summary`，只读，不需要幂等键。
 |---|---|
 | `goal` | 来自最近一条有实质内容的用户指令（插件任务或用户手动输入）；无法确定就放进 `unknowns` |
 | `completed` | 只来自已正常结束的轮次和已完成的插件任务 |
-| `in_progress` | 来自当前正在运行的轮次和 `running` 状态的任务 |
+| `in_progress` | 来自当前正在运行的轮次、`running` 状态的任务，以及会话活动状态（§8.5），例如“正在运行命令” |
 | `remaining` | 只采用助手消息中明确写出的后续步骤，并标为计划，不当作已完成 |
 | `pending_decisions` | 来自 `pendingInput`，以及最后一条助手消息中向用户提出的问题 |
 | `unknowns` | 窗口之外、证据不足或无法归属的部分 |

@@ -9,6 +9,7 @@
 - [session-controller/src/types.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/api/session-controller/src/types.ts)（请求与返回类型）
 - [session-controller/src/commands.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/api/session-controller/src/commands.ts)（prompt、updateQueue、cancel 的实现）
 - [host/webserver/src/index.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/host/webserver/src/index.ts)（路由与认证）
+- 补充审查（工具调用检测）：`core/session/src/types.ts`（会话事件）、`core/tools/src/batch.ts`（工具事件写入顺序）、`core/tools/src/events.ts`（宿主工具执行事件）、`core/agent-loop/src/inbox.ts`（排队消息进入轮次）、`acp/acp/src/updates.ts`（DSH 自带的工具状态用法），链接见 §4、§5
 
 ## 1. 结论速览
 
@@ -21,6 +22,10 @@
 | 仅 `pendingInput` 变化**不会**触发 `observeState` | 识别 L2 需要定时读取 `state()` 或使用 `wait`，不能只订阅 |
 | `follow` 先给一份开局快照（带 `cursor`），然后是无间断的持久化事件；`SessionFollowRequest` 中没有续传参数 | 重连后需要用 `events` 分页补齐断开期间的事件 |
 | 路由默认认证策略是 `required`（需要 DSH Peer），可设为 `anonymous` | 网关没有 Peer 身份，路由需要设为 `anonymous`，再由插件自行做 loopback + Token 校验 |
+| `tool/call` 在审批和执行**之前**写入会话日志，`tool/result` 在执行结束后按模型给出的顺序写入，两者按 `callId` 配对 | 从持久化事件就能判断会话是否正在调用工具、调用的是哪个工具，不必挂钩执行流程（§5.1） |
+| `turn/end` 带 `reason`：`completed`、`aborted`、`blocked`、`error` | 完成、取消、失败可以区分（§4） |
+| 每一轮最多接收一条排队提交，另加该步边界上全部的插入消息（`next-step`） | 排队的任务各自独占一轮；只有别人插入的消息进入同一轮时，独占才会被打破（§5.2） |
+| 宿主有工具执行事件：`tools/pre-execute`、`tools/execute`、`tools/post-execute` 是链式钩子，`tools/result` 只用于观察 | 链式钩子会让插件进入所有会话的工具执行路径，不建议挂；需要更低延迟时只挂 `tools/result` 和 `agent/status`（§5.3） |
 
 ## 2. 插件可注入的宿主服务
 
@@ -79,7 +84,20 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 
 **提交来源**：`prompt` 写入的用户消息带 `source: { kind: 'user' | 'retry', rpcId: requestId, clientTimeZone?, principal? }`。`principal` 只在调用方不是会话所有者时记录。插件在宿主进程内调用时，大概会被当作所有者，任务看起来就和用户亲手输入的一样（待核对）。
 
-**事件类型**：审查文件中出现的会话事件有 `user/message`、`agent/inbox/spliced`、`turn/start`、`turn/end`、`assistant/message`、`assistant/attempt`；宿主事件有 `agent/status`、`agent/error`。各事件的 `data` 结构不在审查文件中，归属规则依赖这些结构，必须核对（第 8 节）。
+**会话事件**：定义见 [core/session/src/types.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/core/session/src/types.ts)。与插件相关的有：
+
+| 事件 | `data` | 含义 |
+|---|---|---|
+| `turn/start` | `{ turn }` | 打开一轮，此时尚未接收排队输入；之后的 `user/message`（单条或一批）记录进入这一步的消息 |
+| `turn/end` | `{ turn, reason }` | `reason.kind` 为 `completed`、`aborted`（带取消原因）、`blocked` 或 `error`（带模型调用失败信息） |
+| `step/start` / `step/end` | `{ turn, step }` | 一步 = 一次模型调用加上它请求的工具执行 |
+| `user/message` | 用户消息，`source` 区分人工提交（带 `rpcId`）、`agent.inject()` 注入的上下文和目标续跑 | 提交进入某一步 |
+| `assistant/message` | `{ turn, step, message, stream, usage?, interrupted? }` | 一步的助手消息；轮次中途被取消时，已输出的前缀带 `interrupted: true` |
+| `assistant/attempt` | `{ turn, step, stream }` | 没有产生消息的模型尝试（失败、重试、取消） |
+| `tool/call` | `{ turn, step, callId, name, arguments }` | 模型请求一次工具调用；`arguments` 是模型原样输出的 JSON 字符串 |
+| `tool/result` | `{ turn, step, message, error?, meta? }` | 工具结果；`message.toolCallId` 与 `tool/call.callId` 配对，`message.isError` 表示失败，`error` 带失败标识和原因 |
+
+宿主事件（进程内，不持久化）有 `agent/status`（`{ agent, status }`，status 为 running 等）、`agent/error`、`agent/inbox/claimed`，以及 §5.3 的工具执行事件。
 
 **相关错误码**：`session/not-found`、`session/agent-busy`、`session/queue-item-not-found`、`session/steer-unavailable`、`session/conflict`、`session/writer-held`、`session/migration-required`、`session/invalid-time-zone`、`session/wait-timeout`、`session/observation-ended`。映射见 [04 §14](04-module-design.md#14-错误映射)。
 
@@ -91,6 +109,35 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 2. **queue 与 steer**：`mode:'steer'` 调用 `agent.steer(message)`，`mode:'queue'` 调用 `agent.followup(message)`。
 3. **队列操作**：在 `inbox.nextTurn` 和 `inbox.nextStep` 中查找 `itemId`，找不到时报 `session/queue-item-not-found`。`steer` 动作要求该项属于下一轮且 `agent.status === 'running'`，否则报 `session/steer-unavailable`。`remove` 同时释放该提交关联的上传附件。
 4. **取消**：会话没有已挂载的 Agent 时报 `session/not-found`；该会话归属子代理时报错；否则 `agent.cancel({kind:'user'}, {keepInbox:true})`。接口只保证“取消请求已被接受”，不保证轮次已经停止。
+
+### 5.1 工具调用的写入时机
+
+摘自 [core/tools/src/batch.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/core/tools/src/batch.ts)：
+
+- 某个工具调用开始时，先追加 `tool/call`（第 157 行 `settlement.start`），然后才执行前置检查、审批（`pipeline.prepare`，第 159 行）和实际执行。因此“有 `tool/call`、还没有对应的 `tool/result`”表示该调用正在审批或正在执行。
+- 工具结果按模型给出的调用顺序提交（“Results and contexts commit in model order”）。并行执行时，后发起但先完成的调用，其 `tool/result` 要等前面的调用提交后才写入。所以由日志推算的“仍在执行”是上限，时长也只是近似值。
+- 轮次被中止时，已开始的调用会收尾并提交结果；尚未开始的调用会补写一对 `tool/call` 和 `tool/result`，结果为错误码 `TOOL_ABORTED_BEFORE_DISPATCH`。
+- DSH 自带的 ACP 桥接（[acp/src/updates.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/acp/acp/src/updates.ts)）正是这样用的：收到 `tool/call` 就报告为 `in_progress`，收到 `tool/result` 再按 `isError` 报告为 `completed` 或 `failed`。
+
+### 5.2 排队提交如何进入轮次
+
+摘自 [core/agent-loop/src/inbox.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/core/agent-loop/src/inbox.ts) 的 `claim`：每到一步的边界，先取走全部 `next-step` 输入（插入当前轮的消息）；如果这一步同时要开始新的一轮，再从 `next-turn` 队列取**一条**。也就是说，排队的提交各自独占一轮；与之同轮的只可能是插入消息。轮次在第一步开始前结束时，已取走的消息会退回 `next-turn` 队首。
+
+### 5.3 宿主的工具执行事件
+
+摘自 [core/tools/src/events.ts](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/core/tools/src/events.ts)：
+
+| 事件 | 调用方式 | 作用 |
+|---|---|---|
+| `tools/pre-execute` | 链式（waterfall） | 执行前放行、拒绝、取消或询问；审批由此发起 |
+| `tools/execute` | 链式 | 包裹执行过程，可用于超时、重试、计量 |
+| `tools/post-execute` | 链式 | 接受、替换、补充或拦截执行结果 |
+| `tools/result` | 只通知（emit） | 观察最终结果的冻结快照；监听器出错不影响执行 |
+| `tools/change` | 只通知 | 工具注册情况变化 |
+
+事件参数带 `callId`、`rootCallId`、`name`、解析后的 `arguments`、发起调用的 `agent` 和 `toolStep`。按 Agent 限定范围的监听器只收到该 Agent 的调用。
+
+前三个是链式钩子，挂上之后，**所有会话**的每一次工具调用都要经过插件的监听器；插件出错或变慢，会拖慢甚至改变用户手动会话的工具执行。小七插件不挂这三个。确有低延迟需要时，只挂只读的 `tools/result` 和 `agent/status`（见 [04 §8.5](04-module-design.md#85-会话活动与工具调用检测)）。
 
 ## 6. WebServer
 
@@ -106,6 +153,7 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 4. **精准取消**：已排队用 `updateQueue remove`；运行中只能用会话级 `cancel`，必须先证明归属，并接受仍有竞态的事实。
 5. **跟随续传**：每次 `follow` 都从开局快照开始；插件保存已处理的事件序号，用 `events` 补齐快照之前的缺口。
 6. **不使用 `assistantStream`**：它只存在于进程内、不持久化，可能包含尚未提交的内容，不能作为事实来源，也不能转交给 MOSS（契约 11 第 4 条）。
+7. **工具调用检测**：以持久化的 `tool/call` / `tool/result` 为主要依据，不挂链式钩子。`arguments` 可能含文件内容、路径或命令，不对外转发。
 
 ## 8. 联调前必须在锁定的 DSH 版本上核对
 
@@ -113,11 +161,14 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 |---|---|
 | N1 | 上述方法在本机 DSH（0.2.1-rc.3 或最终锁定版本）中是否存在、签名是否一致 |
 | N2 | 插件在宿主进程内调用 `list/search/prompt` 时的身份：是否被视为所有者、`remoteAccess.allows` 如何过滤 |
-| N3 | `turn/start`、`turn/end`、`user/message`、`agent/inbox/spliced`、`assistant/message`、`assistant/attempt` 的 `data` 结构；`turn/end` 能否区分完成、失败和被取消 |
-| N4 | 一轮是否会一次消费多条排队消息；如何从事件确定某一轮消费了哪些 `rpcId` |
+| N3 | 事件 `data` 结构及 `turn/end.reason` 的取值：841f76d 中已确认（§4），需在锁定版本复核；另需确认 `blocked` 的具体含义 |
+| N4 | 每轮最多接收一条排队提交：841f76d 中已确认（§5.2），需在锁定版本复核；另需确认 `user/message` 批量写入时能否逐条取得 `rpcId` |
 | N5 | `follow` 能否从指定序号续传；若不能，`events` 分页如何与快照的 `cursor` 对齐 |
 | N6 | 标题所在的投影键名 |
 | N7 | `workspaceController` 中列出和校验工作区的方法 |
 | N8 | `pendingInput` 的刷新时机；定时读取 `state()` 的开销 |
 | N9 | 路由设为 `anonymous` 时，宿主的其他中间件（例如 `webserver/authorize`）是否还会拦截 |
 | N10 | DSH 插件能否向模型注册工具，工具调用时能否得知调用方会话 ID（关系到知识/记忆授权） |
+| N11 | `tool/call` 先于审批和执行写入、`tool/result` 按模型顺序提交（§5.1），在锁定版本中是否仍然如此；`follow` 推送这两类事件的延迟 |
+| N12 | 插件级（不限定 Agent）的 `tools/result`、`agent/status` 监听器能否收到所有会话的事件；监听器中能否取得调用方会话 ID |
+| N13 | 审批等待时，`pendingInput` 中的 `approval` 能否与具体的 `callId` 对应 |

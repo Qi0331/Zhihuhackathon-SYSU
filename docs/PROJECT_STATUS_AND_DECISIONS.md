@@ -14,7 +14,8 @@
 - 现状：网关已实现接口规范 V1.0 的调用方，但仓库中尚无 `/api/qi/v1/dsh` 服务端（小七 DSH 插件），009 真实联调因此受阻。
 - 新增 [DSH 插件设计文档](dsh-plugin/README.md)：总体设计、dsh-moss-live 0.1.5 逐项复用分析、DSH 原生接口要点（源码 841f76d）、模块详细设计、分阶段计划与验收映射。状态为**设计草案，待评审，已规划但尚未实现**；不是新的冻结决策。
 - 静态审查得到的关键约束：DSH `prompt` 按 `requestId` 去重；`cancel` 只能取消整个会话的当前一轮，因此运行中精准取消在核对轮次归属和评估竞态之前，能力声明应保持 `false`；仅 `pendingInput` 变化不会触发 `observeState`。上述结论均未在本机 DSH 0.2.1-rc.3 上核对。
-- 设计中发现的契约待补充项（`/sync` 游标字段名、引导响应结构、`NO_BOUND_SESSION` 未列入错误码表、`queue` 方式引导的结束语义）列于[待决问题](dsh-plugin/05-implementation-and-validation.md#5-待决问题)，须按接口变更流程确认，当前未修改契约。
+- 设计补充了会话活动与工具调用检测：依据 DSH 持久化的 `tool/call` / `tool/result` 事件（源码显示 `tool/call` 先于审批和执行写入），只在插件内部使用；不挂 DSH 的链式工具钩子，不对外转发工具参数。同一次补查确认，`turn/end.reason` 能区分完成、取消和失败，且每轮最多接收一条排队提交。以上均待在本机版本复核。
+- 设计中发现的契约待补充项（`/sync` 游标字段名、引导响应结构、`NO_BOUND_SESSION` 未列入错误码表、`queue` 方式引导的结束语义、是否对网关开放会话活动状态）列于[待决问题](dsh-plugin/05-implementation-and-validation.md#5-待决问题)，须按接口变更流程确认，当前未修改契约。
 
 
 ## 1. 当前确认的决策
