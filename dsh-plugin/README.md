@@ -24,7 +24,7 @@ node dsh-plugin/bin/doctor.mjs --origin http://127.0.0.1:3080
 npm --prefix dsh-plugin test
 ```
 
-Windows 上可用已安装的 DSH 0.2.1-rc.3 桌面程序复跑原生契约测试。测试脚本创建新的 DSH home 和测试工作区，使用固定响应的本地模型替身，并把报告写入 Git 忽略的 `.m0-work/`。将示例中的可执行文件路径替换成本机实际安装路径。
+Windows 上可用已安装的 DSH 0.2.1-rc.3 桌面程序复跑原生契约测试。测试覆盖 M0 及 N8 的审批、阻塞式和定时提问。脚本创建新的 DSH home 和测试工作区，使用固定响应的本地模型替身，并把报告写入 Git 忽略的 `.m0-work/`。将示例中的可执行文件路径替换成本机实际安装路径。
 
 ```powershell
 New-Item -ItemType Directory -Force dsh-plugin/.m0-work | Out-Null
@@ -34,4 +34,4 @@ node dsh-plugin/test/run-m0.mjs --desktop-exe 'D:/dsh/DeepSeek Harness.exe' --bu
 
 测试使用 `dsh plugin add` 安装本地打包文件。Windows 环境限制目录符号链接时，可用同样的归档安装方式替代目录链接。
 
-[M0 核对结果](../docs/dsh-plugin/06-m0-host-validation.md) · [实施计划](../docs/dsh-plugin/05-implementation-and-validation.md)
+[M0 核对结果](../docs/dsh-plugin/06-m0-host-validation.md) · [N8 待处理输入验证](../docs/dsh-plugin/07-n8-pending-input-validation.md) · [实施计划](../docs/dsh-plugin/05-implementation-and-validation.md)

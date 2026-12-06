@@ -5,9 +5,10 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { controllerMethods } from '../../lib/environment.mjs';
+import { pendingApprovalsAtOpen, verifyQuestions } from './pending-input.mjs';
 
 export const name = 'qi-dsh-m0-native-contract';
-export const inject = ['webServer', 'sessionController', 'remoteAccess', 'llm', 'tools', 'approval'];
+export const inject = ['webServer', 'sessionController', 'remoteAccess', 'llm', 'tools', 'approval', 'userQuestions'];
 
 const provider = 'qi-m0-fixture';
 const model = 'fixture';
@@ -76,6 +77,15 @@ function* textResponse(reason = 'stop') {
   yield { type: 'finish', reason: { kind: reason } };
 }
 
+function* toolResponse(calls) {
+  for (const [index, { id, name, arguments: args }] of calls.entries()) {
+    yield { type: 'block-start', index, blockType: 'tool-call' };
+    yield { type: 'tool-call-delta', index, id, name, argumentsDelta: args };
+    yield { type: 'block-end', index, block: { type: 'tool-call', id, name, arguments: args } };
+  }
+  yield { type: 'finish', reason: { kind: 'tool-calls' } };
+}
+
 async function run(ctx, root, result) {
   const api = ctx.sessionController;
   const cwd = join(root, 'workspace');
@@ -124,6 +134,7 @@ async function run(ctx, root, result) {
   let firstToolEntered = false;
   let releaseFirstTool = false;
   let secondToolFinished = false;
+  let questionCall;
 
   ctx.llm.registerAdapter([provider], adapter(async function* ({ signal: cancelled }) {
     const current = response;
@@ -134,12 +145,11 @@ async function run(ctx, root, result) {
     }
     if (current === 'error') throw new Error('fixture model failure');
     if (current === 'tools') {
-      for (const [index, id] of ['qi-m0-first', 'qi-m0-second'].entries()) {
-        yield { type: 'block-start', index, blockType: 'tool-call' };
-        yield { type: 'tool-call-delta', index, id, name: toolName, argumentsDelta: '{}' };
-        yield { type: 'block-end', index, block: { type: 'tool-call', id, name: toolName, arguments: '{}' } };
-      }
-      yield { type: 'finish', reason: { kind: 'tool-calls' } };
+      yield* toolResponse(['qi-m0-first', 'qi-m0-second'].map((id) => ({ id, name: toolName, arguments: '{}' })));
+      return;
+    }
+    if (current === 'question') {
+      yield* toolResponse([questionCall]);
       return;
     }
     yield* textResponse(current === 'max-tokens' ? 'max-tokens' : 'stop');
@@ -233,14 +243,17 @@ async function run(ctx, root, result) {
     assert.ok(startTimes.get(firstCall.seq) <= approvalAt);
     assert.equal(firstToolEntered, false);
     assert.equal(live.events.some((event) => event.type === 'tool/result' && event.data.message.toolCallId === 'qi-m0-first'), false);
+    assert.deepEqual(await pendingApprovalsAtOpen(api, address, watch), [approval.data.id]);
     approve = true;
     await until(() => firstToolEntered && secondToolFinished, 'parallel tool bodies');
+    assert.deepEqual(await pendingApprovalsAtOpen(api, address, watch), []);
     assert.equal(live.events.some((event) => event.type === 'tool/result'), false);
     releaseFirstTool = true;
     await ended(toolsId, 'completed');
     const tools = live.events.filter((event) => ['tool/call', 'tool/result'].includes(event.type));
     const decision = live.events.find((event) => event.type === 'approval/decided' && event.data.id === approval.data.id);
     assert.equal(decision?.data.outcome, 'allowed-once');
+    result.N8 = { approvalOpenOnAttach: true, approvalClearedOnReconnectBeforeToolResult: true };
     assert.deepEqual(tools.filter((event) => event.type === 'tool/result').map((event) => event.data.message.toolCallId),
       ['qi-m0-first', 'qi-m0-second']);
     result.N11 = { approvalAfterCall: true, approvalHasCallId: true, modelOrderDespiteReverseCompletion: true,
@@ -305,6 +318,14 @@ async function run(ctx, root, result) {
     assert.equal(associations().has(blocked), false);
     result.N3 = { reasons: ['completed', 'aborted', 'max-tokens', 'error', 'blocked'],
       blockedBeforeUserMessage: true, cancelledPreservedQueuedTurn: true, preservedTurnNeededNewPrompt: true };
+
+    Object.assign(result.N8, await verifyQuestions({ ctx, api, cwd, watch, until, signal, legacy: { address, agent },
+      async ask(sessionId, id, args) {
+        questionCall = { id, name: 'ask_user_question', arguments: JSON.stringify(args) };
+        response = 'question';
+        return api.prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: content('N8 fixture request') }, signal());
+      },
+    }));
   } finally {
     approve = releaseFirstTool = releaseModel = true;
     await live.close();

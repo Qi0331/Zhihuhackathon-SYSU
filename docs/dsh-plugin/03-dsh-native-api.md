@@ -1,7 +1,7 @@
 # 03 DSH 原生接口要点
 
 > 状态：静态源码审查（2026-12-06）。依据 [deepseek-harness 841f76d3](https://github.com/deepseek-ai/deepseek-harness/tree/841f76d3c51966375ebed9b25512ebce4ac02079)，与接口规范第 15 节引用的版本相同。
-> 下文保留 841f76d 的静态结论。本机桌面版 0.2.1-rc.3 的 N1–N5、N9、N11 已实测，方法与行为差异见 [M0 核对结果](06-m0-host-validation.md)。适配 0.2.1-rc.3 时以实测结果为准；项目最终版本仍待确认。
+> 下文保留 841f76d 的静态结论。适配本机桌面版 0.2.1-rc.3 时以实测结果为准。项目最终版本仍待确认。 [M0 核对结果](06-m0-host-validation.md) · [N8 待处理输入验证](07-n8-pending-input-validation.md)
 
 审查文件：
 
@@ -139,6 +139,8 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 
 前三个是链式钩子，挂上之后，**所有会话**的每一次工具调用都要经过插件的监听器；插件出错或变慢，会拖慢甚至改变用户手动会话的工具执行。小七插件不挂这三个。确有低延迟需要时，只挂只读的 `tools/result` 和 `agent/status`（见 [04 §8.5](04-module-design.md#85-会话活动与工具调用检测)）。
 
+提问链 `user-questions/request` 同样是链式钩子。0.2.1-rc.3 的默认阻塞式提问在会话日志和投影中都没有等待记录（[07](07-n8-pending-input-validation.md)），插件只能在它上面做透传观测才能发现，这是唯一的例外，约束见 [04 §8.3](04-module-design.md#83-待处理输入与队列更新)。
+
 ## 6. WebServer
 
 - 注册：`register({ kind: 'exact' | 'prefix', path, handler(req, res, peer?), auth? })` 返回注销函数。`prefix` 路由同时匹配 `p` 和 `p/<任意>`；`path` 为绝对路径，不带结尾斜杠。处理函数自己管理整个响应周期，可以保持连接不关闭（SSE）。
@@ -166,9 +168,9 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 | N5 | 已验证 0.2.1-rc.3 以 `follow` 开局快照和 `page` 分页补齐 |
 | N6 | 标题所在的投影键名 |
 | N7 | `workspaceController` 中列出和校验工作区的方法 |
-| N8 | `pendingInput` 的刷新时机；定时读取 `state()` 的开销 |
+| N8 | 已验证 0.2.1-rc.3 的审批、阻塞式及定时提问刷新与重连表现；该版本无 `state()`，已对实际可用的 `projections/list` 采样。 [验证记录](07-n8-pending-input-validation.md) |
 | N9 | 已验证测试 profile 中独立 Token 可通过 `anonymous` 路由，无需 DSH Peer |
 | N10 | DSH 插件能否向模型注册工具，工具调用时能否得知调用方会话 ID（关系到知识/记忆授权） |
 | N11 | 已验证 `tool/call` 在审批和执行之前，`tool/result` 按模型顺序提交，已记录进程内跟随采样 |
 | N12 | 插件级（不限定 Agent）的 `tools/result`、`agent/status` 监听器能否收到所有会话的事件；监听器中能否取得调用方会话 ID |
-| N13 | 审批等待时，`pendingInput` 中的 `approval` 能否与具体的 `callId` 对应 |
+| N13 | 0.2.1-rc.3 的工具审批实测 `approval/asked` 可带 `callId`，结束用审批请求 ID 配对；该版本无 `state().pendingInput` 接口。 [验证记录](07-n8-pending-input-validation.md) |

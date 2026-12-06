@@ -16,6 +16,6 @@
 
 - 会话跟随使用快照边界和 `page` 补齐事件；排队以 `inbox` 为证据。仅当 `user/message.source.rpcId` 与已打开的轮次相符时推进到 `running`。对首步被拒绝且证据无法归属的提交，任务状态可进入 `unknown`，保留会话级事实。 [模块详细设计](04-module-design.md#54-状态的证据)
 - 保持运行中精准取消关闭。`cancel` 以会话为目标，宿主接口无法要求只取消特定轮次。对排队提交，可按核实过的队列项进行移除。 [精准取消设计](04-module-design.md#7-精准取消)
-- 0.2.1-rc.3 的 `search` 在默认 Web profile 中受 `openAt: never` 限制。正式部署的索引设置以及审批、提问的恢复方式留待 M1 验证。 [原生接口核对清单](03-dsh-native-api.md#8-联调前必须在锁定的-dsh-版本上核对)
+- 0.2.1-rc.3 的 `search` 在默认 Web profile 中受 `openAt: never` 限制，正式部署的索引设置待 M1 验证。审批和提问的原生恢复行为已在 M1 前补查。 [N8 待处理输入验证](07-n8-pending-input-validation.md)
 
 M0 bundle 已在隔离 profile 安装并通过 `doctor`。网关 009 的真实工作流验收仍依赖 M1 的业务接口。 [阶段安排](05-implementation-and-validation.md)

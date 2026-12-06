@@ -73,7 +73,13 @@ await writeFile(patch, JSON.stringify([
   { id: 'session-title-llm', disabled: true },
   { id: 'session-query-sqlite', config: { path: ':memory:', openAt: 'first-search' } },
   { id: 'tools', config: { mode: 'native' } },
-  { insert: [{ id: 'qi-dsh-m0-native-contract', name: join(pluginDir, 'test/fixtures/native-contract.mjs').replaceAll('\\', '/') }] },
+  { insert: [
+    { id: 'qi-m0-timed-questions', name: '@deepseek-ai/dsh-agent-preset', config: {
+      id: 'qi-m0-timed-questions',
+      plugins: [{ id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user', config: { mode: 'timed' } }],
+    } },
+    { id: 'qi-dsh-m0-native-contract', name: join(pluginDir, 'test/fixtures/native-contract.mjs').replaceAll('\\', '/') },
+  ] },
 ]));
 
 let origin;
@@ -122,7 +128,7 @@ try {
   await waitFor(() => existsSync(reportFile), 'DSH did not finish the native assertions', 65000);
   const report = JSON.parse(await readFile(reportFile, 'utf8'));
   assert.equal(report.failure, undefined);
-  for (const id of ['N1', 'N2', 'N3', 'N4', 'N5', 'N11']) assert.ok(report[id], id);
+  for (const id of ['N1', 'N2', 'N3', 'N4', 'N5', 'N8', 'N11']) assert.ok(report[id], id);
   report.N9 = { anonymousWithoutPeer: true, tokenRequired: true, forwardedRejected: true };
   console.log(JSON.stringify(report, null, 2));
 } finally {
