@@ -1,6 +1,6 @@
 # 01 小七 DSH 插件总体设计
 
-> 状态：设计草案，待评审；已规划但尚未实现（2026-12-06）
+> 状态：业务设计草案，待评审；M0 骨架及宿主验证见 [M0 核对结果](06-m0-host-validation.md)（2026-12-06）
 > 依据：[产品架构 V1.1](../PRODUCT_ARCHITECTURE_V1.1.md)、[接口规范 V1.0](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)、[DSH 原生接口要点](03-dsh-native-api.md)
 
 ## 1. 定位
@@ -166,7 +166,7 @@ sequenceDiagram
 
 ## 8. 工程组织（候选，待确认）
 
-- **代码目录**：仓库根目录下的 `dsh-plugin/`，与 [开源复用调研第 5 节](../research/08-open-source-reuse-and-plugin-gaps.md#5-候选连接及工程组织网关dsh-api-已确认其余未冻结) 的候选目录一致。本文档提交时不初始化空工程。
+- **代码目录**：M0 骨架位于仓库根目录下的 `dsh-plugin/`，与 [开源复用调研第 5 节](../research/08-open-source-reuse-and-plugin-gaps.md#5-候选连接及工程组织网关dsh-api-已确认其余未冻结) 的候选位置一致。
 - **引入方式（建议）**：新建插件工程，把 dsh-moss-live 宿主侧需要的函数逐个移植过来，保留 MIT 版权声明并在文件头注明上游 commit；不整仓 fork。原因是上游约一半代码（MOSS 中继、浏览器页面、电话面板）在小七中要整体删除，fork 后反而难以跟踪差异。详见 [02 §5](02-upstream-reuse.md#5-许可证与引入方式)。
 - **安装方式**：沿用上游的 DSH bundle 方式（`package.json` 的 `dsh.bundle.patch` + `cordis.patch.yml`）。`install_bundle` 只做链接、不安装依赖，因此要尽量少用运行时依赖。
 

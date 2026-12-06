@@ -4,6 +4,8 @@
 > 外部行为以 [接口规范 V1.0](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md) 为准，下文用“契约 x.y”指代其章节。DSH 原生接口依据见 [03](03-dsh-native-api.md)，其中 N1–N13 为待核对项。
 > 标为“候选”的数值和做法均未冻结。
 
+M0 核对的桌面 DSH 0.2.1-rc.3 不提供这里早期设计引用的 `state`、`observeState`、`wait` 或 `events`。M1 如沿用该版本，宿主适配层可从 `projections({ sessionId })` 读取 `inbox`，用 `list` 的运行标志与 `follow` 的轮次事件交叉核对；历史读取使用 `page`。审批及提问的实时状态需分别读取宿主事件或投影，待验证初次连接与恢复时能否重建。下文的 `state()` 指设计所需的逻辑状态视图。 [M0 核对结果](06-m0-host-validation.md)
+
 ## 1. HTTP 层：鉴权与公共协议
 
 ### 1.1 路由
@@ -191,14 +193,14 @@ stateDiagram-v2
 |---|---|---|
 | `accepted` | `prompt` 返回 `{ accepted: true }` | `task.accepted` |
 | `queued` | `state().queue` 中有 `rpcId === request_id` 的项；记下 `queue_item_id` | `task.queued` |
-| `running` | `turn/start` 之后出现 `source.rpcId === request_id` 的 `user/message`，该轮即为归属轮次（[03 §4、§5.2](03-dsh-native-api.md#52-排队提交如何进入轮次)；N3/N4 待在锁定版本复核） | `task.started` |
+| `running` | `turn/start` 后出现 `source.rpcId === request_id` 的 `user/message`，以当时打开的轮次为归属。队列项消失或 `agent/inbox/spliced` 移除本身不能证明提交进入模型步骤 | `task.started` |
 | `waiting_user` | 归属轮次进行中，且 `state().pendingInput` 非空。如果轮次不是独占的，只能报会话级等待（`task_id = null`） | `task.needs_user`（L2） |
 | `completed` | 归属轮次的 `turn/end.reason.kind === 'completed'`；`result_summary` 取该轮最后一条 `assistant/message` 的文本（参考上游 `extractReply`） | `task.completed` |
-| `failed` | 归属轮次的 `turn/end.reason.kind` 为 `error`；`blocked` 暂按失败处理，含义待核对（N3） | `task.failed` |
+| `failed` | 已证明归属的轮次以 `error` 或 `blocked` 结束。`max-tokens` 表示输出触及上限，候选按有明确原因的失败处理 | `task.failed` |
 | `cancelled` | 归属轮次的 `turn/end.reason.kind === 'aborted'`，或排队项已移除，见 §7。不是小七发起的中止（例如用户在 DSH 界面点了停止）同样记为 `cancelled`，摘要中说明不是小七发起的 | `task.cancelled` |
-| `unknown` | 跟随缺口无法补齐、会话已被释放、历史需要迁移等，无法可靠归属 | `session.state_changed`（`task_id = null`） |
+| `unknown` | 跟随缺口无法补齐、会话已被释放、历史需要迁移，或提交已离开队列、轮次在首步前被拒绝且缺少带该请求 ID 的 `user/message`。此时保留任务关联证据待复核 | `session.state_changed`（`task_id = null`） |
 
-**独占**：归属轮次只接收了本任务的提交和它自己的引导消息，没有用户手动输入或其他任务的消息。只有独占的轮次才允许 `steer` 和运行中取消。按 841f76d 源码，每轮最多从队列取一条提交，所以排队的任务天然各占一轮；打破独占的只可能是别人插入同一轮的消息（`next-step`，例如用户在 DSH 界面插话）。一旦出现这种情况，任务仍可标记为 `running`/`completed`，但运行中取消和 `steer` 一律拒绝。
+**独占**：归属轮次只接收了本任务的提交和它自己的引导消息。DSH 0.2.1-rc.3 实测每轮最多取一条排队提交，同一步接收的插入消息会逐条写入 `user/message`。如果出现其他请求的输入、手动插入或事件缺口，独占条件不成立。已证明归属的任务仍可按轮次推进状态，运行中取消和 `steer` 应拒绝。
 
 ### 5.5 查询
 
@@ -253,13 +255,13 @@ POST `/tasks/{task_id}/cancel`。
 ### 8.2 跟随流程
 
 1. 调用 `follow({ address: { kind: 'session', sessionId } })`，不设 `activate`（只读，不唤醒），也不请求 `assistantStream`。
-2. 收到开局快照后，记下 `cursor = C`。如果之前保存的已处理序号 L 早于快照覆盖的最早记录，就用 `events({ address, throughSeq: C, beforeSeq })` 向前翻页直到 L，再按时间顺序处理（N5）。补不齐时，受影响的任务标记为 `unknown`，并追加会话级事件。
+2. 收到开局快照后，记下 `cursor = C`。在 0.2.1-rc.3 上用 `page({ address, throughSeq: C, beforeSeq })` 补齐快照之前、已处理序号 L 之后的缺口。`beforeSeq` 取当前最早记录的 `event.seq`，为排他边界；每页用记录序号检查连续性。按序处理 L 之后的补页和快照记录，再处理从 C + 1 开始的流。补不齐时，将受影响的任务标记为 `unknown`，并追加会话级事件。
 3. 按顺序处理后续持久化事件，处理完再推进已处理序号；序号定期落盘，遇到任务状态变化时立即落盘。
 4. 流中断时按退避策略重连；连续失败则 `/health` 报 `degraded`。
 
 ### 8.3 状态轮询
 
-`pendingInput` 的变化不会触发 `observeState`（[03 §1](03-dsh-native-api.md#1-结论速览)）。当前绑定会话正在运行（包括用户手动提交的轮次），或被跟踪会话中有 `running` / `waiting_user` 的插件任务时，按固定间隔（候选 2 秒，待实测，N8）读取 `state()`，从中获得：
+当前绑定会话正在运行（包括用户手动提交的轮次），或被跟踪会话中有 `running` / `waiting_user` 的插件任务时，从宿主适配层获取下列事实。0.2.1-rc.3 已核对 `inbox` 投影和审批事件，提问状态、恢复及是否需要补充轮询仍待 M1 验证（N8）：
 
 - `pendingInput` 由空变为非空、或由非空变为空；
 - `queue` 中出现或消失本插件的 `rpcId`。
@@ -268,9 +270,10 @@ POST `/tasks/{task_id}/cancel`。
 
 | DSH 输入 | 事实 |
 |---|---|
-| `user/message` / `agent/inbox/spliced`（带 `rpcId`） | 某个提交被消费 |
+| `user/message`（带 `rpcId`） | 某个提交进入了该轮的模型步骤 |
+| `agent/inbox/spliced` | 队列发生变化。使用 `inbox` 投影或连续的变更记录核对排队状态 |
 | 不带插件 `rpcId` 的用户消息 | 手动输入（用于判断是否独占） |
-| `turn/start` / `turn/end` | 轮次开始 / 结束；结束原因为 `completed`、`aborted`、`blocked`、`error` |
+| `turn/start` / `turn/end` | 轮次开始 / 结束；0.2.1-rc.3 观察到 `completed`、`aborted`、`blocked`、`error`、`max-tokens` |
 | `step/start` / `step/end` | 一步（一次模型调用及其工具执行）开始 / 结束 |
 | `assistant/message` | 助手文本，可作为结果或进展的素材 |
 | `tool/call` | 工具调用开始（审批或执行中），记下 `callId`、工具名、所在轮次和步 |
@@ -394,7 +397,7 @@ SSE 断开不影响 DSH 任务继续执行（契约 7.1）。
 
 POST `/sessions/{session_id}/handover-summary`，只读，不需要幂等键。
 
-**输入**：`events({ address, turnWindow })` 读取的最近窗口、`state()`、插件在该会话的任务表、`pendingInput`。
+**输入**：`follow` 开局快照或 `page({ address, throughSeq, turnWindow })` 读取的最近窗口、逻辑状态视图、插件在该会话的任务表、待用户处理的输入。
 
 **输出**：契约 6.1 的字段。生成规则：
 

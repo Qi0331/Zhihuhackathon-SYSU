@@ -1,7 +1,7 @@
 # 03 DSH 原生接口要点
 
 > 状态：静态源码审查（2026-12-06）。依据 [deepseek-harness 841f76d3](https://github.com/deepseek-ai/deepseek-harness/tree/841f76d3c51966375ebed9b25512ebce4ac02079)，与接口规范第 15 节引用的版本相同。
-> 本机 DSH 桌面版 0.2.1-rc.3 **尚未核对**；方法签名和行为以项目最终锁定的 DSH 版本为准（契约 11 第 6 条）。第 8 节列出联调前必须核对的项目。
+> 下文保留 841f76d 的静态结论。本机桌面版 0.2.1-rc.3 的 N1–N5、N9、N11 已实测，方法与行为差异见 [M0 核对结果](06-m0-host-validation.md)。适配 0.2.1-rc.3 时以实测结果为准；项目最终版本仍待确认。
 
 审查文件：
 
@@ -159,16 +159,16 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 
 | 编号 | 核对项 |
 |---|---|
-| N1 | 上述方法在本机 DSH（0.2.1-rc.3 或最终锁定版本）中是否存在、签名是否一致 |
-| N2 | 插件在宿主进程内调用 `list/search/prompt` 时的身份：是否被视为所有者、`remoteAccess.allows` 如何过滤 |
-| N3 | 事件 `data` 结构及 `turn/end.reason` 的取值：841f76d 中已确认（§4），需在锁定版本复核；另需确认 `blocked` 的具体含义 |
-| N4 | 每轮最多接收一条排队提交：841f76d 中已确认（§5.2），需在锁定版本复核；另需确认 `user/message` 批量写入时能否逐条取得 `rpcId` |
-| N5 | `follow` 能否从指定序号续传；若不能，`events` 分页如何与快照的 `cursor` 对齐 |
+| N1 | 已核对 0.2.1-rc.3 方法差异及实际调用签名 |
+| N2 | 已验证进程内调用的身份及可见性；非所有者的过滤行为已核对本机打包源码 |
+| N3 | 已核对轮次关键事件、五种结束原因及首步 `blocked` 的归属限制 |
+| N4 | 已验证每轮一条排队提交、同一步的插入消息可逐条取得 `rpcId` |
+| N5 | 已验证 0.2.1-rc.3 以 `follow` 开局快照和 `page` 分页补齐 |
 | N6 | 标题所在的投影键名 |
 | N7 | `workspaceController` 中列出和校验工作区的方法 |
 | N8 | `pendingInput` 的刷新时机；定时读取 `state()` 的开销 |
-| N9 | 路由设为 `anonymous` 时，宿主的其他中间件（例如 `webserver/authorize`）是否还会拦截 |
+| N9 | 已验证测试 profile 中独立 Token 可通过 `anonymous` 路由，无需 DSH Peer |
 | N10 | DSH 插件能否向模型注册工具，工具调用时能否得知调用方会话 ID（关系到知识/记忆授权） |
-| N11 | `tool/call` 先于审批和执行写入、`tool/result` 按模型顺序提交（§5.1），在锁定版本中是否仍然如此；`follow` 推送这两类事件的延迟 |
+| N11 | 已验证 `tool/call` 在审批和执行之前，`tool/result` 按模型顺序提交，已记录进程内跟随采样 |
 | N12 | 插件级（不限定 Agent）的 `tools/result`、`agent/status` 监听器能否收到所有会话的事件；监听器中能否取得调用方会话 ID |
 | N13 | 审批等待时，`pendingInput` 中的 `approval` 能否与具体的 `callId` 对应 |
