@@ -112,7 +112,7 @@
 | 编号 | 问题 | 性质 | 需要谁确认 |
 |---|---|---|---|
 | Q1 | `/sync` 中事件游标的字段名：已提议 `event_cursor`，日志为空时返回起点游标而非 `null`（[变更说明 C1](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md#2-c1-sync-事件游标字段)），待网关确认 | 契约补充 | 网关 + 插件，走接口变更流程 |
-| Q2 | 引导接口的响应结构（候选 `{ task_id, guidance_id, delivery, status }`） | 契约补充 | 网关 + 插件 |
+| Q2 | 引导接口的响应结构：已提议 `task_id`、`session_id`、`guidance_id`、`delivery`、`status: accepted`、`task_status`、`binding_version`（[变更说明 V1.0.2 C1](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#2-c1-运行中引导的返回结构)），待网关确认 | 契约补充 | 网关 + 插件，走接口变更流程 |
 | Q3 | 路由使用 `anonymous` 加插件 Token，还是让网关取得 DSH Peer 身份 | 安全方案 | 网关 + 插件 |
 | Q4 | 0.2.1-rc.3 已核对轮次与提交的对应关系；首步 `blocked` 时按证据不足处理，见 04 §5.4 | DSH 核对 | 插件 |
 | Q5 | 已确认（2026-12-06）：竞态不可接受，0.2.1-rc.3 不开放运行中取消，`exact_cancel` 保持 false。DSH 提供可验证的按轮次条件取消后再评估 | 产品 + 技术 | 项目负责人 |
@@ -129,9 +129,10 @@
 | Q16 | 代码目录、新建工程还是 fork、负责人 | 团队 | 项目负责人 |
 | Q17 | SSE 并发连接数上限 | 技术 | 网关 + 插件 |
 | Q18 | 契约 3.3 示例中的 `NO_BOUND_SESSION` 没有列入第 12 节错误码表：已提议 409、`retryable: false`，并明确适用范围和判定顺序（[变更说明 C2](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md#3-c2-no_bound_session)），待网关确认 | 契约勘误 | 网关 + 插件 |
-| Q19 | 以 `queue` 方式投递的引导何时算作任务结束（候选：所有关联消息的轮次都结束） | 契约语义 | 网关 + 插件 |
+| Q19 | 引导与任务结束：已提议所有关联消息处理完后才进入终态，终态取最后结束的关联轮次，排队中的引导使任务回到 `queued`（[变更说明 V1.0.2 C2](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#3-c2-引导与任务结束)），待网关确认 | 契约语义 | 网关 + 插件，走接口变更流程 |
 | Q20 | 是否对网关开放会话活动状态（是否在调用工具、哪类工具、已持续多久），以便回答“它现在在干嘛”。候选：在 `GET /sessions/{id}` 和 `GET /tasks/{id}` 中增加可选的 `activity` 字段（`phase`、`tool_category`、`since`），并在 `capabilities` 中增加对应开关 | 契约补充 | 网关 + 插件，走接口变更流程 |
 | Q21 | 工具类别映射表；审批类 L2 播报时说到什么程度（只说类别，还是包括命令摘要）；是否挂只读的宿主工具事件来降低延迟（N11/N12） | 产品 + 技术 | 项目负责人 + 插件 |
 | Q22 | 已确认（2026-12-06）：0.2.1-rc.3 开放插话（`steer`），须同时满足归属轮次独占且为当前轮、插话前“下一轮”队列为空、跟随无缺口且不是 `degraded`，否则返回 `STEER_UNSAFE`。实测误投窗口本机不超过 5 ms（[09](09-steer-validation.md)，[04 §6](04-module-design.md#6-运行中引导)） | 产品 + 技术 | 项目负责人 |
+| Q23 | 交接摘要无法确定目标时 `goal` 的取值：已提议返回空字符串并在 `unknowns` 中说明，因为网关要求 `goal` 为字符串（[变更说明 V1.0.2 C3](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#4-c3-交接摘要的-goal)），待网关确认 | 契约补充 | 网关 + 插件，走接口变更流程 |
 
-涉及契约的 Q1、Q2、Q18、Q19、Q20，确认后应更新[接口规范](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)，并同步网关代码与[接口导航](../protocols/README.md)。
+涉及契约的 Q1、Q2、Q18、Q19、Q20、Q23，确认后应更新[接口规范](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)，并同步网关代码与[接口导航](../protocols/README.md)。

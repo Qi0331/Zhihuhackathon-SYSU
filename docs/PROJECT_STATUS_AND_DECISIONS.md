@@ -15,7 +15,7 @@
 - N1–N5、N9、N11 已核对。本机版本使用 `projections` 和 `page` 等原生方法。首步被拒绝时可能没有可归属的用户消息，任务需按证据处理。运行中取消仍仅有会话级操作。 [原生接口结果](dsh-plugin/06-m0-host-validation.md)
 - 总体设计、上游复用分析、任务状态机和阶段安排继续作为业务实现设计依据。 [DSH 插件设计文档](dsh-plugin/README.md)
 - 设计中发现的契约待补充项（`/sync` 游标字段名、引导响应结构、`NO_BOUND_SESSION` 未列入错误码表、`queue` 方式引导的结束语义、是否对网关开放会话活动状态）列于[待决问题](dsh-plugin/05-implementation-and-validation.md#5-待决问题)，须按接口变更流程确认，当前未修改契约。
-- 汇报模式默认值确定为简要，重启后保留上次设置。L1 判定先采用结构信号（方案 A），与额外模型（方案 C）的结合待定。`/sync` 游标字段名与 `NO_BOUND_SESSION` 状态码已起草[接口变更说明 V1.0.1](protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md)，待网关负责人确认，规范正文未修改。
+- 汇报模式默认值确定为简要，重启后保留上次设置。L1 判定先采用结构信号（方案 A），与额外模型（方案 C）的结合待定。`/sync` 游标字段名与 `NO_BOUND_SESSION` 状态码已起草[接口变更说明 V1.0.1](protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md)。引导返回结构、引导与任务结束、交接摘要 `goal` 取值、过期 L1 播报及任务列表与设置模式返回结构已起草 [V1.0.2](protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md)。两份均待网关负责人确认，规范正文未修改。
 
 ### M1 前置核对
 
