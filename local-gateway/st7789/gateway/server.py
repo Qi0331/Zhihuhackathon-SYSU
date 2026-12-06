@@ -161,14 +161,15 @@ async def run(args) -> None:
             return connection.respond(404, 'Not found\n')
         return None
 
-    async with serve(handler, args.host, args.port, max_size=4096, max_queue=16,
-                     compression=None, ping_interval=20, ping_timeout=20, process_request=process_request):
-        LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')
-        for addr in local_addresses():
-            LOG.info('Gateway address: ws://%s:%d/device', addr, args.port)
-        LOG.info('Device token file: %s (contents are not printed)', args.token_file)
-        LOG.info('Keep this window open during conversations. Ctrl+C exits.')
-        await asyncio.Future()
+    with memory.owner if memory else contextlib.nullcontext():
+        async with serve(handler, args.host, args.port, max_size=4096, max_queue=16,
+                         compression=None, ping_interval=20, ping_timeout=20, process_request=process_request):
+            LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')
+            for addr in local_addresses():
+                LOG.info('Gateway address: ws://%s:%d/device', addr, args.port)
+            LOG.info('Device token file: %s (contents are not printed)', args.token_file)
+            LOG.info('Keep this window open during conversations. Ctrl+C exits.')
+            await asyncio.Future()
 
 
 def main():
