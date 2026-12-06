@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { environmentPaths, healthPath, loadToken, loopbackOrigin } from '../lib/environment.mjs';
 
-const { values } = parseArgs({ options: { 'desktop-exe': { type: 'string' }, bundle: { type: 'string' }, m1: { type: 'boolean' } } });
+const { values } = parseArgs({ options: { 'desktop-exe': { type: 'string' }, bundle: { type: 'string' },
+  m1: { type: 'boolean' }, m2: { type: 'boolean' } } });
+const integration = values.m2 || values.m1;
 assert.ok(values['desktop-exe'] && values.bundle, 'Usage: node test/run-m0.mjs --desktop-exe <path> --bundle <tgz>');
 const executable = resolve(values['desktop-exe']);
 const bundle = resolve(values.bundle);
@@ -73,13 +75,13 @@ await writeFile(patch, JSON.stringify([
   { id: 'session-title-llm', disabled: true },
   { id: 'session-query-sqlite', config: { path: ':memory:', openAt: 'first-search' } },
   { id: 'tools', config: { mode: 'native' } },
-  ...(values.m1 ? [{ id: 'api-remotes', disabled: true }] : []),
+  ...(integration ? [{ id: 'api-remotes', disabled: true }] : []),
   { insert: [
     { id: 'qi-m0-timed-questions', name: '@deepseek-ai/dsh-agent-preset', config: {
       id: 'qi-m0-timed-questions',
       plugins: [{ id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user', config: { mode: 'timed' } }],
     } },
-    { id: 'qi-dsh-contract-fixture', name: join(pluginDir, 'test/fixtures', values.m1 ? 'm1-host.mjs' : 'native-contract.mjs').replaceAll('\\', '/') },
+    { id: 'qi-dsh-contract-fixture', name: join(pluginDir, 'test/fixtures', integration ? 'm1-host.mjs' : 'native-contract.mjs').replaceAll('\\', '/') },
   ] },
 ]));
 
@@ -145,7 +147,7 @@ try {
   const doctor = await execute(process.execPath, [join(pluginDir, 'bin/doctor.mjs'), '--origin', origin], 'Doctor');
   console.log(doctor.join('\n'));
   let report;
-  if (values.m1) {
+  if (integration) {
     const { verifyM1 } = await import('./fixtures/m1-check.mjs');
     report = await verifyM1({ root, origin, token, async restart(whileStopped) {
       await stopHost();
@@ -153,7 +155,7 @@ try {
       launch();
       return ready();
     } });
-    await writeFile(join(root, 'm1-report.json'), `${JSON.stringify(report, null, 2)}\n`);
+    await writeFile(join(root, 'm2-report.json'), `${JSON.stringify(report, null, 2)}\n`);
   } else {
     const reportFile = join(root, 'native-contract.json');
     await waitFor(() => existsSync(reportFile), 'DSH did not finish the native assertions', 120000);

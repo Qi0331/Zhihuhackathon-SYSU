@@ -113,7 +113,7 @@
 | `running`、`agent_available`、`blank` | 同名字段 |
 | `is_bound` | 与绑定服务比对 |
 
-- **按工作区筛选**（[V1.0.2 C8](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#9-c8-按工作区查找会话) 草案，待网关确认）：带 `workspace_id` 时读一次工作区列表，只保留其 `sessionIds` 中、且不在 `archivedSessionIds` 中的会话；工作区不存在返回 `WORKSPACE_NOT_FOUND`。与 `query` 同时使用时先搜索、后筛选。列表项和 §3.2 单个会话增加可选的 `workspace_id`，取自工作区列表，不属于任何工作区时省略。
+- **按工作区筛选**（[V1.0.2 C8](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#9-c8-按工作区查找会话)）：带 `workspace_id` 时读一次工作区列表，只保留其 `sessionIds` 中、且不在 `archivedSessionIds` 中的会话；工作区不存在返回 `WORKSPACE_NOT_FOUND`。与 `query` 同时使用时先搜索、后筛选。列表项和 §3.2 单个会话增加可选的 `workspace_id`，取自工作区列表，不属于任何工作区时省略。
 - **不返回**：`cwd`、`snippet`（搜索摘录可能含私人内容，契约没有这个字段）、`origin`、队列内容。
 - **子会话**：带 `parentSessionId` 的子会话默认过滤掉（候选，Q13）。
 
@@ -126,7 +126,7 @@
 依据 0.2.1-rc.3 实测（N7，[验证记录](10-n7-workspace-validation.md)）：
 
 1. `workspace_id` 和 `cwd` 只能二选一。`cwd` 默认拒绝（配置项）。插件不替用户登记新工作区。
-2. `workspace_id` 必须已在 DSH 登记：创建前读取工作区列表（`workspaceController.follow` 首帧，开销约 0.03 ms）。不存在时返回 `404 WORKSPACE_NOT_FOUND`（Q14 已确认，[V1.0.2 C7](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#8-c7-workspace_not_found) 待网关确认），不创建会话、不改绑定；网关确认前暂时返回 `INVALID_ARGUMENT`。语音侧授权由网关的工作区白名单负责。
+2. `workspace_id` 必须已在 DSH 登记。创建前读取 `workspaceController.follow` 首帧；不存在时返回 `404 WORKSPACE_NOT_FOUND`，不创建会话、不改绑定。语音侧授权由网关的工作区白名单负责。
 3. `bind_after_create` 默认为 `true`；此时 `expected_binding_version` 必填。
 4. 自动绑定时，先取得绑定锁并比较版本，不一致就**在创建前**返回 `409`，避免产生孤立的新会话。
 5. 插件先生成 `sessionId` 并写入幂等记录，再调用 `sessionController.create({ workspaceId, sessionId })`。重试时如果该会话已存在，直接沿用，不再调用 `create`：会话运行过一轮后再调用，DSH 会另建一个新 ID 的会话。
@@ -136,7 +136,7 @@
 
 ### 3.4 GET /workspaces
 
-Q14 已确认，接口待网关确认（[V1.0.2 C6](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#7-c6-列出工作区)）。
+Q14 和 [V1.0.2 §4.7](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md#47-列出工作区) 已确认。
 
 - 读取 `workspaceController.follow` 首帧，按 DSH 显示顺序返回 `workspace_id`、`title`、`updated_at`（毫秒转 ISO 8601 UTC）。
 - 不返回 `path`、`sessionIds`、归档和置顶信息。
@@ -186,7 +186,7 @@ Q14 已确认，接口待网关确认（[V1.0.2 C6](../protocols/changes/2026-12
 
 1. 校验 `instruction`（非空、长度）。
 2. 幂等处理（§2）。
-3. 取得绑定锁：先核对版本，不一致返回 `409 BINDING_VERSION_CONFLICT`；版本一致但没有绑定时返回 `409 NO_BOUND_SESSION`（`retryable: false`）。状态码和判定顺序见[接口变更说明 C2](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md#3-c2-no_bound_session)，待网关确认（Q18）。
+3. 取得绑定锁：先核对版本，不一致返回 `409 BINDING_VERSION_CONFLICT`；版本一致但没有绑定时返回 `409 NO_BOUND_SESSION`（`retryable: false`）。
 4. 写入任务记录（`status: submitting`）并落盘。
 5. 调用 `prompt({ requestId, sessionId, mode: 'queue', content: [{ type: 'text', text }], clientTimeZone })`。`text` 是用户指令，是否加来源前缀见 Q12。默认不注入额外上下文。
 6. DSH 接受：`status: accepted`，追加 `task.accepted` 事件，返回 `{ task_id, session_id, status: 'accepted', binding_version }`。
@@ -264,9 +264,9 @@ POST `/tasks/{task_id}/guidance`，`delivery` 为 `steer` 或 `queue`。
    - 队列为空且该轮已结束时，插话自开一轮。插件凭引导 ID 把这一轮归到原任务，按 Q19 的候选规则，任务在这一轮结束后才进入终态；
    - 只有用户恰好在这几毫秒内另外提交了工作，插话才会进入别的轮次。此时追加会话级事件说明，不篡改任务归属。
 
-**queue**：调用 `prompt({ mode: 'queue' })` 提交一条新的排队消息，作为该任务的引导记录。之后该消息所在轮次的事件同样归属于此任务。任务在所有关联消息处理完后才进入终态，终态取最后结束的关联轮次的结果，规则已起草为 [V1.0.2 C2](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#3-c2-引导与任务结束)（Q19，待网关确认）。
+**queue**：调用 `prompt({ mode: 'queue' })` 提交排队引导。归属轮次的事件计入原任务。任务在所有关联消息处理完后才进入终态，结果取最后结束的归属轮次。
 
-**响应**：已起草为 [V1.0.2 C1](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#2-c1-运行中引导的返回结构)（Q2，待网关确认）：`{ task_id, session_id, guidance_id, delivery, status: 'accepted', task_status, binding_version }`。`status` 表示引导已受理，任务状态放在 `task_status`。
+**响应**：`{ task_id, session_id, guidance_id, delivery, status: 'accepted', task_status, binding_version }`。`status` 表示引导已受理，任务状态放在 `task_status`。
 
 ## 7. 精准取消
 
@@ -390,7 +390,7 @@ POST `/tasks/{task_id}/cancel`。
 
 - 让 L2 摘要更具体，例如“需要你批准：运行命令”（§9.1）；
 - 交接摘要的 `in_progress`（§12）；
-- 作为 L1“卡住”类信号的来源（§9.2），例如长时间运行的工具、连续失败；次数和时长阈值待定（Q8）；
+- 作为 L1“卡住”类信号的来源（§9.2），例如长时间运行的工具和连续失败；
 - 对外查询：契约 V1.0 没有这个字段，网关暂时查不到。如果要支持“它现在在干嘛”这类追问，需要按接口变更流程增加字段（Q20）。在此之前只在插件内部使用。
 
 ## 9. 事件分级与汇报筛选
@@ -428,7 +428,7 @@ POST `/tasks/{task_id}/cancel`。
   - **C. 用额外的模型做摘要或重要性分档（与 A 的结合方式待定）**：可作为 A 的补充，例如对助手阶段性说明分档。模型选择和数据外发范围另议。
 - M1 不产生 L1 事件，只交付 L2 和终态。这时 `capabilities.events.levels` 的含义需与网关对齐（Q8）。
 
-**L1 分档（2026-12-06 确认方向，阈值待定）**
+**L1 分档（2026-12-06 已确认首版规则）**
 
 简要模式只报“用户此时插话还来得及起作用”的时刻。汇报模式只决定报哪些事，同一件事的摘要长短不随模式改变。
 
@@ -439,14 +439,12 @@ POST `/tasks/{task_id}/cancel`。
 | 高 | 卡住 | 连续多次工具失败，或某个工具运行时间过长（§8.5） | “构建已运行 5 分钟仍未结束” |
 | 一般（只在详细模式报） | 过程进展 | 轮次中途的助手阶段性说明、每次测试或构建运行、修改了哪些内容（只说类别和数量，不含路径）、长时间工具开始运行、子代理完成 | “已修改 3 个文件，开始运行测试” |
 
-- **待定**：连续失败的次数、“运行时间过长”的时长、只读与写入工具的分类表（与 Q21 的工具类别映射表一起整理），以及怎样识别测试和构建命令、怎样从工具结果判断失败。识别命令需要在插件内部读取工具参数，只用于分类，不对外转发（§8.5）。
-- **频率**（候选，数值待定）：
-  - 同一任务两次 L1 之间至少间隔一段时间（候选 60 秒）。间隔内的多条合并为一条，只报最新的；其中有“高”时按“高”处理。
-  - L1 产生后先等几秒再写入事件日志。如果这期间该轮已结束，由终态事件代替，不单独汇报，避免刚报完进展紧接着又报完成。
+- 连续三次明确失败，或工具调用发出满 60 秒且仍无结果时，报可能卡住。只识别明确的读写工具及常见测试或构建命令，无法识别的类别保留未知。命令参数只用于分类，汇报使用通用摘要。
+- 同一任务的 L1 至少间隔 60 秒。间隔内合并，多条同档取最新，高档优先。候选事件延后写入，轮次在此期间结束时丢弃候选进展。
 - **摘要写法**：先说结论，再说下一步要做什么，方便用户在汇报中途打断后仍听到关键信息，并有明确的插话对象。“下一步”取自助手阶段性说明的第一句，去掉代码和路径；没有说明时用模板，例如“开始修改文件”。这部分的质量是决定是否结合方案 C 的依据之一。
 - **限制**：Agent 不会停下来等用户。插话只影响后续步骤；转入修改的那一步如果已经发出修改调用，这次修改会先完成。改之前先停下来等确认需要挂进工具执行流程，与 R9 冲突，M2 不做。
 
-**与插话配合的播放建议**（给网关的可选行为，已写入 [V1.0.2 C4](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#5-c4-过期-l1-的播报与插话对象)，待网关确认）
+**与插话配合的播放建议**（[V1.0.2 C4](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#5-c4-过期-l1-的播报与插话对象) 保留的网关可选行为）
 
 - MOSS 对正在播或刚播完的事件插话时，用该事件的 `task_id` 调用引导接口。该轮已结束时插件返回 `STEER_UNSAFE`，由用户决定是否改为排队（§6）。
 - 待播队列中同一任务已有更新的事件时，跳过较旧的 L1；用户刚对某个任务插过话时，跳过该任务在插话之前产生的 L1。L2 和终态一律照播。
@@ -492,7 +490,7 @@ SSE 断开不影响 DSH 任务继续执行（契约 7.1）。
 - `GET /reporting-mode` 返回 `{ mode, revision }`。
 - `PUT /reporting-mode` 只接受 `brief` / `detailed`。模式没变时 `revision` 不变；变化时 `revision + 1` 并落盘。`revision` 只增不减，重启后不回退。契约没有“模式已变更”的事件类型，因此不对外推送。
 - **默认值与重启（2026-12-06 项目确认）**：从未设置过时为 `brief`；设置后持久保存，插件或 DSH 重启后恢复上次设置。
-- 模式对插件全局生效，切换或解除绑定不重置。这一条和上面的 `revision` 规则是插件方建议，写入契约前待网关确认（[接口变更说明 C3](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md#4-c3-汇报模式默认值与重启恢复)）。
+- 模式对插件全局生效，切换或解除绑定不重置。`revision` 随模式持久保存。
 
 ## 12. 交接摘要
 
@@ -504,7 +502,7 @@ POST `/sessions/{session_id}/handover-summary`，只读，不需要幂等键。
 
 | 字段 | 规则 |
 |---|---|
-| `goal` | 来自最近一条有实质内容的用户指令（插件任务或用户手动输入）。无法确定时返回空字符串，并在 `unknowns` 中说明（[V1.0.2 C3](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#4-c3-交接摘要的-goal)，Q23，待网关确认） |
+| `goal` | 来自最近一条有实质内容的用户指令（插件任务或用户手动输入）。无法确定时返回空字符串，并在 `unknowns` 中说明。 |
 | `completed` | 只来自已正常结束的轮次和已完成的插件任务 |
 | `in_progress` | 来自当前正在运行的轮次、`running` 状态的任务，以及会话活动状态（§8.5），例如“正在运行命令” |
 | `remaining` | 只采用助手消息中明确写出的后续步骤，并标为计划，不当作已完成 |
@@ -558,7 +556,7 @@ POST `/sessions/{session_id}/handover-summary`，只读，不需要幂等键。
 
 **GET /capabilities**：每次按实际实现和运行时检查结果生成，不为通过网关启动检查而提前声明（契约 9.2）。各阶段的取值见 [05 §1](05-implementation-and-validation.md#1-分阶段交付)。
 
-**GET /sync**：返回当前绑定（`session_id`、`bound`）、`binding_version`、汇报模式（`mode`、`revision`）、仍需跟踪的插件任务（当前绑定会话的任务，以及其他会话中未结束的任务）、能力状态，以及最新的事件游标。游标字段名契约尚未规定，网关目前通过 `QI_SYNC_CURSOR_FIELD` 配置。提议字段名为 `event_cursor`（[接口变更说明 C1](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md#2-c1-sync-事件游标字段)，待网关确认，Q1）：
+**GET /sync** 返回当前绑定（`session_id`、`bound`）、`binding_version`、汇报模式（`mode`、`revision`）、仍需跟踪的插件任务、能力状态和 `event_cursor`。
 
 - 取生成快照时最新一条事件的 `event_id`；日志为空时返回日志起点游标 `evt-000000000000`，不返回 `null`，避免 `/sync` 与 SSE 建立之间产生的事件丢失。
 - 先读取游标，再生成快照（或在同一事务中完成），保证游标之后的事件都能通过 `/events` 重放。

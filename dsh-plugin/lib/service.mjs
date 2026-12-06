@@ -1,14 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import { isAbsolute } from 'node:path';
 import { createFollowers } from './followers.mjs';
 import { eventStreams } from './event-stream.mjs';
-import { ApiError, bindingView, fingerprint, nativeError, requireInput, statuses, taskView, visibleTask } from './protocol.mjs';
+import { ApiError, bindingView, fingerprint, nativeError, requireInput, statuses, taskView, terminal, visibleTask } from './protocol.mjs';
+import { summarize } from './handover.mjs';
+import { acknowledgeGuidance, guidanceEntries } from './task-control.mjs';
 
 const now = () => new Date().toISOString();
 const deadline = () => AbortSignal.timeout(5000);
 const id = (value) => typeof value === 'string' && value.length > 0;
 const version = (value) => Number.isSafeInteger(value) && value >= 0;
 const notificationTypes = new Set(['task.needs_user', 'task.completed', 'task.failed', 'task.cancelled']);
-const unsupported = new Set(['POST /sessions', 'POST /sessions/:id/handover-summary', 'POST /tasks/:id/guidance', 'POST /tasks/:id/cancel']);
+const instruction = (value) => typeof value === 'string' && value.trim() && [...value].length <= 16000;
 
 function fields(body, allowed) {
   requireInput(body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((key) => allowed.includes(key)));
@@ -34,7 +37,7 @@ function isoDate(value) {
   return date.toISOString();
 }
 
-function sessionView(item, boundId) {
+function sessionView(item, boundId, workspaceId) {
   const title = item.projections?.values?.title;
   return {
     session_id: item.sessionId,
@@ -44,6 +47,7 @@ function sessionView(item, boundId) {
     agent_available: item.agentAvailable,
     blank: item.blank,
     is_bound: item.sessionId === boundId,
+    ...(workspaceId ? { workspace_id: workspaceId } : {}),
   };
 }
 
@@ -51,29 +55,27 @@ function acceptedView(task) {
   return { task_id: task.task_id, session_id: task.session_id, binding_version: task.binding_version_at_submit, status: 'accepted' };
 }
 
-export function createService({ store, controller, cursorField = 'event_cursor', followerOptions, streamOptions }) {
-  if (typeof cursorField !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(cursorField) ||
-      ['binding', 'binding_version', 'reporting_mode', 'tasks', 'capabilities', '__proto__', 'constructor', 'prototype'].includes(cursorField)) {
-    throw new Error('Invalid sync cursor field');
-  }
-
+export function createService({ store, controller, workspaceController = () => undefined, allowCwd = false, followerOptions, streamOptions }) {
   const streams = eventStreams(store, streamOptions);
   let command = Promise.resolve();
   let searchProbe;
+  let inFlightGuidance;
   let closed = false;
   let maintenanceFailed = false;
 
-  function emit(type, sessionId, task, summary, seq) {
+  function emit(type, sessionId, task, summary, seq, importance) {
     const binding = store.binding();
+    const reporting = store.reporting();
     const needsUser = type === 'task.needs_user';
     const hasTask = task && type.startsWith('task.');
     store.append({
       type, occurred_at: now(), session_id: sessionId, task_id: hasTask ? task.task_id : null,
-      level: needsUser ? 'L2' : null, notify: notificationTypes.has(type), summary,
+      level: importance ? 'L1' : needsUser ? 'L2' : null,
+      notify: notificationTypes.has(type) || (importance === 'high' || (importance === 'normal' && reporting.mode === 'detailed')), summary,
       is_current_binding_at_event: binding.session_id === sessionId,
       binding_version_at_event: binding.binding_version,
       ...(hasTask ? { binding_version_at_submit: task.binding_version_at_submit } : {}),
-    }, seq, store.reporting().revision);
+    }, seq, reporting.revision);
   }
 
   function accept(task, seq) {
@@ -87,7 +89,7 @@ export function createService({ store, controller, cursorField = 'event_cursor',
     return task;
   }
 
-  const followers = createFollowers({ store, controller, emit, accept, ...followerOptions });
+  const followers = createFollowers({ store, controller, emit, accept, isGuiding: (id) => inFlightGuidance === id, ...followerOptions });
   followers.reconcile();
   function prune() {
     try { store.transaction(() => store.prune()); maintenanceFailed = false; }
@@ -142,10 +144,11 @@ export function createService({ store, controller, cursorField = 'event_cursor',
     return {
       api_version: '1.0',
       sessions: { list: canList, search: canList && await searchAvailable(), bind: canList && canFollow,
-        create: false, handover_summary: false },
+        create: canList && canFollow && typeof host.create === 'function', handover_summary: canList && canFollow,
+        workspaces: Boolean(await readWorkspaces().catch(() => undefined)) },
       tasks: { submit: canList && canFollow && typeof host.prompt === 'function', status: canList,
-        guidance: false, exact_cancel: false },
-      events: { sse: true, replay: true, levels: false },
+        guidance: canList && canFollow && typeof host.prompt === 'function', exact_cancel: false },
+      events: { sse: true, replay: true, levels: canFollow },
       reporting_mode: true,
     };
   }
@@ -154,6 +157,31 @@ export function createService({ store, controller, cursorField = 'event_cursor',
     const item = (await list()).find((row) => row.sessionId === sessionId);
     if (!item) throw new ApiError(errorCode);
     return item;
+  }
+
+  async function readWorkspaces() {
+    const host = workspaceController();
+    if (typeof host?.follow !== 'function') throw new ApiError('DSH_UNAVAILABLE');
+    let stream;
+    try {
+      stream = host.follow(deadline());
+      const { value } = await stream.next();
+      if (value?.type !== 'baseline' || !Array.isArray(value.value?.items) || !Array.isArray(value.value.archivedSessionIds)) {
+        throw new ApiError('DSH_UNAVAILABLE');
+      }
+      return value.value;
+    } catch (error) { throw nativeError(error); }
+    finally { await stream?.return?.(); }
+  }
+
+  function workspace(snapshot, workspaceId) {
+    const found = snapshot.items.find((item) => item.workspaceId === workspaceId);
+    if (!found) throw new ApiError('WORKSPACE_NOT_FOUND');
+    return found;
+  }
+
+  function workspaceIds(snapshot) {
+    return new Map((snapshot?.items ?? []).flatMap((item) => item.sessionIds.map((id) => [id, item.workspaceId])));
   }
 
   function checkBinding(expected) {
@@ -206,17 +234,63 @@ export function createService({ store, controller, cursorField = 'event_cursor',
     }
     if (closed) throw new ApiError('DSH_UNAVAILABLE');
     const data = store.transaction(() => {
-      if (previous.session_id !== sessionId) {
-        store.setBinding({ session_id: sessionId, binding_version: previous.binding_version + 1, updated_at: now() });
-        if (previous.session_id !== null) emit('session.unbound', previous.session_id, null, '已解除原 DSH 会话绑定。');
-        if (sessionId !== null) emit('session.bound', sessionId, null, '已绑定 DSH 会话。');
-      }
+      setBinding(sessionId, previous);
       const data = { previous_session_id: previous.session_id, ...bindingView(store.binding()) };
       store.saveRequest(key, { ...entry, response: { data } });
       return data;
     });
     followers.reconcile();
     return data;
+  }
+
+  function setBinding(sessionId, previous) {
+    if (previous.session_id === sessionId) return;
+    store.setBinding({ session_id: sessionId, binding_version: previous.binding_version + 1, updated_at: now() });
+    if (previous.session_id !== null) emit('session.unbound', previous.session_id, null, '已解除原 DSH 会话绑定。');
+    if (sessionId !== null) emit('session.bound', sessionId, null, '已绑定 DSH 会话。');
+  }
+
+  async function createSession(body, key, entry) {
+    const host = api();
+    if (typeof host.create !== 'function') throw new ApiError('CAPABILITY_UNAVAILABLE');
+    const sessionId = entry.sessionId ?? randomUUID();
+    const existing = entry.sessionId && (await list()).some((item) => item.sessionId === sessionId);
+    const bind = body.bind_after_create ?? true;
+    if (!existing && body.workspace_id) workspace(await readWorkspaces(), body.workspace_id);
+    const previous = store.binding();
+    const canBind = bind && body.expected_binding_version === previous.binding_version;
+    if (!existing && bind && !canBind) throw new ApiError('BINDING_VERSION_CONFLICT');
+    if (!existing) {
+      entry = { ...entry, sessionId };
+      store.transaction(() => store.saveRequest(key, entry));
+      try {
+        const result = await host.create({ sessionId,
+          ...(body.workspace_id ? { workspaceId: body.workspace_id } : body.cwd ? { cwd: body.cwd } : {}) });
+        if (result?.sessionId !== sessionId) throw new ApiError('DSH_UNAVAILABLE');
+      } catch (error) {
+        if (closed) throw new ApiError('DSH_UNAVAILABLE');
+        if (!(await list()).some((item) => item.sessionId === sessionId)) throw nativeError(error);
+        // A failed workspace attachment can still leave a recoverable session.
+        // Return its ID without switching to a session outside the selected workspace.
+        if (error?.code === 'session/workspace-attach-failed') return finishCreation(false);
+      }
+    }
+    if (closed) throw new ApiError('DSH_UNAVAILABLE');
+    const attached = !body.workspace_id || !existing || (await readWorkspaces().catch(() => ({ items: [] }))).items.some((item) =>
+      item.workspaceId === body.workspace_id && item.sessionIds.includes(sessionId));
+    if (closed) throw new ApiError('DSH_UNAVAILABLE');
+    return finishCreation(canBind && attached);
+
+    function finishCreation(bound) {
+      const result = store.transaction(() => {
+        if (bound) setBinding(sessionId, previous);
+        const data = { session_id: sessionId, created: true, bound, binding_version: store.binding().binding_version };
+        store.saveRequest(key, { ...entry, response: { data } });
+        return data;
+      });
+      followers.reconcile();
+      return result;
+    }
   }
 
   async function submit(body, key, entry) {
@@ -274,6 +348,138 @@ export function createService({ store, controller, cursorField = 'event_cursor',
     return store.transaction(() => acceptedView(accept(store.task(task.task_id))));
   }
 
+  async function controlledTask(taskId, expected) {
+    let task = store.task(taskId);
+    if (!task || !visibleTask(task)) throw new ApiError('TASK_NOT_FOUND');
+    await session(task.session_id, 'TASK_NOT_FOUND');
+    task = store.task(taskId);
+    if (task.session_id !== store.binding().session_id) throw new ApiError('TASK_NOT_IN_CURRENT_SESSION');
+    if (terminal.has(task.status)) throw new ApiError('TASK_TERMINAL');
+    checkBinding(expected);
+    return task;
+  }
+
+  async function controlState(host, sessionId) {
+    try {
+      const { running } = await session(sessionId);
+      const snapshot = await host.projections({ sessionId }, deadline());
+      const queued = snapshot?.values?.inbox?.['next-turn'];
+      if (snapshot?.kind !== 'sequenced' || !Number.isSafeInteger(snapshot.asOfSeq) || !Array.isArray(queued)) return undefined;
+      await followers.readyCursor(sessionId, snapshot.asOfSeq);
+      const observed = followers.current(sessionId, snapshot.asOfSeq);
+      return observed && { running, queued, observed };
+    } catch { return undefined; }
+  }
+
+  async function guideTask(taskId, body, key, entry) {
+    const host = api();
+    let task = await controlledTask(taskId, body.expected_binding_version);
+    let guide = task.guidance?.[entry.guidanceId];
+    if (task.cancellation) throw new ApiError('DSH_UNAVAILABLE');
+    if (body.delivery === 'steer') {
+      const evidence = await controlState(host, task.session_id);
+      const replay = store.request(key)?.response?.data;
+      if (replay) return replay;
+      task = store.task(taskId);
+      const turn = evidence?.observed.turn;
+      if (!evidence?.running || evidence.queued.length || !evidence.observed.queue ||
+          evidence.observed.queue['next-turn'].length || maintenanceFailed || followers.degraded() ||
+          !['running', 'waiting_user'].includes(task.status) || !turn?.exclusive || turn.taskId !== taskId ||
+          turn.seq !== task.turn_start || (guide && guide.expectedTurn !== turn.seq)) {
+        if (guide) resolveRejectedGuidance(task, guide);
+        throw new ApiError('STEER_UNSAFE');
+      }
+    } else {
+      await followers.readyCursor(task.session_id);
+      const replay = store.request(key)?.response?.data;
+      if (replay) return replay;
+      task = store.task(taskId);
+      if (terminal.has(task.status)) throw new ApiError('TASK_TERMINAL');
+    }
+    if (closed) throw new ApiError('DSH_UNAVAILABLE');
+    if (!guide || guide.phase === 'unsent') {
+      guide ??= { id: `qi-guide-${randomUUID()}`, key, delivery: body.delivery,
+        bindingVersion: body.expected_binding_version, expectedTurn: body.delivery === 'steer' ? task.turn_start : undefined };
+      guide.phase = 'pending';
+      task.guidance ??= {};
+      task.guidance[guide.id] = guide;
+      store.transaction(() => {
+        store.saveTask(task);
+        store.saveRequest(key, { ...entry, taskId, guidanceId: guide.id });
+      });
+    }
+    inFlightGuidance = guide.id;
+    try {
+      const result = await host.prompt({ requestId: guide.id, sessionId: task.session_id, mode: body.delivery,
+        content: [{ type: 'text', text: body.instruction }] }, deadline());
+      if (closed || result?.accepted !== true) throw new ApiError('DSH_UNAVAILABLE');
+    } catch (error) {
+      if (closed) throw new ApiError('DSH_UNAVAILABLE');
+      const replay = store.request(key)?.response?.data;
+      if (replay) return replay;
+      const failure = nativeError(error);
+      if (!failure.detail.retryable) resolveRejectedGuidance(store.task(taskId), guide);
+      throw failure;
+    } finally { inFlightGuidance = undefined; }
+    return store.transaction(() => {
+      acknowledgeGuidance(store, store.task(taskId), guide);
+      return store.request(key).response.data;
+    });
+  }
+
+  function resolveRejectedGuidance(task, guide) {
+    store.transaction(() => {
+      delete task.guidance[guide.id];
+      store.saveTask(task);
+      followers.finishTask(task);
+    });
+    followers.reconcile();
+  }
+
+  async function cancelTask(taskId, body, key, entry) {
+    const host = api();
+    let task = await controlledTask(taskId, body.expected_binding_version);
+    const evidence = await controlState(host, task.session_id);
+    if (closed) throw new ApiError('DSH_UNAVAILABLE');
+    task = store.task(taskId);
+    const replay = store.request(key)?.response?.data;
+    if (replay) return replay;
+    if (terminal.has(task.status)) throw new ApiError('TASK_TERMINAL');
+    if (task.cancellation && task.cancellation.key !== key) throw new ApiError('CANCEL_UNSAFE');
+    if (!evidence || !evidence.observed.queue || typeof host.updateQueue !== 'function' ||
+        (!task.cancellation && task.status !== 'queued') || evidence.observed.turn?.taskId === taskId) {
+      throw new ApiError('CANCEL_UNSAFE');
+    }
+    const pending = new Set(guidanceEntries(task).filter((guide) => guide.phase === 'pending').map((guide) => guide.id));
+    if (!task.turn_end && !task.original_removed) pending.add(task.request_id);
+    const items = evidence.observed.queue['next-turn'].filter((item) => pending.has(item.requestId) &&
+      evidence.queued.some((native) => native.id === item.id && native.source?.rpcId === item.requestId));
+    if (!task.cancellation) {
+      if (!items.length || items.length !== pending.size) throw new ApiError('CANCEL_UNSAFE');
+      task.cancellation = { key, items, removed: [], lost: [] };
+      store.transaction(() => {
+        store.saveTask(task);
+        store.saveRequest(key, { ...entry, taskId });
+      });
+    }
+    const cancellation = task.cancellation;
+    for (const item of items.filter((item) => cancellation.items.some((target) => target.id === item.id))) {
+      try {
+        await host.updateQueue({ sessionId: task.session_id, itemId: item.id, action: { kind: 'remove' } });
+      } catch (error) {
+        if (error?.code !== 'session/queue-item-not-found') throw nativeError(error);
+      }
+    }
+    await controlState(host, task.session_id);
+    const result = store.request(key)?.response?.data;
+    if (result) return result;
+    task = store.task(taskId);
+    if (!task.cancellation) throw new ApiError('CANCEL_UNSAFE');
+    // Preserve an unconfirmed intent across disconnects and recover from the
+    // ordered inbox event rather than treating absence as successful removal.
+    throw new ApiError('DSH_UNAVAILABLE');
+  }
+
   function setMode(mode, key, entry) {
     return store.transaction(() => {
       const previous = store.reporting();
@@ -297,7 +503,6 @@ export function createService({ store, controller, cursorField = 'event_cursor',
     },
     async route({ method, path, sessionId, taskId, query, body, key }) {
       const route = `${method} ${path}`;
-      if (unsupported.has(route)) throw new ApiError('CAPABILITY_UNAVAILABLE');
       switch (route) {
         case 'GET /capabilities': return capabilities();
         case 'GET /sync': {
@@ -306,26 +511,46 @@ export function createService({ store, controller, cursorField = 'event_cursor',
           const binding = bindingView(store.binding());
           return { binding, binding_version: binding.binding_version, reporting_mode: store.reporting(),
             tasks: store.activeTasks().filter((task) => visibleTask(task) && visible.has(task.session_id)).map(taskView),
-            [cursorField]: store.cursor(), capabilities: caps };
+            event_cursor: store.cursor(), capabilities: caps };
+        }
+        case 'GET /workspaces': {
+          const { items } = await readWorkspaces();
+          return { items: items.map((item) => ({ workspace_id: item.workspaceId, title: item.title, updated_at: isoDate(item.updatedAt) })) };
         }
         case 'GET /sessions': {
           const limit = numberParam(query, 'limit', 20, 20);
           const filter = optionalParam(query, 'query');
           requireInput(filter === undefined || [...filter].length <= 16000);
-          const items = await list();
+          const workspaceId = optionalParam(query, 'workspace_id');
+          const snapshot = await (workspaceId ? readWorkspaces() : readWorkspaces().catch(() => undefined));
+          const membership = workspaceIds(snapshot);
+          const selected = workspaceId ? new Set(workspace(snapshot, workspaceId).sessionIds) : undefined;
+          const archived = new Set(selected ? snapshot.archivedSessionIds : []);
+          const items = (await list()).filter((item) => !selected || (selected.has(item.sessionId) && !archived.has(item.sessionId)));
+          const view = (item) => sessionView(item, store.binding().session_id, membership.get(item.sessionId));
           if (!filter) {
-            const bound = store.binding().session_id;
-            return { items: items.slice(0, limit).map((item) => sessionView(item, bound)), has_more: items.length > limit };
+            return { items: items.slice(0, limit).map(view), has_more: items.length > limit };
           }
           const found = await search(filter);
           const visible = new Map(items.map((item) => [item.sessionId, item]));
           const matches = [...new Set(found.items.map((item) => item.sessionId))].flatMap((id) => visible.get(id) ?? []);
-          const bound = store.binding().session_id;
-          return { items: matches.slice(0, limit).map((item) => sessionView(item, bound)), has_more: found.hasMore || matches.length > limit };
+          return { items: matches.slice(0, limit).map(view), has_more: found.hasMore || matches.length > limit };
         }
+        case 'POST /sessions':
+          fields(body, ['workspace_id', 'cwd', 'bind_after_create', 'expected_binding_version']);
+          requireInput((body.cwd === undefined || (allowCwd && id(body.cwd) && isAbsolute(body.cwd) && body.workspace_id === undefined)) &&
+            (body.workspace_id === undefined || id(body.workspace_id)) &&
+            (body.bind_after_create === undefined || typeof body.bind_after_create === 'boolean') &&
+            ((body.bind_after_create === false && body.expected_binding_version === undefined) || version(body.expected_binding_version)));
+          return idempotent(key, route, body, (keyId, entry) => createSession(body, keyId, entry));
         case 'GET /sessions/:id': {
           const item = await session(sessionId);
-          return { ...sessionView(item, store.binding().session_id), pending_input: followers.pending(sessionId) };
+          const membership = workspaceIds(await readWorkspaces().catch(() => undefined));
+          return { ...sessionView(item, store.binding().session_id, membership.get(sessionId)), pending_input: followers.pending(sessionId) };
+        }
+        case 'POST /sessions/:id/handover-summary': {
+          await session(sessionId);
+          return summarize({ host: api(), sessionId, store, pending: followers.pending(sessionId) });
         }
         case 'GET /binding': return bindingView(store.binding());
         case 'PUT /binding':
@@ -338,9 +563,16 @@ export function createService({ store, controller, cursorField = 'event_cursor',
           return idempotent(key, route, body, (keyId, entry) => changeBinding(null, body.expected_binding_version, keyId, entry));
         case 'POST /tasks':
           fields(body, ['instruction', 'expected_binding_version']);
-          requireInput(typeof body.instruction === 'string' && body.instruction.trim() && [...body.instruction].length <= 16000 &&
-            version(body.expected_binding_version));
+          requireInput(instruction(body.instruction) && version(body.expected_binding_version));
           return idempotent(key, route, body, (keyId, entry) => submit(body, keyId, entry));
+        case 'POST /tasks/:id/guidance':
+          fields(body, ['instruction', 'delivery', 'expected_binding_version']);
+          requireInput(instruction(body.instruction) && ['steer', 'queue'].includes(body.delivery) && version(body.expected_binding_version));
+          return idempotent(key, `${route}/${taskId}`, body, (keyId, entry) => guideTask(taskId, body, keyId, entry));
+        case 'POST /tasks/:id/cancel':
+          fields(body, ['reason', 'expected_binding_version']);
+          requireInput((body.reason === undefined || instruction(body.reason)) && version(body.expected_binding_version));
+          return idempotent(key, `${route}/${taskId}`, body, (keyId, entry) => cancelTask(taskId, body, keyId, entry));
         case 'GET /tasks/:id': {
           const task = store.task(taskId);
           if (!task || !visibleTask(task)) throw new ApiError('TASK_NOT_FOUND');
