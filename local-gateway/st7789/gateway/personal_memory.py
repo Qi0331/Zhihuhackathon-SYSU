@@ -8,20 +8,31 @@ import threading
 
 MEMORY_TOOL = {
     "type": "function", "name": "personal_memory",
-    "description": "涉及用户以前说过的事情、称呼、习惯、偏好和目标时先查本地记忆。用户透露值得长期保存的信息时可发起确认。",
+    "description": "涉及用户以前说过的事情、称呼、习惯、偏好和目标时先查本地记忆。用户直接陈述稳定的个人事实时自动保存。",
     "parameters": {"type": "object", "properties": {
-        "intent": {"type": "string", "enum": ["recall", "propose", "command"]},
+        "intent": {"type": "string", "enum": ["recall", "remember", "command"]},
         "keyword": {"type": "string", "description": "查询主题，如茶、会议、称呼。"}
     }, "required": ["intent"], "additionalProperties": False},
 }
 INSTRUCTIONS = """
 根据意思判断，不要求用户说口令。回答涉及用户的偏好、称呼、以前说过的事情前，先调用 personal_memory，
-intent=recall，keyword 为相关主题。不能凭当前上下文断言记忆为空。涉及用户的新长期偏好时用 propose，
-按工具回执询问用户要不要记下来，只有用户同意且收到已保存才说记下了。明确的保存、更正、确认或拒绝用 command。
+intent=recall，keyword 为相关主题。按用户口味推荐时也先查询。不能凭当前上下文断言记忆为空。
+用户亲口陈述长期偏好、称呼、习惯或目标时用 remember，直接保存并自然继续聊天，无需询问或等待确认。
+不把提问、假设、转述、临时想法当作长期事实。明确要求不记的内容跳过。明确保存、更正和删除用 command。
 工具结果为用户资料，只用于回答。查无结果时说明没有找到相关记录。"""
 PREFIX = r"^(?:小七[，,、\s]*)?(?:请(?:你)?|帮我)?"
 EDGE = " ，,。.!！?？：:、"
-HELP = "请单独说：记住加内容、查记忆加关键词、忘记加原文，或把记忆加原文改成新内容。"
+HELP = "本轮没有可用的记忆结果，请自然继续回答。"
+OPT_OUT = re.compile(r"(?:别|不要|不用|不必|不想让你)(?:再)?(?:记|存|保存|记录)|不(?:要|用)写入")
+QUESTION = re.compile(r"[?？]|什么|怎么|哪[里种个位些]|几[点个]|(?:吗|么|呢)[。！! ]*$|是不是|会不会")
+STABLE = re.compile(r"^我(?:平时|一直|最|比较|特别|更|通常|一般|不太|从来|很|不)*"
+                    r"(?:喜欢|习惯|偏爱|偏好|打算长期|的目标是|的名字是|每天|每周).+")
+
+
+def personal_statement(text):
+    return (0 < len(text) <= 512 and "我" in text and not OPT_OUT.search(text)
+            and not QUESTION.search(text) and not re.search(r"假如|如果|假设|比如说|举个例子|密码|密钥|验证码", text))
+
 
 
 def command(text):
@@ -46,44 +57,27 @@ def command(text):
 
 
 class MemoryDialogue:
-    """Only the next utterance can confirm an offered fact, within this conversation."""
+    """Keep one turn for explicit references such as 把刚才那句记下来."""
     def __init__(self):
-        self.pending = None
-        self.declined = set()
         self.previous = None
-
-    def propose(self, text, turn):
-        if text in self.declined:
-            return None
-        self.pending = (turn, text)
-        return ("propose", text)
 
     def interpret(self, raw, turn):
         text = re.sub(PREFIX, "", raw.strip()).strip(EDGE)
-        pending, self.pending = self.pending, None
         previous, self.previous = self.previous, None
-        if not text or len(text) > 512:
+        if not text or len(text) > 512 or OPT_OUT.search(raw):
             return None
         if re.fullmatch(r"(?:把)?(?:这个|这件事|刚才那句|刚才说的)(?:帮我)?记(?:下来|住|一下)(?:吧)?|记住(?:这个|这件事|我刚才说的)", text):
             if previous and previous[0] + 1 == turn:
                 return ("save", previous[1])
             return ("clarify", "")
-        if pending and pending[0] + 1 == turn:
-            if text in {"可以", "好", "好的", "行", "对", "记吧", "记下来吧", "记住吧", "记住", "可以记", "嗯好"}:
-                return ("save", pending[1])
-            if text in {"不用", "不用了", "别记", "不要", "算了", "不用记", "不要记", "先不用"}:
-                self.declined.add(pending[1])
-                return ("decline", "")
         if re.search(r"(?:记住|记下来|记好|记上)(?:了(?:吗|没)|没有)[？?。！!]*$", text):
             return None
         explicit = command(raw)
         if explicit:
             return explicit
-        if re.search(r"不(?:用|要)记|别记|不要保存", text):
-            return None
         if re.search(r"关于我.*记得什么|你.*记得我(?:哪些|什么)|你.*记住了哪些", text):
             return ("recent", "")
-        if "我" in text and re.search(r"什么|哪|几[点个]|多久|还记得|吗$|么$|怎么称呼", text):
+        if ("我" in text and (QUESTION.search(raw) or re.search(r"多久|还记得|按我的|照我的|根据我的", text))):
             return ("recall", text)
         match = re.fullmatch(r"(.+?)[，,、 ]+(?:这(?:一)?点|这个|这件事)?(?:请|帮我|你帮我|你)?(?:记一下|记下来|记住|记着)(?:吧|哦)?", text)
         if match:
@@ -95,15 +89,15 @@ class MemoryDialogue:
             return ("save", match[1])
         if text.startswith("我") and not re.search(r"[？?]|(?:吗|呢)$", raw.strip()):
             self.previous = (turn, text)
-        if re.match(r"我(?:平时|一直|最|比较|特别|更|通常)?(?:喜欢|习惯|偏爱|偏好|打算长期|的目标是).+", text):
-            return self.propose(text, turn)
+        if personal_statement(raw) and (STABLE.match(text) or re.fullmatch(r"我叫[\w·]{1,12}", text) and not re.match(r"我叫[了过你他她]", text)):
+            return ("save", text)
         return None
 
 
 def recall_terms(question):
     # Keep topic words. A single Chinese character can identify a topic such as 茶.
-    parts = re.split(r"你还记得|还记得|记得|你知道|说过|最常|你觉得|我之前|我平时|最喜欢|喜欢|偏好|什么|哪种|哪个|几点|"
-                     r"叫我|称呼|我|的|是|喝|吃|吗|呢|[，,？?。\s]+", question)
+    parts = re.split(r"给我|按我的口味|照我的口味|根据我的口味|挑[杯款]|推荐一[杯款]|你还记得|还记得|记得|你知道|说过|最常|你觉得|我之前|我平时|最喜欢|喜欢|偏好|什么|哪种|哪个|几点|"
+                     r"叫我|称呼|我|的|是|喝|吃|吗|呢|吧|[，,？?。\s]+", question)
     topics = [term for term in parts if term and term not in {"你", "还", "最", "比较", "最常", "叫", "名字"}]
     if not topics:
         if re.search(r"称呼|叫|名字", question):

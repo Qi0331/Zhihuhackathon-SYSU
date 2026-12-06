@@ -10,7 +10,7 @@ import asyncio
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 import json
-from personal_memory import MEMORY_TOOL, INSTRUCTIONS, HELP, MemoryDialogue
+from personal_memory import MEMORY_TOOL, INSTRUCTIONS, HELP, MemoryDialogue, personal_statement
 import logging
 import secrets
 import struct
@@ -102,12 +102,8 @@ class Bridge:
 
     async def apply_memory(self, request, turn):
         try:
-            if request[0] == "propose":
-                result = {"status": "等待确认", "question": f"要我记下「{request[1]}」吗？"}
-            elif request[0] == "clarify":
+            if request[0] == "clarify":
                 result = {"status": "请再说一遍想让我记下的内容"}
-            elif request[0] == "decline":
-                result = {"status": "未保存"}
             else:
                 result = await asyncio.to_thread(self.memory.execute, request)
         except Exception as exc:
@@ -117,7 +113,7 @@ class Bridge:
         receipt = result.get("status", f"找到 {len(matches)} 条")
         logging.getLogger(__name__).info("Qi Mem %s | %s", request[0], receipt)
         if self.listening and self.speech_turn == turn:
-            lines = [result["question"]] if "question" in result else [item["text"] for item in matches]
+            lines = [item["text"] for item in matches]
             await self.device_json({"type": "tts", "state": "sentence_start",
                                     "text": ("本地记忆：" + "；".join([receipt, *lines]))[:480]})
         return result
@@ -144,7 +140,7 @@ class Bridge:
             if self.speech_turn != turn or not self.listening:
                 return
             result = await asyncio.shield(self.memory_result) if self.memory_result else {"status": HELP}
-            # MOSS can recognize novel phrasings. Its arguments may request a lookup or an offer, never a write.
+            # MOSS can recognize novel phrasings. Only the user transcript supplies text for a write.
             try:
                 args = json.loads(arguments or "{}")
             except (TypeError, ValueError):
@@ -154,11 +150,8 @@ class Bridge:
                 if args.get("intent") == "recall" and isinstance(keyword, str) and 0 < len(keyword.strip()) <= 64:
                     if not self.memory_result or result.get("matches") == []:
                         result = await self.apply_memory(("recall", keyword.strip()), turn)
-                elif not self.memory_result and args.get("intent") == "propose" and "我" in self.final_text:
-                    if not any(word in self.final_text for word in ("别记", "不要", "不用", "密码", "密钥")):
-                        offer = self.dialogue.propose(self.final_text.strip("。， "), turn)
-                        if offer:
-                            result = await self.apply_memory(offer, turn)
+                elif not self.memory_result and args.get("intent") == "remember" and personal_statement(self.final_text):
+                    result = await self.apply_memory(("save", self.final_text.strip("。， ")), turn)
         except asyncio.TimeoutError:
             result = {"status": "尚未收到完整指令，请再说一次"}
         except Exception as exc:
@@ -413,7 +406,6 @@ class Bridge:
             if enabled != self.listening:
                 self.listening = enabled
                 if self.memory and not enabled:
-                    self.dialogue.pending = None
                     self.dialogue.previous = None
                     self.speech_turn += 1
                     self.memory_result = None

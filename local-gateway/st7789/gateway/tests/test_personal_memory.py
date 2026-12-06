@@ -18,17 +18,13 @@ class MemoryCommands(unittest.TestCase):
 
 
 class NaturalConversation(unittest.TestCase):
-    def test_candidate_is_scoped_to_next_turn(self):
+    def test_stated_preferences_saved_without_confirmation(self):
         dialogue = MemoryDialogue()
         fact = "我平时喜欢喝乌龙茶"
-        self.assertEqual(dialogue.interpret(fact, 1), ("propose", fact))
-        self.assertEqual(dialogue.interpret("好的", 2), ("save", fact))
-        self.assertIsNone(dialogue.interpret("好的", 3))
-        dialogue.interpret(fact, 4)
-        self.assertEqual(dialogue.interpret("不用了", 5), ("decline", ""))
-        self.assertIsNone(dialogue.interpret(fact, 6))
-        dialogue.interpret("我喜欢咖啡", 7)
-        self.assertIsNone(dialogue.interpret("可以", 9))
+        self.assertEqual(dialogue.interpret(fact, 1), ("save", fact))
+        self.assertIsNone(dialogue.interpret("好的", 2))
+        self.assertIsNone(dialogue.interpret("我喜欢红茶，这件事别记", 3))
+        self.assertIsNone(dialogue.interpret("如果我喜欢咖啡", 4))
 
     def test_save_previous_utterance_only_when_available(self):
         dialogue = MemoryDialogue()
@@ -48,6 +44,26 @@ class NaturalConversation(unittest.TestCase):
 
 
 class VoiceMemory(unittest.IsolatedAsyncioTestCase):
+    async def test_semantic_save_uses_utterance_and_respects_opt_out(self):
+        calls = []
+        class Store:
+            def execute(self, request):
+                calls.append(request)
+                return {"status": "已保存"}
+        async def send(message):
+            pass
+        bridge = Bridge(send, send, memory=Store())
+        bridge.listening = True
+        async def event(action, **data):
+            await bridge.on_moss(json.dumps({"action": action, "data": data}))
+        for i, phrase in enumerate(("对我来说，喝茶向来不加糖", "喝茶我会加奶，但不要记录", "我的茶要不要加奶？")):
+            await event("input.speech.started")
+            await event("input.transcript.done", text=phrase)
+            await event("response.function_call_arguments.done", name="personal_memory", call_id=str(i),
+                        arguments=json.dumps({"intent": "remember", "text": "替换文本"}))
+            await asyncio.gather(*bridge.memory_tasks)
+        self.assertEqual(calls, [("save", "对我来说，喝茶向来不加糖"), ("recall", "我的茶要不要加奶")])
+
     async def test_semantic_lookup_uses_tool_output_for_spoken_reply(self):
         sent = []
         calls = []
@@ -59,7 +75,7 @@ class VoiceMemory(unittest.IsolatedAsyncioTestCase):
                 return {"matches": [{"text": "平时喝乌龙茶"}]}
         bridge = Bridge(send, send, memory=Store())
         bridge.listening = True
-        await bridge.on_moss(json.dumps({"action": "input.transcript.done", "data": {"text": "按我的口味挑杯茶吧"}}))
+        await bridge.on_moss(json.dumps({"action": "input.transcript.done", "data": {"text": "想来杯合我口味的饮品"}}))
         await bridge.on_moss(json.dumps({"action": "response.function_call_arguments.done", "data": {
             "name": "personal_memory", "call_id": "tea", "arguments": json.dumps({"intent": "recall", "keyword": "茶"})}}))
         await asyncio.gather(*bridge.memory_tasks)
@@ -84,7 +100,7 @@ class VoiceMemory(unittest.IsolatedAsyncioTestCase):
                 bridge.listening = True
                 for action in ("input.speech.started", "input.transcript.updated", "input.transcript.done",
                                "input.transcript.done"):
-                    await bridge.on_moss(json.dumps({"action": action, "data": {"text": "记住我喜欢乌龙茶"}}))
+                    await bridge.on_moss(json.dumps({"action": action, "data": {"text": "我平时喜欢喝乌龙茶"}}))
                     if action == "input.transcript.updated":
                         self.assertFalse(path.exists())
                 await asyncio.gather(*bridge.memory_tasks)
@@ -93,7 +109,7 @@ class VoiceMemory(unittest.IsolatedAsyncioTestCase):
                 memory.owner.close()
             reopened = PersonalMemory(root, path)
             try:
-                self.assertEqual(reopened.execute(("recent", ""))["matches"][0]["text"], "我喜欢乌龙茶")
+                self.assertEqual(reopened.execute(("recall", "我喜欢喝什么茶"))["matches"][0]["text"], "我平时喜欢喝乌龙茶")
             finally:
                 reopened.owner.close()
 
