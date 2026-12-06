@@ -10,9 +10,10 @@ import { parseArgs } from 'node:util';
 import { environmentPaths, healthPath, loadToken, loopbackOrigin } from '../lib/environment.mjs';
 
 const { values } = parseArgs({ options: { 'desktop-exe': { type: 'string' }, bundle: { type: 'string' },
-  m1: { type: 'boolean' }, m2: { type: 'boolean' } } });
+  m1: { type: 'boolean' }, m2: { type: 'boolean' }, m3: { type: 'boolean' } } });
 const integration = values.m2 || values.m1;
 assert.ok(values['desktop-exe'] && values.bundle, 'Usage: node test/run-m0.mjs --desktop-exe <path> --bundle <tgz>');
+assert.ok(!(values.m3 && integration), 'Choose either --m2 or --m3');
 const executable = resolve(values['desktop-exe']);
 const bundle = resolve(values.bundle);
 assert.ok(existsSync(executable) && existsSync(bundle), 'The DSH executable and bundle archive must exist');
@@ -29,6 +30,7 @@ Object.assign(env, {
   QI_DSH_M0_ROOT: root,
   PNPM_HOME: join(root, 'pnpm'),
 });
+if (values.m3) Object.assign(env, { QI_DSH_M3_STAGE: 'initial', QI_DSH_KNOWLEDGE_MEMORY: 'stub' });
 const cli = join(dirname(executable), 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js');
 const dshArgs = ['--expose-internals', cli];
 const profile = ['--profile', 'qi-m0'];
@@ -70,18 +72,19 @@ await execute(executable, [...dshArgs, ...profile, '--from-default-profile', 'we
 await execute(executable, [...dshArgs, 'plugin', ...profile, 'add', bundle,
   '--store-dir', '.pnpm-store', '--node-linker', 'hoisted', '--ignore-scripts', '--offline'], 'Install bundle');
 const patch = join(root, 'native.patch.yml');
+const fixture = values.m3 ? 'm3-host.mjs' : integration ? 'm1-host.mjs' : 'native-contract.mjs';
 await writeFile(patch, JSON.stringify([
   { id: 'agent-default-model', config: { provider: 'qi-m0-fixture', model: 'fixture' } },
   { id: 'session-title-llm', disabled: true },
   { id: 'session-query-sqlite', config: { path: ':memory:', openAt: 'first-search' } },
   { id: 'tools', config: { mode: 'native' } },
-  ...(integration ? [{ id: 'api-remotes', disabled: true }] : []),
+  ...(integration || values.m3 ? [{ id: 'api-remotes', disabled: true }] : []),
   { insert: [
     { id: 'qi-m0-timed-questions', name: '@deepseek-ai/dsh-agent-preset', config: {
       id: 'qi-m0-timed-questions',
       plugins: [{ id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user', config: { mode: 'timed' } }],
     } },
-    { id: 'qi-dsh-contract-fixture', name: join(pluginDir, 'test/fixtures', integration ? 'm1-host.mjs' : 'native-contract.mjs').replaceAll('\\', '/') },
+    { id: 'qi-dsh-contract-fixture', name: join(pluginDir, 'test/fixtures', fixture).replaceAll('\\', '/') },
   ] },
 ]));
 
@@ -124,6 +127,14 @@ async function ready() {
   return { origin, token: loadToken(tokenFile, { env }).token };
 }
 
+async function readM3(stage) {
+  const path = join(root, `m3-${stage}.json`);
+  await waitFor(() => existsSync(path), `M3 fixture did not finish ${stage}`, 90_000);
+  const result = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(result.failure, undefined, result.failure);
+  return result;
+}
+
 launch();
 try {
   const { token } = await ready();
@@ -147,7 +158,18 @@ try {
   const doctor = await execute(process.execPath, [join(pluginDir, 'bin/doctor.mjs'), '--origin', origin], 'Doctor');
   console.log(doctor.join('\n'));
   let report;
-  if (integration) {
+  if (values.m3) {
+    report = { initial: await readM3('initial') };
+    for (const stage of ['restart', 'unconfigured']) {
+      await stopHost();
+      env.QI_DSH_M3_STAGE = stage;
+      if (stage === 'unconfigured') delete env.QI_DSH_KNOWLEDGE_MEMORY;
+      launch();
+      await ready();
+      report[stage] = await readM3(stage);
+    }
+    await writeFile(join(root, 'm3-report.json'), `${JSON.stringify(report, null, 2)}\n`);
+  } else if (integration) {
     const { verifyM1 } = await import('./fixtures/m1-check.mjs');
     report = await verifyM1({ root, origin, token, async restart(whileStopped) {
       await stopHost();

@@ -10,6 +10,7 @@ import { ApiError, requireInput } from './lib/protocol.mjs';
 import { openStore } from './lib/store.mjs';
 import { createService } from './lib/service.mjs';
 import { observeQuestion } from './lib/followers.mjs';
+import { createKnowledgeMemoryClient, createKnowledgeMemoryTools } from './lib/knowledge-memory.mjs';
 
 export const name = metadata.name;
 export const inject = ['webServer'];
@@ -54,13 +55,19 @@ export function apply(ctx) {
   let tokenDigest;
   let service;
   let store;
+  let knowledgeTools;
   try {
     prepareStorage(paths);
     tokenDigest = digest(loadToken(paths.tokenFile, { create: true }).token);
     store = openStore(paths.dataDir);
+    knowledgeTools = createKnowledgeMemoryTools({ client: createKnowledgeMemoryClient(process.env.QI_DSH_KNOWLEDGE_MEMORY),
+      binding: store.binding, agents: () => ctx.get('agents'), warn: (message) => ctx.logger?.warn(message) });
     service = createService({ store, controller: () => ctx.get('sessionController'),
-      workspaceController: () => ctx.get('workspaceController'), allowCwd: process.env.QI_DSH_ALLOW_CWD === '1' });
+      workspaceController: () => ctx.get('workspaceController'), allowCwd: process.env.QI_DSH_ALLOW_CWD === '1',
+      onBindingChange: knowledgeTools?.reconcile });
   } catch {
+    knowledgeTools?.close();
+    knowledgeTools = undefined;
     store?.close();
     // An explicitly configured credential can still authenticate a diagnostic
     // request when storage cannot be initialized.
@@ -113,19 +120,28 @@ export function apply(ctx) {
   }
 
   ctx.effect(() => {
-    let unregister;
-    try {
-      unregister = ctx.webServer.register({ kind: 'prefix', path: basePath, auth: 'anonymous', handler });
-      const unobserve = service && ctx.on?.('user-questions/request', (request, next) =>
-        observeQuestion(request, next, service.observeQuestion), { global: true, prepend: true });
-      return () => {
-        try { unobserve?.(); }
-        finally {
-          try { unregister(); } finally { service?.close(); }
+    const cleanups = [];
+    function dispose() {
+      try {
+        knowledgeTools?.close();
+        while (cleanups.length) {
+          try { cleanups.pop()?.(); }
+          catch { ctx.logger?.warn('小七 DSH 插件的宿主监听撤销失败。'); }
         }
-      };
+      } finally { service?.close(); }
+    }
+    try {
+      cleanups.push(ctx.webServer.register({ kind: 'prefix', path: basePath, auth: 'anonymous', handler }));
+      if (service) cleanups.push(ctx.on?.('user-questions/request', (request, next) =>
+        observeQuestion(request, next, service.observeQuestion), { global: true, prepend: true }));
+      if (knowledgeTools) {
+        cleanups.push(ctx.on('agent/created', knowledgeTools.agentCreated, { global: true }));
+        cleanups.push(ctx.on('agent/disposed', knowledgeTools.agentDisposed, { global: true }));
+        knowledgeTools.reconcile();
+      }
+      return dispose;
     } catch (error) {
-      try { unregister?.(); } finally { service?.close(); }
+      dispose();
       throw error;
     }
   });

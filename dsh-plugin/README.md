@@ -2,6 +2,8 @@
 
 M2 bundle 在 DSH 宿主的 WebServer 提供工作区、会话创建与绑定、任务提交与状态、引导与排队取消、交接摘要及 L1 汇报。`/health` 检查宿主和存储，`/sync` 与 SSE 使用 `event_cursor` 对账。 [网关—DSH 插件接口 V1.0.2](../docs/protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md) · [M2 交付与验证](../docs/dsh-plugin/11-m2-host-validation.md)
 
+M3 替身模式在 DSH 宿主进程启动前设置 `QI_DSH_KNOWLEDGE_MEMORY=stub`。启用后，当前绑定的会话及其直接子代理可调用 `qi_knowledge_search` 和 `qi_memory_search`。两者接收 `query`，只返回固定演示文本。默认不注册这两个工具。工具名和参数仅供本轮替身验证，真实服务接口由 Q11 确定。 [M3 验证](../docs/dsh-plugin/13-m3-stub-validation.md)
+
 ## 安装与自检
 
 在 DSH 插件管理器中使用 `install_bundle`，目标为本目录的绝对路径。本 bundle 无运行时 npm 依赖。让 DSH WebServer 监听 `127.0.0.1` 或 `::1`，并在启动或重新加载后执行自检。
@@ -51,6 +53,12 @@ M2 复测使用真实 DSH 宿主和仓库里的网关 HTTP/SSE 实现，同时�
 npm --prefix local-gateway install --no-package-lock
 npm --prefix local-gateway run build
 node dsh-plugin/test/run-m0.mjs --m2 --desktop-exe 'D:/dsh/DeepSeek Harness.exe' --bundle dsh-plugin/.m0-work/qi-dsh-plugin-0.1.0.tgz
+```
+
+M3 复测使用同一个 bundle。脚本自行配置固定替身，验证绑定、子代理隔离、Agent 释放重建、插件热重载、宿主重启以及在保留绑定的情况下关闭替身后的行为。无需网关构建、真实凭证或外部模型服务。
+
+```powershell
+node dsh-plugin/test/run-m0.mjs --m3 --desktop-exe 'D:/dsh/DeepSeek Harness.exe' --bundle dsh-plugin/.m0-work/qi-dsh-plugin-0.1.0.tgz
 ```
 
 测试使用 `dsh plugin add` 安装本地打包文件。Windows 环境限制目录符号链接时，可用同样的归档安装方式替代目录链接。
