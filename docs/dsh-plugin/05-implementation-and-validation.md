@@ -16,6 +16,8 @@
 
 ### M1 最小可联调集（解除 009 的阻塞）
 
+**状态：M1 服务端已实现，并在本机真实 DSH 宿主与网关 HTTP/SSE 客户端完成验证。** [M1 验收记录](08-m1-host-validation.md)
+
 前置的宿主适配设计与 N8 原生核对已完成。M1 实现后需验证待处理输入映射到 `pending_input`、`waiting_user`、L2 以及 SSE 的行为。 [宿主适配设计](04-module-design.md#0-dsh-宿主适配层) · [N8 实测](07-n8-pending-input-validation.md)
 
 | 内容 | 模块 |
@@ -47,14 +49,15 @@
 
 | `capabilities` 字段 | M1 | M2 | M3 |
 |---|---|---|---|
-| `sessions.list` / `search` / `bind` | true | true | true |
+| `sessions.list` / `bind` | true | true | true |
+| `sessions.search` | 取决于宿主全文索引是否启用 | 同 M1 | 同 M1 |
 | `sessions.create` | false | true | true |
 | `sessions.handover_summary` | false | true | true |
 | `tasks.submit` / `status` | true | true | true |
 | `tasks.guidance` | false | true | true |
 | `tasks.exact_cancel` | false | false（0.2.1-rc.3 不开放运行中取消） | 同 M2 |
 | `events.sse` / `replay` | true | true | true |
-| `events.levels` | 取决于 Q8 | 取决于 Q8 | 取决于 Q8 |
+| `events.levels` | false，目前交付 L2 与必报终态 | 取决于 Q8 | 取决于 Q8 |
 | `reporting_mode` | true | true | true |
 
 ## 2. 测试计划
@@ -116,7 +119,7 @@
 | Q7 | 待处理输入来源、恢复与读取开销已在 0.2.1-rc.3 核对；M1 采用事件触发的读路径（N8） | 已实测，业务实现待验 | 插件 |
 | Q8 | 已确认（2026-12-06）：默认 `brief`，重启后保留上次设置，写入契约待网关确认（[变更说明 C3](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md#4-c3-汇报模式默认值与重启恢复)）。L1 判定先采用结构信号（方案 A），与额外模型（方案 C）的结合待定。仍待决：计入 L1 的具体信号、“高/一般”分档与阈值；没有 L1 时 `events.levels` 的含义 | 产品 + 技术，AGENTS.md 规定不自行冻结 | 项目负责人 |
 | Q9 | 交接摘要的生成方式（A/B/C） | 技术选型 | 项目负责人 |
-| Q10 | 存储引擎与位置 | 技术选型 | 插件 |
+| Q10 | M1 采用 Node 内置 SQLite，存储于插件数据目录的 `state.sqlite` | M1 实现已验证 | 插件 |
 | Q11 | 知识/记忆工具的注册机制（N10）与数据服务接口 | 跨模块接口 | 插件 + 知识记忆模块 |
 | Q12 | 提交给 DSH 的内容是否加“小七语音”来源标记，以及标记形式 | 产品 | 项目负责人 |
 | Q13 | 会话列表是否过滤子代理的子会话 | 产品 | 插件 + 网关 |

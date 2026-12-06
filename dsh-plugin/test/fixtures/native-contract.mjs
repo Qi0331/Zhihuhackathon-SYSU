@@ -58,7 +58,7 @@ async function watch(api, address, request = {}) {
   };
 }
 
-function adapter(script) {
+export function adapter(script) {
   const info = { provider, id: model, name: model };
   return {
     providerInfo: () => ({ id: provider, name: provider }),
@@ -70,14 +70,14 @@ function adapter(script) {
   };
 }
 
-function* textResponse(reason = 'stop') {
+export function* textResponse(reason = 'stop') {
   yield { type: 'block-start', index: 0, blockType: 'text' };
   yield { type: 'text-delta', index: 0, text: 'fixture response' };
   yield { type: 'block-end', index: 0, block: { type: 'text', text: 'fixture response' } };
   yield { type: 'finish', reason: { kind: reason } };
 }
 
-function* toolResponse(calls) {
+export function* toolResponse(calls) {
   for (const [index, { id, name, arguments: args }] of calls.entries()) {
     yield { type: 'block-start', index, blockType: 'tool-call' };
     yield { type: 'tool-call-delta', index, id, name, argumentsDelta: args };

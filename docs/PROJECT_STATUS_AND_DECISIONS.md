@@ -1,6 +1,6 @@
 # 小七项目现阶段总览与决策记录
 
-> 更新日期：2026-12-06｜产品架构 V1.1、网关—DSH 插件接口 V1.0 设计已确认。网关 005–008 与桌面宿主已合入 main。插件 M0 已在本机 DSH 验证，009 真实工作流联调待 M1。
+> 更新日期：2026-12-06｜产品架构 V1.1、网关—DSH 插件接口 V1.0 设计已确认。网关 005–008 与桌面宿主已合入 main。插件 M1 已通过本机真实 DSH 宿主与网关 HTTP/SSE 验证，009 的实际语音与设备验收待执行。
 > 当前架构以 [全国赛产品架构 V1.1](PRODUCT_ARCHITECTURE_V1.1.md) 为唯一依据。本文件为状态与决策索引，不重复冻结实现规格。
 
 桌面网关集成分支已补齐启动、切换后自动交接、离线待播与桌面采播。009 待执行，[联调说明](../local-gateway/EVENING_TEST.md)。
@@ -11,7 +11,7 @@
 
 ## 2026-12-06 小七 DSH 插件 M0
 
-- 插件 bundle 已在 DSH 0.2.1-rc.3 的隔离 Web profile 安装，验证 `/health`、本机来源限制、Bearer Token 和 `doctor`。009 工作流联调仍依赖 M1 业务接口及 SSE。 [插件工程](../dsh-plugin/README.md)
+- M0 bundle 已在 DSH 0.2.1-rc.3 的隔离 Web profile 验证 `/health`、本机来源限制、Bearer Token 和 `doctor`。 [M0 记录](dsh-plugin/06-m0-host-validation.md)
 - N1–N5、N9、N11 已核对。本机版本使用 `projections` 和 `page` 等原生方法。首步被拒绝时可能没有可归属的用户消息，任务需按证据处理。运行中取消仍仅有会话级操作。 [原生接口结果](dsh-plugin/06-m0-host-validation.md)
 - 总体设计、上游复用分析、任务状态机和阶段安排继续作为业务实现设计依据。 [DSH 插件设计文档](dsh-plugin/README.md)
 - 设计中发现的契约待补充项（`/sync` 游标字段名、引导响应结构、`NO_BOUND_SESSION` 未列入错误码表、`queue` 方式引导的结束语义、是否对网关开放会话活动状态）列于[待决问题](dsh-plugin/05-implementation-and-validation.md#5-待决问题)，须按接口变更流程确认，当前未修改契约。
@@ -19,7 +19,11 @@
 
 ### M1 前置核对
 
-在 DSH 0.2.1-rc.3 隔离宿主完成 N8。审批可从有序事件恢复，默认阻塞式提问需要现场观测，定时提问可从宿主投影恢复仍待补答的状态。04 已补齐宿主适配、状态证据和恢复规则。M1 的业务映射与 009 联调仍待实施。 [宿主适配设计](dsh-plugin/04-module-design.md#0-dsh-宿主适配层) · [N8 验证记录](dsh-plugin/07-n8-pending-input-validation.md)
+在 DSH 0.2.1-rc.3 隔离宿主完成 N8。审批可从有序事件恢复，默认阻塞式提问需要现场观测，定时提问可从宿主投影恢复仍待补答的状态。04 已补齐宿主适配、状态证据和恢复规则。 [宿主适配设计](dsh-plugin/04-module-design.md#0-dsh-宿主适配层) · [N8 验证记录](dsh-plugin/07-n8-pending-input-validation.md)
+
+### M1 本机验收
+
+会话查询与绑定、原生任务提交、任务与待处理输入状态、汇报模式及 SSE 已实现，并通过真实 DSH 宿主与网关测试。会话切换期间旧任务可持续执行，事件按原归属保存。SQLite 事务和两类提交中断恢复已核对。 [M1 验收记录](dsh-plugin/08-m1-host-validation.md)
 
 - 运行中取消：DSH 只有会话级取消，可能误伤用户手动任务，0.2.1-rc.3 上不开放，只移除排队任务（2026-12-06 确认）。契约 14.3 中“精准取消已确认归属的活动任务”一项因此无法在该版本通过。
 - 默认阻塞式提问只能通过 `user-questions/request` 透传观测发现，这是插件唯一挂载的链式钩子，约束见 [04 §8.3](dsh-plugin/04-module-design.md#83-待处理输入与队列更新)。接管时若发现未答复的提问调用，只作为弱信号写进交接摘要，不主动播报。

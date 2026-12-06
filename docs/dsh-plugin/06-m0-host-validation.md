@@ -18,4 +18,4 @@
 - 保持运行中精准取消关闭。`cancel` 以会话为目标，宿主接口无法要求只取消特定轮次。对排队提交，可按核实过的队列项进行移除。 [精准取消设计](04-module-design.md#7-精准取消)
 - 0.2.1-rc.3 的 `search` 在默认 Web profile 中受 `openAt: never` 限制，正式部署的索引设置待 M1 验证。审批和提问的原生恢复行为已在 M1 前补查。 [N8 待处理输入验证](07-n8-pending-input-validation.md)
 
-M0 bundle 已在隔离 profile 安装并通过 `doctor`。网关 009 的真实工作流验收仍依赖 M1 的业务接口。 [阶段安排](05-implementation-and-validation.md)
+M0 bundle 已在隔离 profile 安装并通过 `doctor`。业务接口与网关的后续联调见 [M1 验收记录](08-m1-host-validation.md)。

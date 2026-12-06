@@ -3,78 +3,128 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import metadata from './package.json' with { type: 'json' };
 import {
-  basePath, controllerMethods, environmentPaths, healthPath, isLoopback,
+  basePath, environmentPaths, healthPath, isLoopback,
   loadToken, loopbackOrigin, prepareStorage, storageAccessible,
 } from './lib/environment.mjs';
+import { ApiError, requireInput } from './lib/protocol.mjs';
+import { openStore } from './lib/store.mjs';
+import { createService } from './lib/service.mjs';
+import { observeQuestion } from './lib/followers.mjs';
 
 export const name = metadata.name;
 export const inject = ['webServer'];
 
 const forwarded = ['forwarded', 'x-forwarded-for', 'x-real-ip'];
 const digest = (value) => createHash('sha256').update(value).digest();
+const bodyRoutes = new Set(['PUT /binding', 'POST /binding/unbind', 'POST /tasks', 'PUT /reporting-mode']);
+
+function requestRoute(raw) {
+  requireInput(typeof raw === 'string' && (raw === basePath || raw.startsWith(`${basePath}/`)));
+  const url = new URL(raw, 'http://127.0.0.1');
+  requireInput(url.pathname.startsWith(`${basePath}/`));
+  const relative = url.pathname.slice(basePath.length);
+  const match = /^\/(sessions|tasks)\/([^/]+)(\/(?:handover-summary|guidance|cancel))?$/.exec(relative);
+  if (!match) return { path: relative, query: url.searchParams };
+  let id;
+  try { id = decodeURIComponent(match[2]); } catch { throw new ApiError('INVALID_ARGUMENT'); }
+  requireInput(id.length > 0);
+  return { path: `/${match[1]}/:id${match[3] ?? ''}`, query: url.searchParams,
+    ...(match[1] === 'sessions' ? { sessionId: id } : { taskId: id }) };
+}
+
+async function jsonBody(req) {
+  const maxBytes = 64 * 1024;
+  requireInput(typeof req.headers['content-type'] === 'string' &&
+    req.headers['content-type'].split(';')[0].trim().toLowerCase() === 'application/json');
+  requireInput(Number(req.headers['content-length'] ?? 0) <= maxBytes);
+  const chunks = [];
+  let size = 0;
+  for await (const part of req.iterator({ destroyOnReturn: false })) {
+    size += part.length;
+    requireInput(size <= maxBytes);
+    chunks.push(part);
+  }
+  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); }
+  catch { throw new ApiError('INVALID_ARGUMENT'); }
+}
 
 export function apply(ctx) {
   const paths = environmentPaths();
   let tokenDigest;
-  let storageReady = false;
+  let service;
+  let store;
   try {
     prepareStorage(paths);
-    storageReady = true;
     tokenDigest = digest(loadToken(paths.tokenFile, { create: true }).token);
+    store = openStore(paths.dataDir);
+    service = createService({ store, controller: () => ctx.get('sessionController'), cursorField: process.env.QI_SYNC_CURSOR_FIELD });
   } catch {
+    store?.close();
     // An explicitly configured credential can still authenticate a diagnostic
     // request when storage cannot be initialized.
     try { tokenDigest = digest(loadToken(paths.tokenFile).token); } catch { /* fail closed */ }
     ctx.logger?.warn('小七 DSH 插件配置不可用，请运行 doctor 检查。');
   }
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'prefix',
-    path: basePath,
-    auth: 'anonymous',
-    async handler(req, res) {
-      const incomingId = req.headers['x-request-id'];
-      const requestId = typeof incomingId === 'string' && /^[ -~]{1,128}$/.test(incomingId)
-        ? incomingId : randomUUID();
-      function send(status, body) {
-        res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ request_id: requestId, ...body }));
+  async function handler(req, res) {
+    const incomingId = req.headers['x-request-id'];
+    const requestId = typeof incomingId === 'string' && /^[ -~]{1,128}$/.test(incomingId) ? incomingId : randomUUID();
+    function send(status, body) {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ request_id: requestId, ...body }));
+    }
+    try {
+      if (!loopbackOrigin(ctx.webServer.getOrigin()) || !isLoopback(req.socket.remoteAddress) ||
+          forwarded.some((name) => Object.hasOwn(req.headers, name))) {
+        throw new ApiError('LOCAL_ONLY');
       }
-      function fail(status, code, message, retryable = false) {
-        send(status, { error: { code, message, retryable } });
-      }
-
-      try {
-        if (!loopbackOrigin(ctx.webServer.getOrigin()) || !isLoopback(req.socket.remoteAddress) ||
-            forwarded.some((name) => Object.hasOwn(req.headers, name))) {
-          return fail(403, 'LOCAL_ONLY', '小七接口仅接受本机直连请求');
-        }
-        const header = req.headers.authorization;
-        const token = typeof header === 'string' && /^Bearer ([A-Za-z0-9._~+/-]+=*)$/i.exec(header)?.[1];
-        if (!token || !tokenDigest || !timingSafeEqual(digest(token), tokenDigest)) {
-          return fail(401, 'AUTH_REQUIRED', '小七接口需要有效的本机 Token');
-        }
-        if (req.method !== 'GET' || req.url?.split('?', 1)[0] !== healthPath) {
-          return fail(400, 'INVALID_ARGUMENT', '当前插件仅提供 GET /health');
-        }
-
+      const header = req.headers.authorization;
+      const token = typeof header === 'string' && /^Bearer ([A-Za-z0-9._~+/-]+=*)$/i.exec(header)?.[1];
+      if (!token || !tokenDigest || !timingSafeEqual(digest(token), tokenDigest)) throw new ApiError('AUTH_REQUIRED');
+      if (req.method === 'GET' && req.url?.split('?', 1)[0] === healthPath) {
         let status = 'unavailable';
         try {
           storageAccessible(paths.dataDir);
-          // The health route must still mount while Session Controller is inactive.
-          const controller = ctx.get('sessionController');
-          if (storageReady && controllerMethods.every((method) => typeof controller?.[method] === 'function')) {
-            const sessions = await controller.list({}, AbortSignal.timeout(2000));
-            if (Array.isArray(sessions?.items)) status = 'ok';
-          }
-        } catch {
-          // Keep the health response available for authenticated diagnostics.
-        }
+          if (service) status = await service.status();
+        } catch { /* keep diagnostics available */ }
         send(200, { data: { status, plugin_version: metadata.version, api_version: '1.0' } });
-      } catch {
-        if (!res.headersSent) fail(500, 'INTERNAL_ERROR', '小七插件健康检查失败', true);
-        else res.destroy();
+        return;
       }
-    },
-  }));
+      if (!service) throw new ApiError('DSH_UNAVAILABLE');
+      const route = requestRoute(req.url);
+      if (req.method === 'GET' && route.path === '/events') {
+        service.streams.open(res, req.headers['last-event-id']);
+        return;
+      }
+      const body = bodyRoutes.has(`${req.method} ${route.path}`) ? await jsonBody(req) : undefined;
+      const data = await service.route({ ...route, method: req.method, body, key: req.headers['idempotency-key'] });
+      send(200, { data });
+    } catch (error) {
+      if (res.headersSent || res.destroyed) { res.destroy(); return; }
+      if (req.readable && !req.readableEnded) {
+        res.setHeader('Connection', 'close');
+        req.resume();
+      }
+      const fault = error instanceof ApiError ? error : new ApiError('INTERNAL_ERROR');
+      send(fault.status, { error: fault.detail });
+    }
+  }
+
+  ctx.effect(() => {
+    let unregister;
+    try {
+      unregister = ctx.webServer.register({ kind: 'prefix', path: basePath, auth: 'anonymous', handler });
+      const unobserve = service && ctx.on?.('user-questions/request', (request, next) =>
+        observeQuestion(request, next, service.observeQuestion), { global: true, prepend: true });
+      return () => {
+        try { unobserve?.(); }
+        finally {
+          try { unregister(); } finally { service?.close(); }
+        }
+      };
+    } catch (error) {
+      try { unregister?.(); } finally { service?.close(); }
+      throw error;
+    }
+  });
 }

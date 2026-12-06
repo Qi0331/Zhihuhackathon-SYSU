@@ -10,11 +10,14 @@ const auth = { authorization: 'Bearer unit-test-token' };
 
 async function mount(t, options = {}) {
   const work = await mkdtemp(join(tmpdir(), 'qi-dsh-plugin-unit-'));
-  t.after(() => rm(work, { recursive: true, force: true }));
   const env = { QI_DSH_DATA_DIR: process.env.QI_DSH_DATA_DIR, QI_DSH_API_TOKEN: process.env.QI_DSH_API_TOKEN };
   let route;
   let unregistered = false;
   let cleanup;
+  t.after(async () => {
+    if (!unregistered) cleanup?.();
+    await rm(work, { recursive: true, force: true });
+  });
   const controller = Object.fromEntries(controllerMethods.map((method) => [method, () => assert.fail('unexpected call')]));
   controller.list = (request, signal) => {
     assert.deepEqual(request, {});
@@ -65,7 +68,7 @@ test('registers a reversible anonymous prefix and reports valid V1.0 health', as
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, { request_id: 'requested-id', data: { status: 'ok', api_version: '1.0', plugin_version: '0.1.0' } });
   assert.equal((await host.request({ method: 'POST' })).body.error.code, 'INVALID_ARGUMENT');
-  assert.equal((await host.request({ url: `${basePath}/capabilities` })).status, 400);
+  assert.equal((await host.request({ url: `${basePath}/capabilities` })).body.data.sessions.create, false);
   assert.match((await host.request({ headers: { ...auth, 'x-request-id': 'x'.repeat(129) } })).body.request_id, /^[a-f0-9-]{36}$/);
   host.unmount();
 });

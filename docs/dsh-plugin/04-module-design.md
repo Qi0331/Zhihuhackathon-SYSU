@@ -107,7 +107,7 @@
 | 契约字段 | 来源 |
 |---|---|
 | `session_id` | `sessionId` |
-| `title` | 投影中的标题值（键名待核对，N6）；取不到就省略 |
+| `title` | 0.2.1-rc.3 实测来自列表项的 `projections.values.title`；取不到省略 |
 | `updated_at` | `updatedAt`（毫秒）转为 ISO 8601 UTC |
 | `running`、`agent_available`、`blank` | 同名字段 |
 | `is_bound` | 与绑定服务比对 |
@@ -215,7 +215,7 @@ stateDiagram-v2
 | `queued` | 有效队列视图存在 `rpcId === request_id` 的项；记下 `queue_item_id` | `task.queued` |
 | `running` | `turn/start` 后出现 `source.rpcId === request_id` 的 `user/message`，以当时打开的轮次为归属。队列项消失或 `agent/inbox/spliced` 移除本身不能证明提交进入模型步骤 | `task.started` |
 | `waiting_user` | 已归属的独占轮次正被经验证的前台审批或提问阻塞。混合轮次或缺少任务归属时，只报会话级等待（`task_id = null`）；仍可补答的 `continued` 提问按 §8.3 处理 | `task.needs_user`（L2） |
-| `completed` | 归属轮次的 `turn/end.reason.kind === 'completed'`；`result_summary` 取该轮最后一条 `assistant/message` 的文本（参考上游 `extractReply`） | `task.completed` |
+| `completed` | 归属轮次的 `turn/end.reason.kind === 'completed'`。M1 的 `result_summary` 陈述已完成这一事实，并引导用户在 DSH 查看结果 | `task.completed` |
 | `failed` | 已证明归属的轮次以 `error` 或 `blocked` 结束。`max-tokens` 表示输出触及上限，候选按有明确原因的失败处理 | `task.failed` |
 | `cancelled` | 归属轮次的 `turn/end.reason.kind === 'aborted'`，或排队项已移除，见 §7。不是小七发起的中止（例如用户在 DSH 界面点了停止）同样记为 `cancelled`，摘要中说明不是小七发起的 | `task.cancelled` |
 | `unknown` | 跟随缺口无法补齐、会话已被释放、历史需要迁移，或提交已离开队列、轮次在首步前被拒绝且缺少带该请求 ID 的 `user/message`。此时保留任务关联证据待复核 | `session.state_changed`（`task_id = null`） |
@@ -423,7 +423,7 @@ POST `/tasks/{task_id}/cancel`。
 
 1. 鉴权同 §1.2。
 2. 响应头：`Content-Type: text/event-stream`、`Cache-Control: no-cache`、`Connection: keep-alive`。
-3. **先订阅后重放**：先登记实时订阅并暂存新事件，再读取需要重放的区间，最后按序号去重拼接，保证没有缺口。
+3. 连接登记后按游标分批读取已提交的日志。回放期间的新事件仍追加到同一日志，写端继续按游标读取，无需为每个连接另保留一份事件队列。
 4. 没有 `Last-Event-ID`：不重放，只推送实时事件。按网关的实现，它会先调 `/sync`，再带着快照中的游标连接。
 5. `Last-Event-ID` 在可恢复范围内：从它之后开始重放。`Last-Event-ID` 为日志起点游标 `evt-000000000000`（`/sync` 在日志为空时返回，见 §15）时，从第一条事件开始推送；如果最早的事件已被清理，按第 6 条处理。
 6. `Last-Event-ID` 不认识或早于最早可恢复的事件：发送一条 `stream.resync_required` 后关闭连接。这条事件同样带 `id`，且与 `data.event_id` 一致（网关解析要求），使用不进日志的临时 ID，例如 `resync-<时间戳>`。
@@ -437,8 +437,8 @@ POST `/tasks/{task_id}/cancel`。
 
     ```
 
-9. **背压**：写缓冲超过上限（候选 1 MiB）时关闭连接，由网关用 `Last-Event-ID` 重连。
-10. **并发连接数**上限候选为 4（Q17）。插件卸载时关闭全部连接。
+9. **背压**：M1 等待套接字恢复可写，超过 15 秒或写缓冲超过 1 MiB 时关闭连接，由网关用 `Last-Event-ID` 重连。
+10. **并发连接数**在 M1 实现中默认上限 4（Q17 待联合验证）。插件卸载时关闭全部连接。
 
 SSE 断开不影响 DSH 任务继续执行（契约 7.1）。
 

@@ -166,7 +166,7 @@ dsh-moss-live 0.1.5 声明的注入列表为 `webServer`、`sessionController`�
 | N3 | 已核对轮次关键事件、五种结束原因及首步 `blocked` 的归属限制 |
 | N4 | 已验证每轮一条排队提交、同一步的插入消息可逐条取得 `rpcId` |
 | N5 | 已验证 0.2.1-rc.3 以 `follow` 开局快照和 `page` 分页补齐 |
-| N6 | 标题所在的投影键名 |
+| N6 | 0.2.1-rc.3 已核对，列表项的 `projections.values.title` 返回会话标题 |
 | N7 | `workspaceController` 中列出和校验工作区的方法 |
 | N8 | 已验证 0.2.1-rc.3 的审批、阻塞式及定时提问刷新与重连表现；该版本无 `state()`，已对实际可用的 `projections/list` 采样。 [验证记录](07-n8-pending-input-validation.md) |
 | N9 | 已验证测试 profile 中独立 Token 可通过 `anonymous` 路由，无需 DSH Peer |

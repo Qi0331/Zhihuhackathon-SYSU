@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { environmentPaths, healthPath, loadToken, loopbackOrigin } from '../lib/environment.mjs';
 
-const { values } = parseArgs({ options: { 'desktop-exe': { type: 'string' }, bundle: { type: 'string' } } });
+const { values } = parseArgs({ options: { 'desktop-exe': { type: 'string' }, bundle: { type: 'string' }, m1: { type: 'boolean' } } });
 assert.ok(values['desktop-exe'] && values.bundle, 'Usage: node test/run-m0.mjs --desktop-exe <path> --bundle <tgz>');
 const executable = resolve(values['desktop-exe']);
 const bundle = resolve(values.bundle);
@@ -73,22 +73,37 @@ await writeFile(patch, JSON.stringify([
   { id: 'session-title-llm', disabled: true },
   { id: 'session-query-sqlite', config: { path: ':memory:', openAt: 'first-search' } },
   { id: 'tools', config: { mode: 'native' } },
+  ...(values.m1 ? [{ id: 'api-remotes', disabled: true }] : []),
   { insert: [
     { id: 'qi-m0-timed-questions', name: '@deepseek-ai/dsh-agent-preset', config: {
       id: 'qi-m0-timed-questions',
       plugins: [{ id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user', config: { mode: 'timed' } }],
     } },
-    { id: 'qi-dsh-m0-native-contract', name: join(pluginDir, 'test/fixtures/native-contract.mjs').replaceAll('\\', '/') },
+    { id: 'qi-dsh-contract-fixture', name: join(pluginDir, 'test/fixtures', values.m1 ? 'm1-host.mjs' : 'native-contract.mjs').replaceAll('\\', '/') },
   ] },
 ]));
 
 let origin;
-const host = start(executable, [...dshArgs, ...profile, '--patch', patch, '--host', '127.0.0.1', '--port', '0', '--no-open'], (line) => {
-  const url = /dsh web: (https?:\/\/[^/?\s]+)/.exec(line)?.[1];
-  if (url) origin = loopbackOrigin(url);
-});
-let ended = false;
-void host.closed.then(() => { ended = true; });
+let host;
+let ended;
+let launchNumber = 0;
+
+function launch() {
+  origin = undefined;
+  ended = false;
+  launchNumber++;
+  host = start(executable, [...dshArgs, ...profile, '--patch', patch, '--host', '127.0.0.1', '--port', '0', '--no-open'], (line) => {
+    const url = /dsh web: (https?:\/\/[^/?\s]+)/.exec(line)?.[1];
+    if (url) origin = loopbackOrigin(url);
+  });
+  void host.closed.then(() => { ended = true; });
+}
+
+async function stopHost() {
+  if (!ended) host.child.kill();
+  await host.closed;
+  await writeFile(join(root, `host-${launchNumber}.log`), `${host.lines.join('\n')}\n`);
+}
 
 async function waitFor(check, description, timeout = 30000) {
   const expires = Date.now() + timeout;
@@ -100,11 +115,16 @@ async function waitFor(check, description, timeout = 30000) {
   assert.fail(`${description}\n${host.lines.slice(-20).join('\n')}`);
 }
 
-try {
+async function ready() {
   await waitFor(() => origin, 'DSH did not advertise its loopback address');
   const { tokenFile } = environmentPaths(env);
   await waitFor(() => existsSync(tokenFile), 'Bundle did not create a token file');
-  const { token } = loadToken(tokenFile, { env });
+  return { origin, token: loadToken(tokenFile, { env }).token };
+}
+
+launch();
+try {
+  const { token } = await ready();
   const url = `${origin}${healthPath}`;
   const auth = { Authorization: `Bearer ${token}` };
   for (const [headers, status, errorCode] of [
@@ -124,16 +144,26 @@ try {
   }
   const doctor = await execute(process.execPath, [join(pluginDir, 'bin/doctor.mjs'), '--origin', origin], 'Doctor');
   console.log(doctor.join('\n'));
-  const reportFile = join(root, 'native-contract.json');
-  await waitFor(() => existsSync(reportFile), 'DSH did not finish the native assertions', 65000);
-  const report = JSON.parse(await readFile(reportFile, 'utf8'));
-  assert.equal(report.failure, undefined);
-  for (const id of ['N1', 'N2', 'N3', 'N4', 'N5', 'N8', 'N11']) assert.ok(report[id], id);
-  report.N9 = { anonymousWithoutPeer: true, tokenRequired: true, forwardedRejected: true };
+  let report;
+  if (values.m1) {
+    const { verifyM1 } = await import('./fixtures/m1-check.mjs');
+    report = await verifyM1({ root, origin, token, async restart(whileStopped) {
+      await stopHost();
+      await whileStopped?.();
+      launch();
+      return ready();
+    } });
+    await writeFile(join(root, 'm1-report.json'), `${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    const reportFile = join(root, 'native-contract.json');
+    await waitFor(() => existsSync(reportFile), 'DSH did not finish the native assertions', 65000);
+    report = JSON.parse(await readFile(reportFile, 'utf8'));
+    assert.equal(report.failure, undefined);
+    for (const id of ['N1', 'N2', 'N3', 'N4', 'N5', 'N8', 'N11']) assert.ok(report[id], id);
+    report.N9 = { anonymousWithoutPeer: true, tokenRequired: true, forwardedRejected: true };
+  }
   console.log(JSON.stringify(report, null, 2));
 } finally {
-  if (!ended) host.child.kill();
-  await host.closed;
-  await writeFile(join(root, 'host.log'), `${host.lines.join('\n')}\n`);
-  console.log(`M0 test directory: ${root}`);
+  await stopHost();
+  console.log(`DSH test directory: ${root}`);
 }
