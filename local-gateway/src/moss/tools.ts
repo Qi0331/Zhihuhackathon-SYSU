@@ -21,6 +21,8 @@ export type MossToolDefinition = {
 export type ToolCallContext = {
   callId: string; responseId?: string; itemId?: string; taskId?: string;
   revision?: number; argumentsSha256?: string; signal: AbortSignal;
+  // Trusted host evidence captured synchronously when the tool event arrives.
+  inputEvidence?: unknown;
 };
 export type ToolHandler = (args: Record<string, unknown>, context: ToolCallContext) => unknown | Promise<unknown>;
 export type ToolRuntimeError = { callId?: string; code: string };
@@ -28,6 +30,7 @@ export type ToolRuntimeOptions = {
   executionTimeoutMs?: number; acknowledgementTimeoutMs?: number;
   maxConcurrentCalls?: number; maxRememberedCalls?: number; maxOutputChars?: number;
   onError?: (error: ToolRuntimeError) => void;
+  inputEvidence?: () => unknown;
 };
 export type ToolTransport = {
   sendToolOutput: (callId: string, output: string) => void;
@@ -138,7 +141,7 @@ export class MossToolRuntime {
   private flushQueued = false;
   private running = 0;
   private closed = false;
-  private limits: Required<Omit<ToolRuntimeOptions, 'onError'>>;
+  private limits: Required<Omit<ToolRuntimeOptions, 'onError' | 'inputEvidence'>>;
   constructor(private snapshot: Snapshot, private transport: ToolTransport, private options: ToolRuntimeOptions = {}) {
     this.limits = {
       executionTimeoutMs: options.executionTimeoutMs ?? 30000,
@@ -155,7 +158,7 @@ export class MossToolRuntime {
       if (event.action === 'response.function_call_arguments.done') this.call(event.data ?? {});
       else if (event.action === 'response.done') {
         const response = event.data?.response;
-        if (isObj(response) && Array.isArray(response.output)) for (const item of response.output) if (isObj(item) && item.type === 'function_call') this.call(item);
+        if (isObj(response) && Array.isArray(response.output)) for (const item of response.output) if (isObj(item) && item.type === 'function_call') this.call({ ...item, response_id: response.id });
       } else if (event.action === 'conversation.item.created') this.ack(event.data ?? {});
       else if (event.action === 'response.function_call.cancel_requested') this.cancel(event.data ?? {});
     } catch { this.report({ code: 'TOOL_RUNTIME_EVENT_ERROR' }); }
@@ -179,8 +182,11 @@ export class MossToolRuntime {
       valueCheck(tool.definition.parameters ?? { type: 'object' }, parsed);
       args = parsed;
     } catch { this.output(call, errorOutput('INVALID_ARGUMENTS', 'Tool arguments are invalid or do not match the registered schema.')); return; }
+    let inputEvidence: unknown;
+    try { inputEvidence = this.options.inputEvidence?.(); }
+    catch { this.output(call, errorOutput('INPUT_EVIDENCE_UNAVAILABLE', 'Trusted voice input is unavailable.')); return; }
     this.running++; call.counted = true;
-    void this.execute(call, tool, args, data).finally(() => this.release(call));
+    void this.execute(call, tool, args, data, inputEvidence).finally(() => this.release(call));
   }
   private prune(): void {
     if (this.calls.size < this.limits.maxRememberedCalls) return;
@@ -192,7 +198,7 @@ export class MossToolRuntime {
     }
   }
   private release(call: Call): void { if (call.counted) { call.counted = false; this.running--; } }
-  private async execute(call: Call, tool: Entry, args: Record<string, unknown>, data: Fields): Promise<void> {
+  private async execute(call: Call, tool: Entry, args: Record<string, unknown>, data: Fields, inputEvidence: unknown): Promise<void> {
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let abortListener: (() => void) | undefined;
@@ -200,6 +206,7 @@ export class MossToolRuntime {
     const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { timedOut = true; call.controller.abort(); reject(new Error('timeout')); }, this.limits.executionTimeoutMs); });
     try {
       const ctx: ToolCallContext = { callId: call.id,
+        inputEvidence,
         ...(typeof data.response_id === 'string' ? { responseId: data.response_id } : {}),
         ...(typeof data.item_id === 'string' ? { itemId: data.item_id } : {}),
         ...(typeof data.task_id === 'string' ? { taskId: data.task_id } : {}),

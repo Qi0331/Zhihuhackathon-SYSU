@@ -30,3 +30,22 @@ export const summary = (v: unknown) => record(v) && id(v.session_id) && id(v.gen
   typeof v.goal === 'string' && [v.completed, v.in_progress, v.remaining, v.pending_decisions, v.unknowns].every(strings);
 export const health = (v: unknown) => record(v) && ['ok', 'degraded', 'unavailable'].some(s => s === v.status) &&
   id(v.plugin_version) && id(v.api_version);
+
+const optionalText = (v: Fields, key: string) => v[key] === undefined || typeof v[key] === 'string';
+const interactionOption = (v: unknown) => record(v) && typeof v.label === 'string' && optionalText(v, 'description');
+const questionIntent = (v: unknown) => record(v) && typeof v.kind === 'string' &&
+  optionalText(v, 'approve') && optionalText(v, 'reject');
+const interactionQuestion = (v: unknown) => record(v) && id(v.id) && typeof v.question === 'string' &&
+  optionalText(v, 'header') && optionalText(v, 'detail') && typeof v.multi_select === 'boolean' &&
+  Array.isArray(v.options) && v.options.every(interactionOption) && (v.intent === undefined || questionIntent(v.intent));
+const interaction = (v: unknown) => record(v) && id(v.interaction_id) && id(v.session_id) &&
+  (v.kind === 'question' || v.kind === 'approval') &&
+  (v.approval_scope === undefined || ['once', 'session', 'unknown'].some(scope => scope === v.approval_scope)) &&
+  (v.questions === undefined || Array.isArray(v.questions) && v.questions.every(interactionQuestion)) &&
+  ['tool_name', 'reason', 'action_summary'].every(key => optionalText(v, key));
+export const interactions = (v: unknown) => record(v) && version(v.binding_version) &&
+  (v.session_id === null || id(v.session_id)) && Array.isArray(v.items) &&
+  (v.session_id === null ? v.items.length === 0 : v.items.every(item => interaction(item) && item.session_id === v.session_id));
+export const interactionSubmitted = (v: unknown) => record(v) && v.accepted === true &&
+  id(v.interaction_id) && id(v.session_id) && version(v.binding_version) && v.status === 'submitted' &&
+  (v.binding_changed === undefined || typeof v.binding_changed === 'boolean');

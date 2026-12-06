@@ -1,0 +1,48 @@
+{
+  "name": "qi-dsh-plugin",
+  "version": "0.1.0",
+  "description": "XiaoQi (Qi) DSH workflow plugin implementing Local Gateway API V1.0 with click-to-bind session tracking",
+  "license": "MIT",
+  "type": "module",
+  "main": "src/host/index.js",
+  "exports": {
+    ".": "./src/host/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src/host",
+    "src/client",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": ">=0.2.0 <0.3.0"
+  },
+  "scripts": {
+    "build:client": "node scripts/build-client.mjs",
+    "discover": "node scripts/discover.mjs",
+    "sync:env": "node scripts/discover.mjs --sync-env",
+    "start:gateway": "node scripts/start-gateway.mjs",
+    "verify:live": "node scripts/verify-live.mjs",
+    "verify:workflow": "node scripts/verify-workflow.mjs",
+    "test": "node scripts/build-client.mjs && node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  }
+}

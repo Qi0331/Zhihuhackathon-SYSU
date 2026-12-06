@@ -1,5 +1,5 @@
 import { MossToolRegistry, type JsonSchema, type ToolCallContext } from '../moss/tools.js';
-import type { createDshClient, DshOperation, DshResult } from './client.js';
+import type { createDshClient, DshOperation, DshResult, QuestionAnswer } from './client.js';
 import { record } from './responses.js';
 
 type Client = ReturnType<typeof createDshClient>;
@@ -11,6 +11,19 @@ const expected = { expected_binding_version: version };
 const sessionFields = ['session_id', 'title', 'updated_at', 'running', 'agent_available', 'blank', 'is_bound', 'pending_input'];
 const taskFields = ['task_id', 'session_id', 'status', 'created_at', 'updated_at', 'started_at', 'result_summary'];
 const bindingFields = ['session_id', 'previous_session_id', 'bound', 'binding_version'];
+
+function freezeInput(value: unknown, seen = new WeakSet<object>()): void {
+  if (!value || typeof value !== 'object' || seen.has(value)) return;
+  seen.add(value);
+  for (const child of Object.values(value)) freezeInput(child, seen);
+  Object.freeze(value);
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (record(value)) return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+  return value;
+}
 
 function project(data: unknown, fields: string[], arrays: string[] = []) {
   const out: Args = {};
@@ -33,6 +46,27 @@ function list(data: unknown, fields: string[]) {
   return { items: items.map(item => project(item, fields)), ...project(data, ['has_more']) };
 }
 
+function projectInteractions(data: unknown) {
+  if (!record(data) || !Array.isArray(data.items)) throw new Error('Unsupported interactions response');
+  return {
+    ...project(data, ['session_id', 'binding_version']),
+    items: data.items.map(item => {
+      const out = project(item, ['interaction_id', 'session_id', 'kind', 'tool_name', 'reason', 'action_summary', 'approval_scope']);
+      if (record(item) && Array.isArray(item.questions)) {
+        out.questions = item.questions.map(question => {
+          const projected = project(question, ['id', 'question', 'header', 'detail', 'multi_select']);
+          if (record(question)) {
+            if (Array.isArray(question.options)) projected.options = question.options.map(option => project(option, ['label', 'description']));
+            if (record(question.intent)) projected.intent = project(question.intent, ['kind', 'approve', 'reject']);
+          }
+          return projected;
+        });
+      }
+      return out;
+    }),
+  };
+}
+
 function output(result: DshResult, effect: boolean, select: Projection) {
   if (result.kind === 'success') return { ok: true, data: select(result.data) };
   if (result.kind === 'plugin') return { ok: false, code: result.code, retryable: result.retryable };
@@ -49,11 +83,11 @@ export function createDshTools(client: Client, authorize: Permission) {
       name, description, executionMode: effect ? 'async_effect' : 'async_query', readOnly: !effect,
       parameters: { type: 'object', properties, required, additionalProperties: false }
     }, async (args, context) => {
-      Object.freeze(args); // All declared parameters are scalars.
+      freezeInput(args);
       if (await authorize(name, args, context) !== true) return { ok: false, code: 'PERMISSION_DENIED' };
       if (context.signal.aborted) return { ok: false, code: 'CALL_ABORTED' };
       if (!effect) return output(await prepare(args).send(context.signal), false, select);
-      const fingerprint = JSON.stringify([name, Object.keys(args).sort().map(key => [key, args[key]])]);
+      const fingerprint = JSON.stringify([name, canonical(args)]);
       let entry = effects.get(context.callId);
       if (entry && entry.fingerprint !== fingerprint) return { ok: false, code: 'CALL_CONFLICT' };
       if (!entry) {
@@ -98,6 +132,22 @@ export function createDshTools(client: Client, authorize: Permission) {
     a => client.bind({ session_id: a.session_id as string, ...v(a) }), pick(...bindingFields));
   add('qi_unbind_session', '解除绑定，原会话继续工作。', expected, ['expected_binding_version'], true,
     a => client.unbind(v(a)), pick(...bindingFields));
+  add('qi_list_interactions', '查询当前绑定会话等待用户答复的问题和审批，保留原生权限范围。', {}, [], false,
+    () => client.listInteractions(), projectInteractions);
+  add('qi_answer_question', '回答指定原生问题；权限问题须复述实际范围并由用户明确选择。submitted 仅表示已提交。',
+    { interaction_id: text, ...expected, answers: {
+      type: 'array', minItems: 1, items: {
+        type: 'object', properties: { id: text, selected: { type: 'array', items: text }, custom: text },
+        required: ['id', 'selected'], additionalProperties: false,
+      },
+    } }, ['interaction_id', 'expected_binding_version', 'answers'], true,
+    a => client.respondToInteraction(a.interaction_id as string, { ...v(a), kind: 'question', answers: a.answers as QuestionAnswer[] }),
+    pick('accepted', 'interaction_id', 'session_id', 'binding_version', 'status', 'binding_changed'));
+  add('qi_decide_approval', '对当前原生审批明确允许一次或拒绝，不扩大权限；submitted 不代表操作完成。',
+    { interaction_id: text, ...expected, decision: { enum: ['allow_once', 'deny'] } },
+    ['interaction_id', 'expected_binding_version', 'decision'], true,
+    a => client.respondToInteraction(a.interaction_id as string, { ...v(a), kind: 'approval', decision: a.decision as 'allow_once' | 'deny' }),
+    pick('accepted', 'interaction_id', 'session_id', 'binding_version', 'status', 'binding_changed'));
   add('qi_submit_task', '向已确认的绑定会话提交任务，accepted 表示已受理。', { instruction, ...expected },
     ['instruction', 'expected_binding_version'], true, a => client.submitTask({ instruction: a.instruction as string, ...v(a) }),
     pick('task_id', 'session_id', 'binding_version', 'status'));

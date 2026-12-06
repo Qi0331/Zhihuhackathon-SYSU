@@ -11,7 +11,9 @@
 | 查看硬件同学交付的 ESP-IDF 工程 | [固件源码与板型配置](firmware/README.md) |
 | 用小七的麦克风和喇叭对话，测试打断和个人记忆 | [ST7789 板端启动与实测指南](local-gateway/st7789/README.md) |
 | 连接桌面网关与 DSH 插件，验证工具和事件汇报 | [桌面网关联调指南](local-gateway/EVENING_TEST.md) |
+| 安装、启动和使用 DSH 插件与桌面语音网关 | [插件 README：首次配置、N+1 用法与排错](dsh-plugin/README.md) |
 | 核对分支、已验证项目和下一轮验收 | [开发交接](local-gateway/DEVELOPMENT_HANDOFF.md) |
+| 查看本轮语音选择后的下一轮验收草案 | [桌面可靠性优先：9 项清单（Draft）](docs/development/NEXT_ACCEPTANCE_CHECKLIST_2026-12-07.md) |
 
 ## 核心体验
 
@@ -57,9 +59,13 @@
 
 ## 项目状态及边界
 
-产品层架构已确认；MOSS/DSH 联调、会话接管、关键事件汇报、全双工及 AEC、知乎实际调用、会话级知识权限等仍待验证。现有仓库文档及候选设计不是交付完成证明。
+2026-12-07 追加 N+1 全语音联调：普通问题播报、用户口头选择、原生等待解除、任务继续和主动完成播报的真实闭环已通过，产出 9 项验收清单。最新插件 **73/73**、网关 **130/130** 回归通过。新增接口处于[工作区草案](docs/protocols/DSH_VOICE_INTERACTIONS_DRAFT.md)，审批/取消的口头确认已编码并自动化通过，尚未真实验收。[最新证据](docs/development/DSH_DESKTOP_INTEGRATION_2026-12-07.md)
 
-截至 2026-12-06，DSH 接口契约、工具运行时、HTTP 客户端、业务工具、事件订阅及桌面宿主已合入 main。下一项业务网关验收是使用真实插件跑通工作流。[桌面宿主 PR #10](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/10)
+产品层架构已确认；本轮 DSH—网关业务联调用例已通过。2026-12-07 使用电脑内置麦克风与 AirPods 完成一条 MOSS—网关—DSH 语音任务，用户确认听到完成答复。[单任务语音闭环证据](docs/development/DSH_DESKTOP_INTEGRATION_2026-12-07.md)。全双工及 AEC、断线恢复、长期运行、知乎实际调用、会话级知识权限和设备端完整联合验收仍待完成。
+
+截至 2026-12-06，DSH 接口契约、工具运行时、HTTP 客户端、业务工具、事件订阅及桌面宿主已合入 main。[桌面宿主 PR #10](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/10)
+
+本地 [DSH 插件](dsh-plugin/README.md) 已补并发幂等、任务恢复、同步完整性及自动发现 CLI 中文路径修复；插件 **47/47**、网关 **55/55** 项本地测试通过，2026-12-07 再跑插件测试仍为 **47/47**。另在真实 DSH **0.2.2-rc.5** 上完成 **10/10** 阶段业务联调：隔离会话创建与绑定、并发幂等、短任务、SSE 完成及游标回放、真实网关工具、排队取消、运行中引导、活动取消和原绑定恢复。[复现命令与验证边界](dsh-plugin/README.md#真实-dsh-业务联调)。业务脚本与上述单任务语音验证为两组独立证据，均不代表全部产品场景通过。
 
 板端语音见 [PR #11](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/11)；[个人记忆 PR #12](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/12) 基于 #11，包含完整板端测试入口。已在实机观察到 MOSS 对话与本地保存回执。新版自动保存、重开存档和自然提问已通过本地回归，用户于 2026-12-06 反馈本轮板端记忆复测通过。
 

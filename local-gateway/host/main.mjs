@@ -7,6 +7,9 @@ import { VoiceSessionManager } from '../dist/moss/lifecycle.js';
 import { mossConfig } from '../dist/moss/protocol.js';
 import { openAudio } from './audio.mjs';
 import { openStore } from './store.mjs';
+import { createVoiceConfirmationGate } from './voice-confirmation.mjs';
+import { createConfirmationPlayback } from './voice-confirmation-playback.mjs';
+import { createVoiceTools } from './voice-tools.mjs';
 
 async function main(env) {
   mossConfig(env);
@@ -16,7 +19,8 @@ async function main(env) {
   const store = openStore(env.QI_DSH_ORIGIN, env.QI_GATEWAY_PROFILE || 'local');
   const stop = new AbortController();
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
-  const approvals = new Map();
+  const confirmation = createVoiceConfirmationGate();
+  const confirmationPlayback = createConfirmationPlayback({ gate: confirmation });
   let audio, opening, interactive = false, lastNotice = '', lastActivity = 0;
   const notice = message => {
     if (lastNotice !== message) { console.log(message); lastNotice = message; }
@@ -25,31 +29,29 @@ async function main(env) {
   function authorize(name, args, ctx) {
     if (!interactive || stop.signal.aborted || ctx.signal.aborted) return false;
     if (name === 'qi_create_session') return workspaces.has(args.workspace_id);
-    if (name !== 'qi_cancel_task') return true;
-    const nonce = crypto.randomUUID().slice(0, 8);
-    console.log('请求取消任务 %s。确认请输入 confirm %s', JSON.stringify(args.task_id), nonce);
-    return new Promise(resolve => {
-      const done = ok => {
-        approvals.delete(nonce);
-        ctx.signal.removeEventListener('abort', abort);
-        resolve(ok && interactive);
-      };
-      const abort = () => done(false);
-      approvals.set(nonce, done);
-      ctx.signal.addEventListener('abort', abort, { once: true });
-    });
+    return true;
   }
-  const tools = createDshTools(client, authorize);
+  const baseTools = createDshTools(client, authorize);
+  const tools = createVoiceTools({ registry: baseTools.registry, gate: confirmation,
+    isActive: () => interactive && !stop.signal.aborted,
+    onPrepared: (result, epoch) => confirmationPlayback.prepared(result, epoch),
+  });
   function clearAudio() {
     interactive = false;
     audio?.close();
     audio = undefined;
-    for (const approve of approvals.values()) approve(false);
+    tools.clear();
+    confirmationPlayback.clear();
   }
   const voice = new VoiceSessionManager({
     tools: tools.registry, onDisconnect: clearAudio,
+    toolRuntime: { inputEvidence: () => confirmation.snapshot() },
     onAudio: (...args) => { lastActivity = Date.now(); audio?.audio(...args); },
-    onEvent: (...args) => audio?.event(...args)
+    onEvent: (event, epoch) => {
+      confirmation.observeInput(event, epoch);
+      confirmationPlayback.event(event, epoch);
+      audio?.event(event, epoch);
+    },
   });
   async function wake() {
     stop.signal.throwIfAborted();
@@ -58,7 +60,7 @@ async function main(env) {
       const device = openAudio(voice, () => {
         notice('桌面音频不可用，请检查 Python、sounddevice 和系统默认音频设备。');
         if (voice.state !== 'idle' && voice.state !== 'closing') void voice.end().catch(() => {});
-      });
+      }, { onPlaybackReceipt: (receipt, epoch) => confirmationPlayback.receipt(receipt, epoch) });
       audio = device;
       try {
         await device.ready;
@@ -66,7 +68,7 @@ async function main(env) {
         if (audio !== device) throw new Error('Voice opening superseded');
         if (voice.state === 'disconnected' && voice.sessionId) await voice.resume();
         else await voice.start(env, { configuration: { instructions:
-          '接管已有会话后主动汇报 handover 中有依据的目标、进展和待决项；若摘要不可用请明说。操作前查询绑定版本。仅在用户明确要求停止 DSH 工作时调用取消工具。' } });
+          '你是小七，用户在做主任务，你协助一个已绑定的 DSH 副任务。副任务的提出、待决问题、审批、取消和完成汇报都通过语音对话；不要要求用户切到 DSH 或终端确认。接管后汇报 handover 中有依据的目标、进展和待决项；摘要不可用则明说。操作前查询绑定版本。遇到需要用户决定的通知或用户询问待决事项，调用 qi_list_interactions，完整口述问题及选项并等用户新一轮回答；不得替用户选择或将旧话语用作回答。之后用 qi_answer_question 或 qi_decide_approval 提交原生答复；submitted 仅表示提交，要继续核对任务实际进展。审批与取消会返回 confirmation_required，必须完整读出 prompt，四位短码逐个数字读，等用户听完后另说确认短码或拒绝，再用 qi_confirm_action；绝不能自行确认，也不能省略操作内容或原生权限范围。NEW_INPUT_REQUIRED 时重新口述问题并等待新回答；确认失败或过期时说明并重新开始，不声称已执行。仅在用户明确要求停止 DSH 工作时调用取消工具。' } });
         lastActivity = Date.now();
       } catch (error) { device.close(); throw error; }
     })().finally(() => { opening = undefined; });
@@ -80,7 +82,6 @@ async function main(env) {
   terminal.on('line', input => {
     const line = input.trim();
     if (line === 'quit') { shutdown(); return; }
-    if (line.startsWith('confirm ')) { approvals.get(line.slice(8))?.(true); return; }
     commandQueue = commandQueue.then(async () => {
       stop.signal.throwIfAborted();
       if (line === 'talk') {

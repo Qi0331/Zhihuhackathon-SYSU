@@ -6,13 +6,19 @@ type Workspace = { workspace_id?: string; cwd?: never } | { cwd: string; workspa
 export type CreateSession = Workspace & (
   { bind_after_create?: true } & Version | { bind_after_create: false; expected_binding_version?: number }
 );
+export type QuestionAnswer = { id: string; selected: string[]; custom?: string };
+export type InteractionResponse = Version & (
+  { kind: 'question'; answers: QuestionAnswer[] } |
+  { kind: 'approval'; decision: 'allow_once' | 'deny' }
+);
 export type TaskStatus = 'accepted' | 'queued' | 'running' | 'waiting_user' | 'completed' |
   'failed' | 'cancel_requested' | 'cancelled' | 'unknown';
 type Mode = 'brief' | 'detailed';
 const pluginCodes = new Set([
   'INVALID_ARGUMENT', 'AUTH_REQUIRED', 'LOCAL_ONLY', 'NO_BOUND_SESSION', 'SESSION_NOT_FOUND',
   'TASK_NOT_FOUND', 'BINDING_VERSION_CONFLICT', 'TASK_NOT_IN_CURRENT_SESSION', 'IDEMPOTENCY_CONFLICT',
-  'TASK_TERMINAL', 'STEER_UNSAFE', 'CANCEL_UNSAFE', 'CAPABILITY_UNAVAILABLE', 'DSH_UNAVAILABLE', 'INTERNAL_ERROR'
+  'TASK_TERMINAL', 'STEER_UNSAFE', 'CANCEL_UNSAFE', 'CAPABILITY_UNAVAILABLE', 'DSH_UNAVAILABLE', 'INTERNAL_ERROR',
+  'INTERACTION_NOT_FOUND', 'INTERACTION_STALE', 'INTERACTION_BUSY', 'INTERACTION_UNAVAILABLE'
 ]);
 
 function segment(id: string) {
@@ -109,6 +115,9 @@ export function createDshClient(env: Record<string, string | undefined>, transpo
     getBinding: () => prepare('GET', '/binding', undefined, responseShape.binding),
     bind: (input: Version & { session_id: string }) => prepare('PUT', '/binding', input, responseShape.bound),
     unbind: (input: Version) => prepare('POST', '/binding/unbind', input, responseShape.unbound),
+    listInteractions: () => prepare('GET', '/interactions', undefined, responseShape.interactions),
+    respondToInteraction: (id: string, input: InteractionResponse) =>
+      prepare('POST', '/interactions/' + segment(id) + '/response', input, responseShape.interactionSubmitted),
     submitTask: (input: Version & { instruction: string }) => prepare('POST', '/tasks', input, responseShape.accepted),
     listTasks: (params: { status?: TaskStatus; limit?: number; session_id?: string } = {}) =>
       prepare('GET', '/tasks' + query({ status: params.status, limit: params.limit, session_id: params.session_id }), undefined, data => Array.isArray(data) || responseShape.record(data)),

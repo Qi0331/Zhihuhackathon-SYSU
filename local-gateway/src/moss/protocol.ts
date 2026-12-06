@@ -57,9 +57,12 @@ export function readAttached(event: ServerEvent) {
 
 export function readAudioContext(event: ServerEvent) {
   if (event.action !== 'response.audio.context') throw new Error('Expected response.audio.context');
+  // Unsolicited commentary can have empty turn/chunk IDs; preserve server values.
+  if (typeof event.data?.turn_id !== 'string') throw new Error('Invalid turn_id');
+  if (typeof event.data?.chunk_id !== 'string') throw new Error('Invalid chunk_id');
   return {
     run_id: requiredString(event.data?.run_id, 'run_id'),
-    turn_id: requiredString(event.data?.turn_id, 'turn_id'),
-    chunk_id: requiredString(event.data?.chunk_id, 'chunk_id')
+    turn_id: event.data.turn_id,
+    chunk_id: event.data.chunk_id
   };
 }

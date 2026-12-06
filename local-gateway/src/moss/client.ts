@@ -154,6 +154,9 @@ export class MossClient {
   }
   sendPlaybackReceipt(receipt: PlaybackReceipt): void {
     if (this.phase !== 'ready') throw new Error('MOSS client not ready');
+    // Unsolicited speech currently carries empty IDs that the public receipt
+    // endpoint rejects. Keep local playback accounting without inventing IDs.
+    if (!receipt.turn_id || (receipt.action === 'playback.chunk.completed' && !receipt.chunk_id)) return;
     this.sendJson(receipt);
   }
   private openSocket(): WebSocket {

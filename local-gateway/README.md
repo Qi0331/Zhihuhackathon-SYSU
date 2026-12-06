@@ -1,15 +1,19 @@
 # 小七本地语音网关（协议、通信与播放协调基础）
 
+安装和日常使用桌面 DSH 语音助手，请先看[插件与网关使用指南](../dsh-plugin/README.md)，包括依赖、凭证、自动启动、N+1 绑定、语音问答和排错。本文主要记录网关实现与阶段性开发信息，最新验证结论以[联调记录](../docs/development/DSH_DESKTOP_INTEGRATION_2026-12-07.md)为准。
+
 板载麦克风与扬声器联调请从 [ST7789 设备语音网关](st7789/README.md) 开始，含回声控制、启动方式和 40 厘米复测步骤。
 
 
-状态：本分支已增加可启动的桌面网关，串接语音、业务工具、事件订阅、待播存储和桌面音频。运行、真实插件及设备均待验收。**今晚从[联调说明](EVENING_TEST.md)开始。**
+当前状态（2026-12-07）：桌面网关、真实 DSH 0.2.2-rc.5 业务联调 **10/10** 阶段通过；真实 `host/main.mjs` 使用电脑内置麦克风与 AirPods 完成一条 MOSS—网关—DSH 语音任务，用户确认听到完成答复。MOSS 握手、工具调用、DSH 完成事件确认、耳机播放与播放完成回执均有记录。[详细验收证据](../docs/development/DSH_DESKTOP_INTEGRATION_2026-12-07.md)
+
+插件本地测试 **47/47**（2026-12-07 再跑通过）、网关 **55/55** 通过。本轮音频设备由临时 Python 进程配置选择，系统默认未改；结束后已关闭麦克风、退出网关并恢复原绑定。通过范围限于本轮单任务，回复中的同音转写不作为精确文字匹配证明；全双工/AEC、断线恢复、多轮及长期稳定性、设备端完整验收仍待完成。复测入口见[联调说明](EVENING_TEST.md)。
 
 ## 下一任务与开发交接
 
-当前任务005初版已提交 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)，尚未验收。本分支已开发 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)。先阅读 [开发交接与待办](DEVELOPMENT_HANDOFF.md)，007 工具适配已开发并隔离005重放风险，008 已开发，下一任务为009集中验收。
+任务 005–008 与桌面宿主已合入 main；任务 009 已取得上述业务与单任务语音证据。下一步按[开发交接与待办](DEVELOPMENT_HANDOFF.md)补充恢复、稳定性和设备端场景，不能把一次成功推广为完整产品验收。
 
-2026-12-05 用户决定暂缓测试，先完成开发再集中测试。下列环境命令用于后续集中验收，当前不执行；已有历史验证结果未在本次交接中重新核实。
+以下分任务内容保留开发时的实现与验证记录，包括 2026-12-05 暂缓测试的历史安排；其中“本轮未测试”等表述属于当时记录，最新验收范围以上方状态和详细验收记录为准。
 
 ## 开发环境
 
@@ -76,6 +80,7 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 | unbind | POST `/binding/unbind` |
 | submitTask / listTasks | POST / GET `/tasks` |
 | getTask | GET `/tasks/{task_id}` |
+| listInteractions / respondToInteraction（工作区草案） | GET `/interactions`、POST `/interactions/{interaction_id}/response` |
 | guideTask | POST `/tasks/{task_id}/guidance` |
 | cancelTask | POST `/tasks/{task_id}/cancel` |
 | handoverSummary | POST `/sessions/{session_id}/handover-summary` |
@@ -90,7 +95,9 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 
 宿主为每个受信语音会话创建一次 `createDshTools(client, authorize)`，将返回的 `registry` 传给 VoiceSessionManager 的 tools 选项。恢复同一语音会话时复用该实例。authorize 由本地授权层实现，每次读取或写入前核对会话、目标工作区及用户意图，取消工作需要用户明确授权。仅允许传 workspace_id。写操作使用决策时观察到的绑定版本，冲突后重新核实用户意图。健康、能力和同步留给宿主。
 
-适配器登记 14 个会话、绑定、任务、交接及汇报模式工具。语音中断只取消本地等待。对不确定的提交，先查询任务并对账；宿主重新核实权限后可显式调用 retryUncertain(callId)，沿用同一操作和幂等键。进程内最多保留 4096 项写操作记录，达到上限拒绝新写操作。进程重启后不可使用新实例重放旧调用。宿主授权策略、目标 Node 环境、真实 MOSS 重连和 DSH 去重仍待集中验证。新增离线测试代码，本轮未执行。
+适配器登记 17 个会话、绑定、任务、原生待决交互、交接及汇报模式工具。桌面宿主另包装 `qi_confirm_action`，共 18 个；新增接口仍是[工作区草案](../docs/protocols/DSH_VOICE_INTERACTIONS_DRAFT.md)。普通问题先读取并口述，等待新的用户转写后提交；审批和取消先固定目标及参数，完整口述操作与四位确认码，实际播完后才接受新的口头确认。终端 `confirm` 已移除。确认窗口暂定 60 秒，仅为实现参数；同意不会自动扩大原生权限范围，`submitted` 不等于操作完成。
+
+语音中断只取消本地等待。对不确定的提交，先查询任务并对账；宿主重新核实权限后可显式调用 retryUncertain(callId)，沿用同一操作和幂等键。进程内最多保留 4096 项写操作记录，达到上限拒绝新写操作。进程重启后不可使用新实例重放旧调用。最新测试及真实验证边界见[联调记录](../docs/development/DSH_DESKTOP_INTEGRATION_2026-12-07.md)，不能把离线通过当成全语音验收完成。
 
 ## DSH 事件与主动汇报（任务 008）
 

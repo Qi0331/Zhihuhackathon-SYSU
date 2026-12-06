@@ -19,7 +19,8 @@ export class PlaybackSynchronizer {
               private readonly onStop: (run: RunId) => void) {}
 
   private getRun(id: RunId): Run {
-    if (!id.run_id || !id.turn_id) throw new Error('Invalid playback run');
+    // A passive report may have no user turn yet. Keep the server's empty ID.
+    if (!id.run_id || typeof id.turn_id !== 'string') throw new Error('Invalid playback run');
     let run = this.runs.get(id.run_id);
     if (run) {
       if (run.id.turn_id !== id.turn_id) throw new Error('Playback turn mismatch');
@@ -44,11 +45,13 @@ export class PlaybackSynchronizer {
     const run = this.getRun(context);
     if (this.terminal(run) || run.phase === 'stopping') return;
     if (run.phase !== 'receiving') throw new Error('Audio after done');
-    if (!context.chunk_id || !pcm.byteLength || pcm.byteLength % PCM.bytesPerSample) throw new Error('Invalid playback chunk');
-    if (run.seen.has(context.chunk_id)) throw new Error('Duplicate playback chunk');
+    if (typeof context.chunk_id !== 'string' || !pcm.byteLength || pcm.byteLength % PCM.bytesPerSample) throw new Error('Invalid playback chunk');
+    // Passive speech uses an empty chunk_id on multiple PCM frames. Each frame
+    // still gets its own local ticket and receipt; an empty ID is not a dedupe key.
+    if (context.chunk_id && run.seen.has(context.chunk_id)) throw new Error('Duplicate playback chunk');
     if (run.seen.size >= 65536 || run.queue.length >= 1024) throw new Error('Playback chunk limit');
     const ticket = Object.freeze({ ...context, samples: pcm.byteLength / PCM.bytesPerSample });
-    run.seen.add(ticket.chunk_id);
+    if (ticket.chunk_id) run.seen.add(ticket.chunk_id);
     run.queue.push(ticket);
     return ticket;
   }

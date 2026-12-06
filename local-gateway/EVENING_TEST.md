@@ -1,6 +1,6 @@
 # 小七桌面网关联调入口
 
-当前状态：网关已有可启动的桌面宿主，代码待集中测试。测试分支 `feat/gateway-host` 包含 005–008 及宿主增量。测试时可直接检出这个分支，无需先合并前置 PR。
+当前状态（2026-12-07）：本地 `dsh/plugin-v1` 工作区已通过插件 73/73、网关 130/130 回归，以及真实 DSH 业务和普通待决问题的语音闭环；其他场景仍需逐项验证。安装、自动启动、N+1 绑定与日常用法统一从[插件 README](../dsh-plugin/README.md)开始。以下保留手动连接网关及 Windows/PowerShell 的入口，尚未进行 Windows 实机验收；无需切到旧的 `feat/gateway-host` 分支。
 
 ## 开始前两边对齐
 
@@ -11,14 +11,13 @@
 | DSH 插件 | 正在运行的 V1.0 本机 HTTP/SSE 路由、宿主 origin、独立 Token、测试工作区 ID，以及 /sync 顶层事件游标的实际字段名 |
 | 测试数据 | 单独的测试工作区、一条可接管的已有会话、一条便于引导和取消的测试任务 |
 
-桌面适配器采用默认设备的 16 kHz 单声道输入与 48 kHz 输出。硬件板、AEC 和设备通信单独验收。本轮没有运行测试套件或调用真实服务。
+桌面适配器采用 sounddevice/PortAudio 默认设备的 16 kHz 单声道输入与 48 kHz 输出，不自动指定某款麦克风或耳机。硬件板、AEC 和设备通信单独验收；已完成与未完成项见[最新联调记录](../docs/development/DSH_DESKTOP_INTEGRATION_2026-12-07.md)。
 
 ## 启动（PowerShell）
 
 在仓库根目录执行：
 
 ```powershell
-git switch feat/gateway-host
 cd local-gateway
 npm install
 python -m pip install sounddevice
@@ -26,14 +25,16 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 notepad .env
 ```
 
-填写 `QI_DSH_ORIGIN`（例如 `http://127.0.0.1:<宿主端口>`，用实际数字替换端口）、`QI_DSH_API_TOKEN`、`MOSS_API_KEY`、`QI_SYNC_CURSOR_FIELD` 和 `QI_WORKSPACE_IDS`（可创建会话的工作区 ID，多个用逗号分隔）。`QI_AUDIO_PYTHON` 指向已装 sounddevice 的解释器；`QI_GATEWAY_PROFILE` 用来隔离不同本地用户或插件数据集。真实凭证只放本机。
+手动启动时填写 `QI_DSH_ORIGIN`（例如 `http://127.0.0.1:<宿主端口>`，用实际数字替换端口）、`QI_DSH_API_TOKEN`、`MOSS_API_KEY` 和 `QI_SYNC_CURSOR_FIELD`（本插件为 `latest_event_id`）。`QI_WORKSPACE_IDS` 是可创建会话的 DSH 工作区 ID，多个用逗号分隔，不是目录；留空仍可操作已有绑定会话，但不能语音创建新会话。`QI_AUDIO_PYTHON` 指向已装 sounddevice 的解释器；`QI_GATEWAY_PROFILE` 用来隔离不同本地用户或插件数据集。真实凭证只放本机。
 
 ```powershell
 npm test
 npm start
 ```
 
-`npm test` 先编译，再跑离线测试。若已经完成编译可直接启动；单独编译用 `npm run build`。看到“DSH 快照已同步”后输入 `talk` 开启麦克风。输入 `end` 关闭语音，网关继续监听。待播提醒会新建或恢复 MOSS 连接，不开启本地采音；用户要回答时输入 `talk`。被动连接空闲约一分钟后关闭。`quit` 退出网关。明确取消 DSH 工作时，桌面终端会显示目标任务并要求输入一次确认码。
+`npm test` 先编译，再跑离线测试；只需更新构建时用 `npm run build`。看到“DSH 快照已同步”后输入 `talk` 开启麦克风，并保持开启以持续口头回答副任务问题。输入 `end` 关闭语音，网关继续监听。待播提醒会新建或恢复 MOSS 连接，不开启本地采音；用户要回答时需再次 `talk`。被动连接空闲约一分钟后关闭。`quit` 退出网关。这些命令不会取消 DSH 工作。
+
+审批和取消已改为语音确认：小七完整复述操作、范围及四位确认码，等实际播完后，再口头说“确认＋四位码”或“拒绝”，不再向终端输入确认码。该确认路径仅自动化通过，尚待真实语音验收。普通单选问答和主动完成播报已在本轮通过。用户继续主任务时，先按[插件 README 的 N+1 配置](../dsh-plugin/README.md)关闭点击跟随与语音切屏，并固定副任务绑定。
 
 ## 今晚逐项记录结果
 
@@ -48,4 +49,4 @@ npm start
 
 事件、快照、游标和待播记录保存在当前账户的 `~/.qi-gateway/`，按插件 origin 与 profile 隔离。只运行一个相同配置实例。MOSS 已接收而本地尚未记账时进程崩溃，恢复后仍存在重复播报窗口；以真实服务的事件去重和音频表现验收。遇到问题记录分支提交、场景、事件或任务 ID、预期和实际结果，请勿上传 .env、私人摘要或数据库。
 
-[任务交接与完整验收清单](DEVELOPMENT_HANDOFF.md) · [V1.0 契约](https://github.com/Qi0331/Zhihuhackathon-SYSU/blob/f9cace5466c2718900a882fbe5139c68355004c3/docs/protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)
+[任务交接与完整验收清单](DEVELOPMENT_HANDOFF.md) · [V1.0 契约](../docs/protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)

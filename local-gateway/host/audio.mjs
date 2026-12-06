@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { PlaybackSynchronizer } from '../dist/moss/playback.js';
 
-export function openAudio(voice, failed) {
+export function openAudio(voice, failed, { onPlaybackReceipt } = {}) {
   const worker = spawn(process.env.QI_AUDIO_PYTHON || 'python', [
     '-u', fileURLToPath(new URL('./audio.py', import.meta.url))
   ], { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -17,6 +17,7 @@ export function openAudio(voice, failed) {
   }
   const sync = new PlaybackSynchronizer(receipt => {
     voice.sendPlaybackReceipt(receipt, epoch);
+    onPlaybackReceipt?.(receipt, epoch);
     if (receipt.action === 'playback.completed') send({ kind: 'done', run: receipt.run_id });
   }, run => {
     stops.set(run.run_id, run);
