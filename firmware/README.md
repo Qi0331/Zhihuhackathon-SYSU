@@ -8,7 +8,7 @@
 | 板级引脚、外设及初始化 | [qi-aec-lcd](st7789/main/boards/qi-aec-lcd/) |
 | 板子与本地网关的音频协议 | [moss_protocol.cc](st7789/main/protocols/moss_protocol.cc) |
 | 工程入口与许可证 | [CMakeLists.txt](st7789/CMakeLists.txt) · [LICENSE](st7789/LICENSE) |
-| 电脑上的语音网关、外放打断和个人记忆 | [板端联调指南](https://github.com/Qi0331/Zhihuhackathon-SYSU/blob/feat/st7789-qi-memory/local-gateway/st7789/README.md) |
+| 电脑上的语音网关、外放打断和个人记忆 | [板端联调指南](../local-gateway/st7789/README.md) |
 
 ## 来源与验证
 
