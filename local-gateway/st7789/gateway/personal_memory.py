@@ -24,6 +24,8 @@ def command(text):
     if not isinstance(text, str) or len(text) > 512:
         return None
     text = re.sub(PREFIX, "", text.strip()).strip(EDGE)
+    if re.match(r"^(?:记住|忘记)(?:了吗|了没|没有|了什么|什么|吗|没)[？?。！!]*$", text):
+        return None
     if text in {"你记住了我什么", "你现在记住了我什么", "查看最近的记忆"}:
         return ("recent", "")
     match = re.fullmatch(r"(记住|查记忆|忘记)(.+)", text)

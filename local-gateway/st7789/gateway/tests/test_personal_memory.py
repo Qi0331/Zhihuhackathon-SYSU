@@ -18,6 +18,34 @@ class MemoryCommands(unittest.TestCase):
 
 
 class VoiceMemory(unittest.IsolatedAsyncioTestCase):
+    async def test_final_command_persists_without_model_tool(self):
+        if not os.environ.get("QI_MEM_ROOT"):
+            self.skipTest("requires installed Qi Mem")
+        sent = []
+        async def send(message):
+            sent.append(json.loads(message))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "board.json"
+            root = Path(os.environ["QI_MEM_ROOT"])
+            memory = PersonalMemory(root, path)
+            try:
+                bridge = Bridge(send, send, memory=memory)
+                bridge.listening = True
+                for action in ("input.speech.started", "input.transcript.updated", "input.transcript.done",
+                               "input.transcript.done"):
+                    await bridge.on_moss(json.dumps({"action": action, "data": {"text": "记住我喜欢乌龙茶"}}))
+                    if action == "input.transcript.updated":
+                        self.assertFalse(path.exists())
+                await asyncio.gather(*bridge.memory_tasks)
+                self.assertEqual(sum(item.get("text") == "本地记忆：已保存" for item in sent), 1)
+            finally:
+                memory.owner.close()
+            reopened = PersonalMemory(root, path)
+            try:
+                self.assertEqual(reopened.execute(("recent", ""))["matches"][0]["text"], "我喜欢乌龙茶")
+            finally:
+                reopened.owner.close()
+
     async def test_waits_for_transcript_and_ignores_model_arguments(self):
         sent = []
 
@@ -26,7 +54,7 @@ class VoiceMemory(unittest.IsolatedAsyncioTestCase):
 
         class Store:
             def execute(self, request):
-                return list(request)
+                return {"status": "已保存"} if request == ("save", "我喜欢乌龙茶") else {"status": "错误"}
 
         bridge = Bridge(send, send, memory=Store())
         bridge.listening = True
@@ -43,7 +71,7 @@ class VoiceMemory(unittest.IsolatedAsyncioTestCase):
         await event("response.function_call_arguments.done", **call)
         outputs = [item["item"] for item in sent if item.get("action") == "conversation.item.create"]
         self.assertEqual(len(outputs), 1)
-        self.assertEqual(json.loads(outputs[0]["output"]), ["save", "我喜欢乌龙茶"])
+        self.assertEqual(json.loads(outputs[0]["output"]), {"status": "已保存"})
         await event("conversation.item.created", item=outputs[0])
         self.assertEqual(sent[-1]["action"], "response.create")
 

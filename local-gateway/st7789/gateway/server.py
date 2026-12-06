@@ -92,10 +92,13 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
         for task in done:
             task.result()
     finally:
-        tasks.extend(bridge.memory_tasks)
+        bridge.listening = False
+        tasks.extend(bridge.memory_tasks - bridge.memory_writes)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        # Finish authorized commands even if the device disconnects immediately after speaking.
+        await asyncio.gather(*bridge.memory_writes, return_exceptions=True)
         if echo:
             LOG.info('Echo control: filtered %d of %d capture frames with recent playback; secondary path used on %d',
                      echo.filtered_frames, echo.active_frames, echo.reflected_frames)

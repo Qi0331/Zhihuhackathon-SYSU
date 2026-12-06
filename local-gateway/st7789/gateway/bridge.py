@@ -71,8 +71,9 @@ class Bridge:
                  max_pending_frames: int = 500, echo_control=None, memory=None):
         self.memory = memory
         self.memory_tasks = set()
+        self.memory_writes = set()
         self.memory_turn = None
-        self.final_text = ''
+        self.memory_result = None
         self.transcribed = asyncio.Event()
         self.echo_control = echo_control
         self._send_device = send_device
@@ -97,13 +98,42 @@ class Bridge:
         self.face_calls = OrderedDict()
         self.pending_face_results = {}
 
+    async def apply_memory(self, request, turn):
+        try:
+            result = await asyncio.to_thread(self.memory.execute, request)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Qi Mem %s failed (%s)", request[0], type(exc).__name__)
+            result = {"status": "记忆操作失败，请检查本机网关"}
+        matches = result.get("matches", [])
+        receipt = result.get("status", f"找到 {len(matches)} 条")
+        logging.getLogger(__name__).info("Qi Mem %s | %s", request[0], receipt)
+        if self.listening and self.speech_turn == turn:
+            lines = [item["text"] for item in matches]
+            await self.device_json({"type": "tts", "state": "sentence_start",
+                                    "text": ("本地记忆：" + "；".join([receipt, *lines]))[:480]})
+        return result
+
+    def on_final_transcript(self, text):
+        if self.transcribed.is_set():
+            return
+        request = command(text)
+        if request:
+            task = asyncio.create_task(self.apply_memory(request, self.speech_turn))
+            self.memory_result = task
+            self.memory_writes.add(task)
+            task.add_done_callback(self.memory_writes.discard)
+            self.memory_tasks.add(task)
+            task.add_done_callback(self.finish_memory_task)
+        else:
+            logging.getLogger(__name__).info("Qi Mem | 本轮未匹配明确记忆指令")
+        self.transcribed.set()
+
     async def memory_call(self, call_id, turn, ready):
         try:
             await asyncio.wait_for(ready.wait(), timeout=3)
             if self.speech_turn != turn or not self.listening:
                 return
-            request = command(self.final_text)
-            result = await asyncio.to_thread(self.memory.execute, request) if request else {"status": HELP}
+            result = await asyncio.shield(self.memory_result) if self.memory_result else {"status": HELP}
         except asyncio.TimeoutError:
             result = {"status": "尚未收到完整指令，请再说一次"}
         except Exception as exc:
@@ -249,7 +279,7 @@ class Bridge:
         elif action == 'input.speech.started' and self.listening:
             self.speech_turn += 1
             self.transcribed = asyncio.Event()
-            self.final_text = ''
+            self.memory_result = None
             self.user_speaking = True
             self.waiting_for_reply = False
             self.scene_icon = None
@@ -287,12 +317,11 @@ class Bridge:
             text = data.get('text')
             if isinstance(text, str):
                 if self.memory and action == 'input.transcript.done' and self.listening:
-                    self.final_text = text
-                    self.transcribed.set()
+                    self.on_final_transcript(text)
                 await self.device_json({'type': 'stt', 'text': text[-480:]})
         elif action in ('output.transcript.updated', 'output.transcript.done'):
             text = data.get('text')
-            if isinstance(text, str):
+            if isinstance(text, str) and self.memory_result is None:
                 await self.device_json({'type': 'tts', 'state': 'sentence_start', 'text': text[-480:]})
         elif action in ('error', 'session.closing'):
             # Do not forward arbitrary upstream error bodies or credentials.
@@ -360,7 +389,7 @@ class Bridge:
                 self.listening = enabled
                 if self.memory and not enabled:
                     self.speech_turn += 1
-                    self.final_text = ''
+                    self.memory_result = None
                     self.transcribed = asyncio.Event()
                 await self.moss_json({'action': 'mic_state', 'enabled': enabled})
                 if enabled:
