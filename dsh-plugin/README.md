@@ -1,6 +1,6 @@
 # 小七 DSH 插件
 
-M1 bundle 在 DSH 宿主的 WebServer 提供会话查询、绑定、任务提交与状态、汇报模式以及 HTTP/SSE 同步。认证通过后，`/health` 检查存储与 Session Controller，用宿主 `list` 核对可用性。 [网关—DSH 插件接口 V1.0](../docs/protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md) · [M1 交付与验证](../docs/dsh-plugin/08-m1-host-validation.md)
+M2 bundle 在 DSH 宿主的 WebServer 提供工作区、会话创建与绑定、任务提交与状态、引导与排队取消、交接摘要及 L1 汇报。`/health` 检查宿主和存储，`/sync` 与 SSE 使用 `event_cursor` 对账。 [网关—DSH 插件接口 V1.0.2](../docs/protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md) · [M2 交付与验证](../docs/dsh-plugin/11-m2-host-validation.md)
 
 ## 安装与自检
 
@@ -20,7 +20,7 @@ node dsh-plugin/bin/doctor.mjs --origin http://127.0.0.1:3080
 
 绑定版本、任务映射、幂等记录、汇报模式和 SSE 事件保存在插件数据目录下的 `state.sqlite`。每个数据目录只允许一个运行中的插件实例。独立 DSH profile 可通过各自的 `DSH_HOME` 或 `QI_DSH_DATA_DIR` 隔离数据。存储无法打开或已有数据库损坏时，自检会报告不可用。
 
-网关联调填写 `QI_DSH_ORIGIN`、`QI_DSH_API_TOKEN` 和 `QI_SYNC_CURSOR_FIELD=event_cursor`。若宿主用 `QI_SYNC_CURSOR_FIELD` 覆盖了游标字段，网关使用相同配置。首次有效汇报模式是 `brief`，设定后会随插件数据恢复。
+网关联调填写 `QI_DSH_ORIGIN`、`QI_DSH_API_TOKEN` 和允许语音访问的 `QI_WORKSPACE_IDS`。游标字段固定为 `event_cursor`。首次有效汇报模式是 `brief`，设定后会随插件数据恢复。语音创建使用 DSH 登记的 `workspace_id`。仅受信的本机 HTTP 调用方需要直接按绝对目录创建时，在插件宿主设置 `QI_DSH_ALLOW_CWD=1`。
 
 0.2.1-rc.3 的默认 Web profile 关闭全文索引。要验证内容检索，在隔离 profile 的 `cordis.patch.yml` 合入以下覆盖并重启宿主。索引关闭时 `/capabilities` 的 `sessions.search` 为 `false`，按列表接管仍可用。
 
@@ -45,12 +45,12 @@ npm pack ./dsh-plugin --pack-destination dsh-plugin/.m0-work --ignore-scripts
 node dsh-plugin/test/run-m0.mjs --desktop-exe 'D:/dsh/DeepSeek Harness.exe' --bundle dsh-plugin/.m0-work/qi-dsh-plugin-0.1.0.tgz
 ```
 
-M1 复测使用真实 DSH 宿主和仓库里的网关 HTTP/SSE 实现。先安装、编译网关，再用同一个 bundle 运行 `--m1`。脚本使用隔离会话、替身模型和答复方，并验证 SQLite 状态和事件在宿主重启后的恢复。
+M2 复测使用真实 DSH 宿主和仓库里的网关 HTTP/SSE 实现，同时覆盖 M1 回归。先安装、编译网关，再用同一个 bundle 运行 `--m2`。脚本使用隔离会话、替身模型和答复方，并验证 SQLite 状态和事件在宿主重启后的恢复。
 
 ```powershell
 npm --prefix local-gateway install --no-package-lock
 npm --prefix local-gateway run build
-node dsh-plugin/test/run-m0.mjs --m1 --desktop-exe 'D:/dsh/DeepSeek Harness.exe' --bundle dsh-plugin/.m0-work/qi-dsh-plugin-0.1.0.tgz
+node dsh-plugin/test/run-m0.mjs --m2 --desktop-exe 'D:/dsh/DeepSeek Harness.exe' --bundle dsh-plugin/.m0-work/qi-dsh-plugin-0.1.0.tgz
 ```
 
 测试使用 `dsh plugin add` 安装本地打包文件。Windows 环境限制目录符号链接时，可用同样的归档安装方式替代目录链接。

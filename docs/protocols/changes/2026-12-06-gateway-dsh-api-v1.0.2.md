@@ -1,6 +1,6 @@
 # 接口变更说明：网关—DSH 插件接口 V1.0.2
 
-> **状态：草案，待网关负责人确认**（2026-12-06）。确认前不修改接口规范正文，双方都不按本文单方面改变行为。
+> **状态：2026-12-06 已确认，纳入接口规范 V1.0.2 正文。** 以下保留变更提出时的背景和联调计划。
 > 提出方：小七 DSH 插件｜需确认方：本地语音网关
 > 目标文档：[网关—DSH 插件接口规范 V1.0](../LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)，在 [V1.0.1 草案](2026-12-06-gateway-dsh-api-v1.0.1.md)基础上继续修改，建议两份一起确认
 > 来源：[插件设计待决问题](../../dsh-plugin/05-implementation-and-validation.md#5-待决问题) Q2、Q14、Q19、Q23，[N7 工作区验证](../../dsh-plugin/10-n7-workspace-validation.md)，[L1 分档与播放建议](../../dsh-plugin/04-module-design.md#92-l1-评估与汇报模式)，以及[网关 README](../../../local-gateway/README.md) 中“返回形状仍需与插件核对”的项

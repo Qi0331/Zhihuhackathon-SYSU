@@ -3,7 +3,7 @@
 板载麦克风与扬声器联调请从 [ST7789 设备语音网关](st7789/README.md) 开始，含回声控制、启动方式和 40 厘米复测步骤。
 
 
-状态：桌面网关的 HTTP/SSE、业务工具和待播存储已与真实 DSH 的 M1 插件互通，55 项离线回归通过。真实语音和设备按 009 验收。 [联调说明](EVENING_TEST.md) · [M1 验证记录](../docs/dsh-plugin/08-m1-host-validation.md)
+状态：桌面网关已与真实 DSH 的 M2 插件完成 HTTP/SSE 回归，55 项网关离线回归通过。真实语音和设备按 009 验收。 [联调说明](EVENING_TEST.md) · [M2 验证记录](../docs/dsh-plugin/11-m2-host-validation.md)
 
 ## 下一任务与开发交接
 
@@ -70,6 +70,7 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 
 | 客户端方法 | HTTP 方法和相对路径 |
 | --- | --- |
+| listWorkspaces | GET `/workspaces` |
 | listSessions / createSession | GET / POST `/sessions` |
 | getSession | GET `/sessions/{session_id}` |
 | getBinding / bind | GET / PUT `/binding` |
@@ -90,13 +91,13 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 
 宿主为每个受信语音会话创建一次 `createDshTools(client, authorize)`，将返回的 `registry` 传给 VoiceSessionManager 的 tools 选项。恢复同一语音会话时复用该实例。authorize 由本地授权层实现，每次读取或写入前核对会话、目标工作区及用户意图，取消工作需要用户明确授权。仅允许传 workspace_id。写操作使用决策时观察到的绑定版本，冲突后重新核实用户意图。健康、能力和同步留给宿主。
 
-适配器登记 14 个会话、绑定、任务、交接及汇报模式工具。语音中断只取消本地等待。对不确定的提交，先查询任务并对账；宿主重新核实权限后可显式调用 retryUncertain(callId)，沿用同一操作和幂等键。进程内最多保留 4096 项写操作记录，达到上限拒绝新写操作。进程重启后不可使用新实例重放旧调用。宿主授权策略、目标 Node 环境、真实 MOSS 重连和 DSH 去重仍待集中验证。新增离线测试代码，本轮未执行。
+适配器登记 15 个工作区、会话、绑定、任务、交接及汇报模式工具。桌面宿主用 `QI_WORKSPACE_IDS` 限制语音工作区查询和创建。语音中断只取消本地等待。对不确定的提交，先查询任务并对账；宿主重新核实权限后可显式调用 retryUncertain(callId)，沿用同一操作和幂等键。进程内最多保留 4096 项写操作记录，重启后不会自动重放旧调用。
 
 ## DSH 事件与主动汇报（任务 008）
 
 每个本地插件和受信语音会话运行一个 `consumeDshEvents(client, host, signal, resumeAfter?)`，结束该会话时中止 signal 并等待退出。桌面宿主通过 enqueueEvent 先持久化事件与待播状态，再推进接收游标。独立播报循环在 MOSS 确认后更新送达状态。自定义宿主也可使用以下同步投递接口：
 
-- `applySnapshot` 接收启动或游标失效后的 /sync 快照，应用状态并返回插件事件游标；空日志返回 null。V1 尚未冻结游标字段名，接入实际插件时映射。进程恢复优先采用此前持久化的 resumeAfter。
+- `applySnapshot` 接收启动或游标失效后的 `/sync` 快照，读 `event_cursor`。空日志返回起点游标。进程恢复优先采用此前持久化的 `resumeAfter`。
 - `recordEvent` 将各级事件按 event_id 幂等写入受控本地存储。仅将符合策略的摘要交给 MOSS。插件决定 L1 的 notify，L2、需用户介入及终态事件按契约主动汇报。
 - `voiceEpoch: () => manager.epoch` 和 `report: manager.report.bind(manager)` 连接现有语音生命周期。汇报前读取当前绑定，核实会话、绑定版本和语音连接代次。MOSS 确认对应 commentary 后，`checkpoint` 保存已处理游标；实际播放由现有播放回执链路确认。
 - 普通掉线以 Last-Event-ID 重连。协议损坏或 stream.resync_required 触发快照同步；快照无法补回已经过期的历史播报。45 秒无数据断流、0.5–15 秒重连等待及最近 10,000 个事件的进程内去重均为本地实现参数。确认或落盘途中断线存在重复投递窗口，需以真实服务验收。

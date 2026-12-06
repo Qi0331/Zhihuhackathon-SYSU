@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { adapter, textResponse, toolResponse } from './native-contract.mjs';
 
 export const name = 'qi-dsh-m1-host';
-export const inject = ['sessionController', 'llm', 'tools', 'approval', 'userQuestions'];
+export const inject = ['sessionController', 'workspaceController', 'llm', 'tools', 'approval', 'userQuestions'];
 
 export function apply(ctx) {
   const root = process.env.QI_DSH_M0_ROOT;
@@ -26,6 +26,26 @@ export function apply(ctx) {
     if (instruction === 'm1-fixture: hold') {
       await writeFile(join(root, 'held-model'), 'entered');
       await wait('finish-held', signal);
+    }
+    const gate = /^m1-fixture: gate (m2-[a-z]+)$/.exec(instruction ?? '')?.[1];
+    if (gate) {
+      await writeFile(join(root, `${gate}-entered`), 'entered');
+      await wait(`${gate}-release`, signal);
+    }
+    const progress = /^m1-fixture: report (m2-[a-z]+)$/.exec(instruction ?? '')?.[1];
+    if (progress) {
+      if (!calls.has(progress)) {
+        calls.add(progress);
+        const count = progress === 'm2-high' ? 3 : 1;
+        yield { type: 'block-start', index: 0, blockType: 'text' };
+        yield { type: 'text-delta', index: 0, text: 'M2 fixture progress' };
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'M2 fixture progress' } };
+        for (const event of toolResponse(Array.from({ length: count }, (_, index) => ({
+          id: `${progress}-${index}`, name: count === 3 ? 'qi_m2_failure' : 'qi_m1_noop', arguments: '{}',
+        })))) yield 'index' in event ? { ...event, index: event.index + 1 } : event;
+        return;
+      }
+      await wait(`${progress}-release`, signal);
     }
     if (instruction === 'm1-fixture: fail') throw new Error('Fixture failure with private detail');
     if (['m1-fixture: question', 'm1-fixture: timed question'].includes(instruction) && !calls.has(instruction)) {
@@ -48,6 +68,11 @@ export function apply(ctx) {
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     execute: async () => 'M1 private tool result',
+  });
+  ctx.tools.register({ name: 'qi_m2_failure', description: 'Synthetic failure for M2 reporting',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async () => { throw new Error('M2 fixture failure'); },
   });
   ctx.on('tools/pre-execute', (exec, next) => exec.callId === 'qi-m1-approval'
     ? Promise.resolve({ kind: 'ask', reason: 'M1 private approval reason' }) : next(), { global: true, prepend: true });
@@ -87,7 +112,13 @@ export function apply(ctx) {
       else {
         const work = join(root, 'workspace');
         await mkdir(work, { recursive: true });
-        const { sessionId: a } = await api.create({ cwd: work, sessionId: randomUUID() });
+        const { workspace: { workspaceId } } = await ctx.workspaceController.create({ path: work });
+        const other = join(root, 'other-workspace');
+        await mkdir(other, { recursive: true });
+        const { workspace: { workspaceId: hiddenWorkspaceId } } = await ctx.workspaceController.create({ path: other });
+        const { sessionId: a } = await api.create({ workspaceId, sessionId: randomUUID() });
+        const { sessionId: archived } = await api.create({ workspaceId, sessionId: randomUUID() });
+        await ctx.workspaceController.archiveSession({ sessionId: archived });
         const { sessionId: b } = await api.create({ cwd: work, sessionId: randomUUID() });
         const { sessionId: c } = await api.create({ cwd: work, sessionId: randomUUID(), agentPreset: 'qi-m0-timed-questions' });
         const primer = randomUUID();
@@ -95,7 +126,7 @@ export function apply(ctx) {
           content: [{ type: 'text', text: 'm1-fixture: searchable sandbox primer' }] }, signal());
         await awaitEnd(a, primer);
         await api.rename({ sessionId: a, title: 'M1 fixture session' });
-        report = { a, b, c };
+        report = { a, b, c, workspaceId, hiddenWorkspaceId };
         const temporary = `${ready}.tmp`;
         await writeFile(temporary, JSON.stringify(report));
         await rename(temporary, ready);

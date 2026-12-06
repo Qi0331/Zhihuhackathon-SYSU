@@ -35,11 +35,13 @@
 
 ### M2 控制与摘要
 
-- 创建会话（`workspace_id`）及创建后自动绑定；列出工作区（`GET /workspaces`）；会话列表按工作区筛选。N7 已实测，Q14 已确认，接口部分待网关确认 V1.0.2。
+**状态：本机 DSH 0.2.1-rc.3 和真实网关 HTTP/SSE 已通过回归。** [M2 验收记录](11-m2-host-validation.md)
+
+- 创建会话（`workspace_id`）及创建后自动绑定；列出工作区（`GET /workspaces`）；会话列表按工作区筛选。N7 已实测，Q14 和 V1.0.2 已确认。
 - 运行中引导：`queue` 与满足条件的 `steer`。0.2.1-rc.3 按独占当前轮、“下一轮”队列为空、跟随无缺口三个条件开放插话（Q22，[04 §6](04-module-design.md#6-运行中引导)）。
 - 精准取消：只做排队任务的移除。0.2.1-rc.3 不开放运行中取消（2026-12-06 确认，04 §7），009 的取消场景只验证排队任务。
 - 交接摘要 A 版（规则抽取）。
-- L1 评估器首版：采用结构信号（方案 A）；分档方向已确认（简要模式只报转入修改、验证结果、卡住，04 §9.2），阈值和工具分类表确认前不产生 L1 事件。
+- L1 首版采用结构信号。简要模式报转入修改、验证结果、卡住；连续 3 次明确失败或工具等待结果满 60 秒判为可能卡住，同任务至少间隔 60 秒。只识别明确的读写工具及常见验证命令。详见 [04 §9.2](04-module-design.md#92-l1-评估与汇报模式)。
 
 ### M3 知识、记忆与经历摘要
 
@@ -52,13 +54,13 @@
 | `sessions.list` / `bind` | true | true | true |
 | `sessions.search` | 取决于宿主全文索引是否启用 | 同 M1 | 同 M1 |
 | `sessions.create` | false | true | true |
-| `sessions.workspaces`（V1.0.2 C6、C8 草案） | 无此字段 | true（网关确认后） | true |
+| `sessions.workspaces` | 无此字段 | 宿主工作区服务可用时为 true | 同 M2 |
 | `sessions.handover_summary` | false | true | true |
 | `tasks.submit` / `status` | true | true | true |
 | `tasks.guidance` | false | true | true |
 | `tasks.exact_cancel` | false | false（0.2.1-rc.3 不开放运行中取消） | 同 M2 |
 | `events.sse` / `replay` | true | true | true |
-| `events.levels` | false，目前交付 L2 与必报终态 | 取决于 Q8 | 取决于 Q8 |
+| `events.levels` | false，交付 L2 与必报终态 | true | true |
 | `reporting_mode` | true | true | true |
 
 ## 2. 测试计划
@@ -110,30 +112,32 @@
 
 ## 5. 待决问题
 
+下表保留决策编号。现行外部行为见 [接口规范 V1.0.2](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)。
+
 | 编号 | 问题 | 性质 | 需要谁确认 |
 |---|---|---|---|
-| Q1 | `/sync` 中事件游标的字段名：已提议 `event_cursor`，日志为空时返回起点游标而非 `null`（[变更说明 C1](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md#2-c1-sync-事件游标字段)），待网关确认 | 契约补充 | 网关 + 插件，走接口变更流程 |
-| Q2 | 引导接口的响应结构：已提议 `task_id`、`session_id`、`guidance_id`、`delivery`、`status: accepted`、`task_status`、`binding_version`（[变更说明 V1.0.2 C1](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#2-c1-运行中引导的返回结构)），待网关确认 | 契约补充 | 网关 + 插件，走接口变更流程 |
+| Q1 | 已确认：`/sync` 使用 `event_cursor`，日志为空时返回起点游标。 | V1.0.2 | 已确认 |
+| Q2 | 已确认：引导接口返回 `task_id`、`session_id`、`guidance_id`、`delivery`、`status: accepted`、`task_status`、`binding_version`。 | V1.0.2 | 已确认 |
 | Q3 | 路由使用 `anonymous` 加插件 Token，还是让网关取得 DSH Peer 身份 | 安全方案 | 网关 + 插件 |
 | Q4 | 0.2.1-rc.3 已核对轮次与提交的对应关系；首步 `blocked` 时按证据不足处理，见 04 §5.4 | DSH 核对 | 插件 |
 | Q5 | 已确认（2026-12-06）：竞态不可接受，0.2.1-rc.3 不开放运行中取消，`exact_cancel` 保持 false。DSH 提供可验证的按轮次条件取消后再评估 | 产品 + 技术 | 项目负责人 |
 | Q6 | 0.2.1-rc.3 已验证 `follow` 快照与 `page` 补页，见 04 §8.2 | DSH 核对 | 插件 |
 | Q7 | 待处理输入来源、恢复与读取开销已在 0.2.1-rc.3 核对；M1 采用事件触发的读路径（N8） | 已实测，业务实现待验 | 插件 |
-| Q8 | 已确认（2026-12-06）：默认 `brief`，重启后保留上次设置，写入契约待网关确认（[变更说明 C3](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md#4-c3-汇报模式默认值与重启恢复)）。L1 判定先采用结构信号（方案 A），与额外模型（方案 C）的结合待定。L1 分档方向已确认：简要模式只报转入修改、验证结果、卡住三类“高”（[04 §9.2](04-module-design.md#92-l1-评估与汇报模式)）。仍待决：失败次数、时长、合并间隔等阈值，只读与写入工具分类，测试和构建命令的识别；没有 L1 时 `events.levels` 的含义 | 产品 + 技术，AGENTS.md 规定不自行冻结 | 项目负责人 |
+| Q8 | 已确认：默认 `brief`，重启保留设置。L1 采用首版结构信号和分档，3 次明确失败、60 秒工具等待及 60 秒汇报间隔。与额外模型结合仍待定。 [04 §9.2](04-module-design.md#92-l1-评估与汇报模式) | 产品 + 技术 | 首版已确认 |
 | Q9 | 已确认（2026-12-06）：M2 交接摘要采用 A 版规则抽取，不调用模型；B、C 暂不做 | 技术选型 | 项目负责人 |
 | Q10 | M1 采用 Node 内置 SQLite，存储于插件数据目录的 `state.sqlite` | M1 实现已验证 | 插件 |
 | Q11 | 知识/记忆工具的注册机制（N10）与数据服务接口 | 跨模块接口 | 插件 + 知识记忆模块 |
 | Q12 | 提交给 DSH 的内容是否加“小七语音”来源标记，以及标记形式 | 产品 | 项目负责人 |
 | Q13 | 会话列表是否过滤子代理的子会话 | 产品 | 插件 + 网关 |
-| Q14 | 已确认（2026-12-06）：存在性以 DSH 登记为准，语音侧授权沿用网关 `QI_WORKSPACE_IDS`；新增 `404 WORKSPACE_NOT_FOUND`、`GET /workspaces`，会话列表可按工作区筛选并带所属工作区 ID（[变更说明 V1.0.2 C6–C8](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#7-c6-列出工作区)），接口部分待网关确认。依据 N7（[10](10-n7-workspace-validation.md)） | 技术 + 跨模块接口 | 项目负责人 + 网关 |
+| Q14 | 已确认：以 DSH 登记判断工作区是否存在，语音侧授权沿用 `QI_WORKSPACE_IDS`，支持列出工作区、按工作区查会话和 `WORKSPACE_NOT_FOUND`。 [N7](10-n7-workspace-validation.md) | V1.0.2 | 已确认 |
 | Q15 | 管理前端如何读取绑定状态 | 跨模块接口 | 前端 + 网关 + 插件 |
 | Q16 | 代码目录、新建工程还是 fork、负责人 | 团队 | 项目负责人 |
 | Q17 | SSE 并发连接数上限 | 技术 | 网关 + 插件 |
-| Q18 | 契约 3.3 示例中的 `NO_BOUND_SESSION` 没有列入第 12 节错误码表：已提议 409、`retryable: false`，并明确适用范围和判定顺序（[变更说明 C2](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.1.md#3-c2-no_bound_session)），待网关确认 | 契约勘误 | 网关 + 插件 |
-| Q19 | 引导与任务结束：已提议所有关联消息处理完后才进入终态，终态取最后结束的关联轮次，排队中的引导使任务回到 `queued`（[变更说明 V1.0.2 C2](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#3-c2-引导与任务结束)），待网关确认 | 契约语义 | 网关 + 插件，走接口变更流程 |
+| Q18 | 已确认：`NO_BOUND_SESSION` 为 409、`retryable: false`，提交任务时先检查绑定版本。 | V1.0.2 | 已确认 |
+| Q19 | 已确认：处理完所有关联消息后发布一次终态，结果取最后结束的归属轮次。排队中的引导使任务回到 `queued`。 | V1.0.2 | 已确认 |
 | Q20 | 是否对网关开放会话活动状态（是否在调用工具、哪类工具、已持续多久），以便回答“它现在在干嘛”。候选：在 `GET /sessions/{id}` 和 `GET /tasks/{id}` 中增加可选的 `activity` 字段（`phase`、`tool_category`、`since`），并在 `capabilities` 中增加对应开关 | 契约补充 | 网关 + 插件，走接口变更流程 |
 | Q21 | 工具类别映射表；审批类 L2 播报时说到什么程度（只说类别，还是包括命令摘要）；是否挂只读的宿主工具事件来降低延迟（N11/N12） | 产品 + 技术 | 项目负责人 + 插件 |
 | Q22 | 已确认（2026-12-06）：0.2.1-rc.3 开放插话（`steer`），须同时满足归属轮次独占且为当前轮、插话前“下一轮”队列为空、跟随无缺口且不是 `degraded`，否则返回 `STEER_UNSAFE`。实测误投窗口本机不超过 5 ms（[09](09-steer-validation.md)，[04 §6](04-module-design.md#6-运行中引导)） | 产品 + 技术 | 项目负责人 |
-| Q23 | 交接摘要无法确定目标时 `goal` 的取值：已提议返回空字符串并在 `unknowns` 中说明，因为网关要求 `goal` 为字符串（[变更说明 V1.0.2 C3](../protocols/changes/2026-12-06-gateway-dsh-api-v1.0.2.md#4-c3-交接摘要的-goal)），待网关确认 | 契约补充 | 网关 + 插件，走接口变更流程 |
+| Q23 | 已确认：交接摘要缺少可靠目标时 `goal` 为 `""`，在 `unknowns` 中说明。 | V1.0.2 | 已确认 |
 
-涉及契约的 Q1、Q2、Q14、Q18、Q19、Q20、Q23，确认后应更新[接口规范](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)，并同步网关代码与[接口导航](../protocols/README.md)。
+Q20（对外开放会话活动详情）仍是候选。确认变更时同步规范、网关代码和[接口导航](../protocols/README.md)。

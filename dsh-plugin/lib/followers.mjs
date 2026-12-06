@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ApiError, terminal } from './protocol.mjs';
+import { acknowledgeGuidance, cancelView, guidanceEntries, waitingGuidance } from './task-control.mjs';
+import { evaluateProgress, flushProgress } from './progress.mjs';
 
 const closedTurn = (event) => event.type === 'turn/start' || event.type === 'turn/end';
 const timestamp = () => new Date().toISOString();
@@ -43,13 +45,27 @@ export async function observeQuestion(request, next, observe) {
   finally { try { release?.(); } catch { /* keep the answer path independent */ } }
 }
 
-export function createFollowers({ store, controller, emit, accept, retryMs = 500 }) {
+export function createFollowers({ store, controller, emit, accept, isGuiding, retryMs = 500 }) {
   const slots = new Map();
   let disposed = false;
 
   function taskAt(sessionId, requestId) {
-    const task = typeof requestId === 'string' ? store.taskForRequest(requestId) : undefined;
+    if (typeof requestId !== 'string') return undefined;
+    const task = requestId.startsWith('qi-guide-')
+      ? store.sessionActiveTasks(sessionId).find((task) => task.guidance?.[requestId]) : store.taskForRequest(requestId);
     return task?.session_id === sessionId && task.status !== 'rejected' && !terminal.has(task.status) ? task : undefined;
+  }
+
+  function finishTask(task) {
+    if (waitingGuidance(task) || guidanceEntries(task).some(({ phase }) => phase === 'running')) return false;
+    if (!task.last_outcome) return false;
+    const { kind, seq } = task.last_outcome;
+    const effect = Object.hasOwn(terminalEffects, kind) ? terminalEffects[kind] : undefined;
+    if (effect) {
+      const [next, summary] = effect;
+      status(task, next, `task.${next}`, summary, seq);
+    } else status(task, 'unknown', 'session.state_changed', '暂时无法确认 DSH 任务的结束状态。', seq);
+    return true;
   }
 
   function status(task, next, event, summary, seq) {
@@ -65,12 +81,69 @@ export function createFollowers({ store, controller, emit, accept, retryMs = 500
 
   function queued(sessionId, entry, seq) {
     let task = taskAt(sessionId, entry.requestId);
-    if (!task || !['submitting', 'accepted', 'queued', 'unknown'].includes(task.status)) return;
+    if (!task) return;
+    const guide = task.guidance?.[entry.requestId];
+    if (guide) {
+      if (guide.phase !== 'pending') return;
+      if (guide.queueItem !== entry.id) {
+        guide.queueItem = entry.id;
+        store.saveTask(task);
+      }
+      acknowledgeGuidance(store, task, guide);
+      return;
+    }
+    if (!['submitting', 'accepted', 'queued', 'unknown'].includes(task.status)) return;
     task = accept(task, seq);
     if (task.turn_start !== undefined) return;
     task.queue_item_id = entry.id;
     store.saveTask(task);
     status(task, 'queued', 'task.queued', '任务已进入 DSH 队列。', seq);
+  }
+
+  function removedItem(slot, item, cancelled, seq) {
+    const task = taskAt(slot.id, item.requestId);
+    if (!task) return;
+    const cancel = task.cancellation;
+    const targeted = cancel?.items.some((target) => target.id === item.id && target.requestId === item.requestId);
+    const guide = task.guidance?.[item.requestId];
+    if (cancelled) {
+      if (guide) guide.phase = 'removed';
+      else task.original_removed = true;
+    }
+    if (targeted) {
+      if (cancelled) {
+        if (cancel.removed.length === 0) {
+          status(task, 'cancel_requested', 'task.cancel_requested', '已请求移除该任务的排队项。', seq);
+        }
+        cancel.removed.push(item.id);
+      } else cancel.lost.push(item.id);
+      if (cancel.removed.length + cancel.lost.length === cancel.items.length) {
+        delete task.cancellation;
+        if (cancel.removed.length) {
+          const entry = store.request(cancel.key);
+          store.saveRequest(cancel.key, { ...entry, response: { data: cancelView(task) } });
+        }
+        if (!cancel.lost.length) status(task, 'cancelled', 'task.cancelled', '已从 DSH 队列移除该任务。', seq);
+        else if (cancel.removed.length) {
+          status(task, 'unknown', 'task.cancel_failed', '只移除了部分排队项，其余已离开队列。', seq);
+        }
+      }
+    }
+    if (targeted || cancelled) {
+      store.saveTask(task);
+      if (cancelled && !targeted && !task.cancellation && !waitingGuidance(task) &&
+          !guidanceEntries(task).some(({ phase }) => phase === 'running') && !finishTask(task) && task.original_removed) {
+        status(task, 'cancelled', 'task.cancelled', 'DSH 已移除该任务的排队项。', seq);
+      }
+    }
+    return task;
+  }
+
+  function misplaced(task, guide, seq) {
+    guide.phase = 'removed';
+    store.saveTask(task);
+    emit('session.state_changed', task.session_id, null, '一条插话进入了其他工作所在的轮次，未计入原任务。', seq);
+    finishTask(task);
   }
 
   function applyEvent(slot, event) {
@@ -79,7 +152,7 @@ export function createFollowers({ store, controller, emit, accept, retryMs = 500
     const turn = state.turn;
     switch (type) {
       case 'turn/start':
-        state.turn = { number: data.turn, seq, exclusive: true, tools: {}, approvals: {}, claimed: [] };
+        state.turn = { number: data.turn, seq, exclusive: true, tools: {}, approvals: {}, claimed: [], guides: [] };
         break;
       case 'agent/inbox/spliced': {
         if (!['next-turn', 'next-step'].includes(data.target) || !Array.isArray(data.inserted)) break;
@@ -91,8 +164,10 @@ export function createFollowers({ store, controller, emit, accept, retryMs = 500
           if (data.start < 0 || data.start + removeCount > queue.length) state.queue = null;
           else {
             const removed = queue.splice(data.start, removeCount, ...inserted);
-            if (turn && data.outcome !== 'canceled') {
-              turn.claimed.push(...removed.flatMap((item) => taskAt(id, item.requestId)?.task_id ?? []));
+            for (const item of removed) {
+              const cancelled = data.outcome === 'canceled';
+              const task = removedItem(slot, item, cancelled, seq);
+              if (turn && !cancelled && task) turn.claimed.push(task.task_id);
             }
           }
         }
@@ -106,18 +181,32 @@ export function createFollowers({ store, controller, emit, accept, retryMs = 500
         }
         if (['user', 'retry', 'user-question-reply'].includes(source?.kind)) {
           let task = taskAt(id, source.rpcId);
+          const guide = task?.guidance?.[source.rpcId];
           if (!task || (turn.taskId && task.task_id !== turn.taskId)) {
             turn.exclusive = false;
+            if (guide) { acknowledgeGuidance(store, task, guide); misplaced(task, guide, seq); }
             break;
           }
           task = accept(task, seq);
-          if (task.turn_start !== undefined && task.turn_start !== turn.seq) break;
+          if (guide) {
+            if (!turn.exclusive && !turn.original) {
+              acknowledgeGuidance(store, task, guide);
+              misplaced(task, guide, seq);
+              break;
+            }
+            guide.phase = 'running';
+            (turn.guides ??= []).push(guide.id);
+          } else {
+            if (task.turn_start !== undefined && task.turn_start !== turn.seq && !task.turn_end) break;
+            if (task.request_id === source.rpcId) turn.original = true;
+          }
           turn.taskId = task.task_id;
           task.turn_start = turn.seq;
           task.user_seq = seq;
           store.saveTask(task);
           if (!task.started_at) status(task, 'running', 'task.started', 'DSH 已开始执行任务。', seq);
           else status(task, 'running');
+          if (guide) acknowledgeGuidance(store, task, guide);
         }
         break;
       }
@@ -145,14 +234,20 @@ export function createFollowers({ store, controller, emit, accept, retryMs = 500
       case 'turn/end': {
         if (turn?.number !== data.turn) break;
         const task = turn.taskId ? store.task(turn.taskId) : undefined;
-        const effect = Object.hasOwn(terminalEffects, data.reason?.kind) ? terminalEffects[data.reason.kind] : undefined;
-        if (task && effect) {
-          const [next, summary] = effect;
-          task.turn_end = seq;
+        if (task && !terminal.has(task.status)) {
+          const original = turn.original || (turn.original === undefined && !turn.guides?.length && !task.turn_end);
+          if (original) task.turn_end = seq;
+          if (original || turn.exclusive) task.last_outcome = { kind: data.reason?.kind, seq };
+          for (const guideId of turn.guides ?? []) {
+            const guide = task.guidance[guideId];
+            if (turn.exclusive || original) guide.phase = 'done';
+            else {
+              guide.phase = 'removed';
+              emit('session.state_changed', id, null, '一条插话进入了其他工作所在的轮次，未计入原任务。', seq);
+            }
+          }
           store.saveTask(task);
-          status(task, next, `task.${next}`, summary, seq);
-        } else if (task) {
-          status(task, 'unknown', 'session.state_changed', '暂时无法确认 DSH 任务的结束状态。', seq);
+          if (!finishTask(task)) status(task, 'queued', 'task.queued', '任务还有引导等待处理。', seq);
         }
         for (const id of new Set(turn.claimed)) {
           if (id !== turn.taskId) status(store.task(id), 'unknown', 'session.state_changed', '暂时无法确认排队任务的执行状态。', seq);
@@ -161,6 +256,10 @@ export function createFollowers({ store, controller, emit, accept, retryMs = 500
         state.turn = null;
         break;
       }
+    }
+    if (turn?.exclusive && turn.taskId && state.turn === turn &&
+        store.binding().session_id === id && ['tool/call', 'tool/result', 'assistant/message'].includes(type)) {
+      evaluateProgress(turn, event);
     }
     state.cursor = seq;
     state.anchor = { type, time: event.time };
@@ -181,10 +280,21 @@ export function createFollowers({ store, controller, emit, accept, retryMs = 500
     if (!slot.state.turn && slot.state.queue) {
       const pending = new Set(Object.values(slot.state.queue).flat().map((item) => item.requestId));
       for (const task of store.sessionActiveTasks(slot.id)) {
-        if (task.status === 'queued' && !pending.has(task.request_id)) {
+        if (task.status === 'queued' && !task.cancellation && !pending.has(task.request_id) && !waitingGuidance(task)) {
           status(task, 'unknown', 'session.state_changed', '暂时无法确认排队任务的执行状态。', slot.state.cursor);
         }
       }
+    }
+  }
+
+  function reconcileGuidance(slot) {
+    for (const task of store.sessionActiveTasks(slot.id)) {
+      const unsent = guidanceEntries(task).filter((guide) => guide.phase === 'pending' &&
+        !isGuiding(guide.id) && !store.request(guide.key)?.response);
+      if (!unsent.length) continue;
+      for (const guide of unsent) guide.phase = 'unsent';
+      store.saveTask(task);
+      finishTask(task);
     }
   }
 
@@ -232,6 +342,18 @@ export function createFollowers({ store, controller, emit, accept, retryMs = 500
       state.reported.push(id);
     }
     state.reported = state.reported.filter((id) => !id.startsWith('request:') || pending.has(id));
+  }
+
+  function publishProgress(slot) {
+    const { turn, cursor } = slot.state;
+    if (!turn?.exclusive || !turn.taskId || store.binding().session_id !== slot.id) return;
+    const task = store.task(turn.taskId);
+    if (!task || task.status !== 'running') return;
+    const report = flushProgress(turn, task.last_progress_at);
+    if (!report) return;
+    task.last_progress_at = Date.now();
+    store.saveTask(task);
+    emit('task.progress', slot.id, task, report.summary, cursor, report.importance);
   }
 
   function persist(slot, action) {
@@ -295,7 +417,10 @@ export function createFollowers({ store, controller, emit, accept, retryMs = 500
     persist(slot, () => {
       for (const event of events) applyEvent(slot, event);
       slot.state.cursor = snapshot.cursor;
-      if (snapshot.projections?.asOfSeq === snapshot.cursor) applyProjection(slot, snapshot.projections.values);
+      if (snapshot.projections?.asOfSeq === snapshot.cursor) {
+        applyProjection(slot, snapshot.projections.values);
+        if (slot.state.queue) reconcileGuidance(slot);
+      }
       else { slot.state.queue = null; slot.state.questions = null; }
       publishWaiting(slot);
     });
@@ -409,9 +534,23 @@ export function createFollowers({ store, controller, emit, accept, retryMs = 500
     }
   }
 
+  const progressTimer = setInterval(() => {
+    for (const slot of slots.values()) {
+      if (!slot.ready || !slot.state.turn?.progress) continue;
+      try { persist(slot, () => publishProgress(slot)); }
+      catch { slot.connection?.abort(); }
+    }
+  }, 1000);
+  progressTimer.unref();
+
   return {
     reconcile,
+    finishTask,
     degraded: () => [...slots.values()].some((slot) => !slot.ready),
+    current(id, seq) {
+      const slot = slots.get(id);
+      return slot?.ready && !slot.connection.signal.aborted && slot.state.cursor === seq ? slot.state : undefined;
+    },
     async readyCursor(id, throughSeq = -1) {
       const slot = slots.get(id);
       if (!slot) throw new ApiError('DSH_UNAVAILABLE');
@@ -443,6 +582,7 @@ export function createFollowers({ store, controller, emit, accept, retryMs = 500
     },
     close() {
       disposed = true;
+      clearInterval(progressTimer);
       for (const slot of slots.values()) stop(slot);
     },
   };

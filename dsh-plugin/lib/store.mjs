@@ -60,7 +60,8 @@ export function openStore(dataDir) {
     const events = db.prepare('SELECT seq, value FROM events WHERE seq > ? ORDER BY seq LIMIT ?');
     const protectRecent = db.prepare('SELECT MIN(seq) AS seq FROM events WHERE created >= ?');
     const pruneEvents = db.prepare('DELETE FROM events WHERE seq <= ?');
-    const pruneRequests = db.prepare("DELETE FROM requests WHERE updated < ? AND (done = 1 OR json_extract(value, '$.taskId') IS NULL)");
+    const pruneRequests = db.prepare(`DELETE FROM requests WHERE updated < ? AND (done = 1 OR
+      (json_extract(value, '$.taskId') IS NULL AND json_extract(value, '$.sessionId') IS NULL))`);
 
     const binding = () => parse(readState.get('binding'));
     const reporting = () => parse(readState.get('reporting'));
