@@ -2,7 +2,7 @@
 
 用小七板载麦克风和喇叭测试 MOSS 对话、字幕、表情与播放打断。从团队的《小七-ST7789-网关交接包(1)》导入 Python 网关、配置脚本及原有 21 项测试。设备通过局域网 Qi PCM v1 连接本进程，本进程建立 MOSS 会话。本入口覆盖板端语音链路；DSH 工具与事件订阅见[业务网关](../README.md)，两条链路的统一会话接入仍待开发。
 
-固件由硬件组交付，电脑端网关通过局域网连接板子。[固件源码与板型配置](https://github.com/Qi0331/Zhihuhackathon-SYSU/blob/firmware/st7789-handoff/firmware/README.md)
+固件由硬件组交付，电脑端网关通过局域网连接板子。[固件源码与板型配置](../../firmware/README.md)
 
 ## 个人记忆
 
