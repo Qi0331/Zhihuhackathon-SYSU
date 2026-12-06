@@ -1,10 +1,9 @@
 import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
 
-from personal_memory import PersonalMemory, MemoryDialogue
+from personal_memory import memory_root, PersonalMemory, MemoryDialogue
 from voice_fact_analysis import VoiceFactAnalysis
 
 
@@ -25,12 +24,11 @@ class ScriptedTextModel:
         raise AssertionError(stage)
 
 
-@unittest.skipUnless(os.getenv("QI_MEM_ROOT"), "requires installed Qi Mem")
 class AnalysisRoundTrip(unittest.TestCase):
     def test_extraction_review_selection_and_reopen(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "board.json"
-            root = Path(os.environ["QI_MEM_ROOT"])
+            root = memory_root()
             store = PersonalMemory(root, path)
             model = ScriptedTextModel()
             store.analysis = VoiceFactAnalysis(model)
@@ -59,7 +57,7 @@ class AnalysisRoundTrip(unittest.TestCase):
     def test_local_mode_filters_mixed_turn(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "board.json"
-            store = PersonalMemory(Path(os.environ["QI_MEM_ROOT"]), path)
+            store = PersonalMemory(memory_root(), path)
             try:
                 store.execute(("observe", "我平时喜欢喝茶，今晚想早点睡"))
                 self.assertNotIn("早点睡", path.read_text(encoding="utf-8"))

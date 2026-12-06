@@ -6,6 +6,11 @@ from pathlib import Path
 import re
 import threading
 
+def memory_root():
+    """Resolve the runtime shipped with the board gateway, or a developer's explicit override."""
+    return Path(os.environ.get("QI_MEM_ROOT") or Path(__file__).resolve().parents[1] / "qi-mem")
+
+
 MEMORY_TOOL = {
     "type": "function", "name": "personal_memory",
     "description": "涉及用户以前说过的事情、称呼、习惯、偏好和目标时先查本地记忆。用户直接陈述稳定的个人事实时自动保存。",

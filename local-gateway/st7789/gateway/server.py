@@ -111,8 +111,8 @@ async def run(args) -> None:
         raise SystemExit('未设置 MOSS_API_KEY。请运行 start-gateway.ps1，或先使用 --mock 测试本地音频。')
     memory = None
     if getattr(args, "memory", None):
-        from personal_memory import PersonalMemory
-        memory = PersonalMemory(Path(os.environ["QI_MEM_ROOT"]), args.memory_store, args.memory == "deepseek")
+        from personal_memory import PersonalMemory, memory_root
+        memory = PersonalMemory(memory_root(), args.memory_store, args.memory == "deepseek")
         LOG.info("Qi Mem ready (%s)", args.memory)
     semaphore = asyncio.Semaphore(1)
 
@@ -161,14 +161,15 @@ async def run(args) -> None:
             return connection.respond(404, 'Not found\n')
         return None
 
-    async with serve(handler, args.host, args.port, max_size=4096, max_queue=16,
-                     compression=None, ping_interval=20, ping_timeout=20, process_request=process_request):
-        LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')
-        for addr in local_addresses():
-            LOG.info('Gateway address: ws://%s:%d/device', addr, args.port)
-        LOG.info('Device token file: %s (contents are not printed)', args.token_file)
-        LOG.info('Keep this window open during conversations. Ctrl+C exits.')
-        await asyncio.Future()
+    with memory.owner if memory else contextlib.nullcontext():
+        async with serve(handler, args.host, args.port, max_size=4096, max_queue=16,
+                         compression=None, ping_interval=20, ping_timeout=20, process_request=process_request):
+            LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')
+            for addr in local_addresses():
+                LOG.info('Gateway address: ws://%s:%d/device', addr, args.port)
+            LOG.info('Device token file: %s (contents are not printed)', args.token_file)
+            LOG.info('Keep this window open during conversations. Ctrl+C exits.')
+            await asyncio.Future()
 
 
 def main():
