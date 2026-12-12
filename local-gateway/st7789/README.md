@@ -1,6 +1,6 @@
 # 小七 ST7789 语音网关
 
-用小七板载麦克风和喇叭测试 MOSS 对话、字幕、表情与播放打断。从团队的《小七-ST7789-网关交接包(1)》导入 Python 网关、配置脚本及原有 21 项测试。设备通过局域网 Qi PCM v1 连接本进程，本进程建立 MOSS 会话。可选的 DSH 工具已通过模拟设备验证，事件订阅目前仅在[桌面网关](../README.md)。
+用小七板载麦克风和喇叭测试 MOSS 对话、字幕、表情与播放打断。从团队的《小七-ST7789-网关交接包(1)》导入 Python 网关、配置脚本及原有 21 项测试。设备通过局域网 Qi PCM v1 连接本进程，本进程建立 MOSS 会话。可选的 DSH 工具、事件订阅与主动汇报已通过模拟设备验证。
 
 固件由硬件组交付，电脑端网关通过局域网连接板子。[固件源码与板型配置](../../firmware/README.md)
 
@@ -20,10 +20,18 @@ New-Item -ItemType Directory -Force dsh-plugin/.m0-work | Out-Null
 npm --prefix local-gateway install --no-package-lock
 npm --prefix local-gateway run build
 npm pack ./dsh-plugin --pack-destination dsh-plugin/.m0-work --ignore-scripts
-node dsh-plugin/test/run-m0.mjs --m4 --desktop-exe $exe --bundle $bundle --python $python
+node dsh-plugin/test/run-m0.mjs --m4 --voice --desktop-exe $exe --bundle $bundle --python $python
 ```
 
 检查输出中的 `desktop.tasks=1`、`board.tools=15`、`board.checklist_tasks=1` 和两边的 `artifact=true`。运行目录的 `m4-report.json` 保存计数和断言结果。模拟器由脚本启动，测试确认回调仅供此隔离环境使用。不要将模拟器接到日常实例。复核原生、M2、M3 和 Q11 时沿用同一个包，见[插件回归验证](../../dsh-plugin/README.md#回归验证)。
+
+`--voice` 追加模拟 S1–S8，需要仓库内 Qi Mem 及其依赖。检查 `voice.scenarios`、`voice.reports` 和 `voice.simulated_speech`。合成转写、PCM 及播放回执仅验证软件行为。去掉 `--voice` 可只跑桌面、工具与原生交互回归。
+
+若要同时验证真实工作模型，单独运行下列命令。**需要本机 DSH 已登录，会消耗 DeepSeek 额度**。DSH 通过本机账户组件读取现有登录状态。模型收到隔离环境的上下文和合成验收清单。模拟用户选“设备体验”，脚本检查 `workspace/result.json`，写出 `m4-model-report.json`。本轮只验证工作模型的目标任务，语音侧仍为模拟。见 [M4-4 至 M4-6 记录](../../docs/dsh-plugin/20-m4-voice-validation.md)。
+
+```powershell
+node dsh-plugin/test/run-m0.mjs --m4 --voice --work-model --desktop-exe $exe --bundle $bundle --python $python
+```
 
 ### 接板入口与停用
 
@@ -37,7 +45,9 @@ node dsh-plugin/test/run-m0.mjs --m4 --desktop-exe $exe --bundle $bundle --pytho
 
 在仓库根目录运行 `.\local-gateway\st7789\start-gateway.ps1 -Dsh`。已有合成存档的测试环境可直接用 `python -B local-gateway/st7789/gateway/server.py --dsh --memory local --memory-store <隔离存档路径>`。不要与经历审核共用终端。离线音频 `-Mock` 不执行工作流，使用上面的 `--m4` 复跑。
 
-先询问当前绑定。创建、切换、解绑、提交、引导、取消和模式修改均需在交互终端核对目标、参数及绑定版本，30 秒内输入本次显示的随机码。非交互环境拒绝写入。结果未知先查询并核实电脑端状态，避免重复提交。活动任务取消需要到电脑处理。DSH 不可用时可继续普通对话。当前由用户主动查进展，板端 SSE 和口头审批尚未接入。
+先询问当前绑定。创建、切换、解绑、提交、引导、取消和模式修改均需在交互终端核对目标、参数及绑定版本，30 秒内输入本次显示的随机码。非交互环境拒绝写入。结果未知先查询并核实电脑端状态，避免重复提交。活动任务取消需要到电脑处理。DSH 不可用时可继续普通对话。原生待决项在电脑处理，单选与语音确认仅用于隔离实验。
+
+启用 DSH 后，网关在设备离线时继续订阅 SSE。游标与待播队列默认存放在 `%LOCALAPPDATA%\XiaoQi\reports`，按地址、控制凭证和白名单隔离。请保护存储目录，勿提交数据库。连接恢复后逐条核对当前绑定再播，关闭麦克风时仍可接收输出。服务接受后本机尚未记账即崩溃可能重播。存储不可用或被占用时会提示主动汇报停用。
 
 停用时先结束网关，去掉 `-Dsh` 或 `--dsh` 再按原命令启动。无需修改 Q11 或插件数据库。停用不会取消 DSH 任务、恢复旧绑定或重置汇报模式。请勿同时为同一实例开启两条语音播报路径。
 

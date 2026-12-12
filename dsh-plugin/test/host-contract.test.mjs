@@ -73,6 +73,8 @@ test('registers a reversible anonymous prefix and reports valid V1.0 health', as
   assert.equal(capabilities.sessions.create, true);
   assert.equal(capabilities.sessions.workspaces, false);
   assert.equal(capabilities.tasks.exact_cancel, false);
+  assert.equal(Object.hasOwn(capabilities, 'interaction_lab'), false);
+  assert.equal((await host.request({ url: basePath + '/interactions' })).body.error.code, 'INVALID_ARGUMENT');
   assert.match((await host.request({ headers: { ...auth, 'x-request-id': 'x'.repeat(129) } })).body.request_id, /^[a-f0-9-]{36}$/);
   host.unmount();
 });

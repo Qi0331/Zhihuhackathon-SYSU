@@ -51,7 +51,7 @@
 
 ### M4 软件集成与全语音联调
 
-[M4 任务计划](18-m4-software-integration-plan.md) 承接 009 软件验收。[M4-1 至 M4-3](19-m4-workflow-validation.md) 已用真实宿主、模拟设备和合成任务验证工作流工具。接下来验证板端 SSE 和待播。新增待决交互尚待联审。
+[M4 任务计划](18-m4-software-integration-plan.md) 承接 009 软件验收。[M4-1 至 M4-3](19-m4-workflow-validation.md) 已用真实宿主、模拟设备和合成任务验证工作流工具。[M4-4 至 M4-6](20-m4-voice-validation.md) 已测 SSE、待播、模拟语音和真实工作模型。真实 MOSS 与听感待验。新增待决交互尚待联审。
 
 ### M1 至 M3 的能力声明
 

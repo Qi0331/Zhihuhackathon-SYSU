@@ -111,6 +111,7 @@ def configured_tools(device_token):
 
 class DshTools:
     def __init__(self, client, allowed, confirm):
+        self.client = client
         self.http = client.request
         self.allowed = frozenset(allowed)
         self.confirm = confirm
