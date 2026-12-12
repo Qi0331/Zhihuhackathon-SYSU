@@ -58,6 +58,25 @@ def read_local(origin, path, headers=None):
         conn.close()
 
 
+def request_local(origin, method, path, body=b"", headers=None):
+    """Call a loopback-only service and return its status, type and payload."""
+    u = urlsplit(origin)
+    if (u.scheme not in ("https", "http") or u.hostname not in ("127.0.0.1", "::1", "localhost")
+            or u.username is not None or u.password is not None or u.path not in ("", "/")
+            or u.fragment):
+        raise ValueError("Invalid local origin")
+    client = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+    conn = client(u.hostname, u.port, timeout=2.5)
+    try:
+        request_headers = {"Content-Type": "application/json", **(headers or {})}
+        conn.request(method, path, body=body, headers=request_headers)
+        response = conn.getresponse()
+        data = response.read(7_000_001)
+        return response.status, response.getheader("Content-Type", "application/json"), data
+    finally:
+        conn.close()
+
+
 def gateway(port):
     try:
         h = read_local(f"http://127.0.0.1:{port}", "/health")
@@ -101,6 +120,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/"):
             if self.headers.get("X-Qi-Workbench") != "1" or self.headers.get("Sec-Fetch-Site") == "cross-site":
                 return self.send_error(403)
+            if self.path.startswith("/api/space"):
+                return self.proxy_space()
             if self.path == "/api/memory":
                 data = memories(self.server.store)
             elif self.path == "/api/gateway":
@@ -124,16 +145,62 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def proxy_space(self):
+        """Proxy the local personal-space API without exposing its storage to JS."""
+        if self.headers.get("X-Qi-Workbench") != "1" or self.headers.get("Sec-Fetch-Site") == "cross-site":
+            return self.send_error(403)
+        parsed = urlsplit(self.path)
+        target = parsed.path[len("/api/space"):] or "/"
+        if parsed.query:
+            target += "?" + parsed.query
+        length = int(self.headers.get("Content-Length", "0"))
+        if length > 7 * 1024 * 1024:
+            return self.send_error(413)
+        body = self.rfile.read(length) if length else b""
+        try:
+            status, content_type, payload = request_local(
+                f"http://127.0.0.1:{self.server.space_port}", self.command, target, body,
+                {"Content-Type": self.headers.get("Content-Type", "application/json")},
+            )
+        except (OSError, ValueError, http.client.HTTPException):
+            status, content_type, payload = 503, "application/json; charset=utf-8", json.dumps(
+                {"error": "本机个人空间未启动，请先启动板端网关的资料服务"}, ensure_ascii=False
+            ).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_POST(self):
+        if self.path.startswith("/api/space"):
+            return self.proxy_space()
+        return self.send_error(404)
+
+    def do_PUT(self):
+        if self.path.startswith("/api/space"):
+            return self.proxy_space()
+        return self.send_error(404)
+
+    def do_DELETE(self):
+        if self.path.startswith("/api/space"):
+            return self.proxy_space()
+        return self.send_error(404)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--gateway-port", type=int, default=8765)
     parser.add_argument("--memory-store", type=Path, default=DEFAULT_STORE)
+    parser.add_argument("--space-port", type=int, default=8766)
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-        server.store, server.gateway_port = args.memory_store, args.gateway_port
+        server.store, server.gateway_port, server.space_port = args.memory_store, args.gateway_port, args.space_port
         url = f"http://127.0.0.1:{server.server_port}/"
         print(url, flush=True)
         if args.open:

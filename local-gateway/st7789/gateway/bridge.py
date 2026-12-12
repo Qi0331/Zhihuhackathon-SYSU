@@ -11,6 +11,7 @@ from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 import json
 from personal_memory import MEMORY_TOOL, INSTRUCTIONS, HELP, MemoryDialogue, OPT_OUT, observation_candidate, personal_statement
+from reminders import REMINDER_TOOL, NotifierResult, local_now
 import logging
 import secrets
 import struct
@@ -27,6 +28,13 @@ FACE_TOOL = {
     'parameters': {'type': 'object', 'properties': {
         'scene': {'type': 'string', 'enum': list(SCENE_ICONS)}},
         'required': ['scene'], 'additionalProperties': False},
+}
+KNOWLEDGE_TOOL = {
+    'type': 'function', 'name': 'search_personal_documents',
+    'description': '仅当用户询问自己上传的资料时，检索本机个人知识库并返回可核查的原文片段及位置。',
+    'parameters': {'type': 'object', 'properties': {
+        'query': {'type': 'string', 'description': '用户要检索的具体问题'}},
+        'required': ['query'], 'additionalProperties': False},
 }
 
 
@@ -68,10 +76,12 @@ class Frame:
 
 class Bridge:
     def __init__(self, send_device: Send, send_moss: Send, *, credits: int = 8,
-                 max_pending_frames: int = 500, echo_control=None, memory=None):
+                 max_pending_frames: int = 500, echo_control=None, memory=None, reminders=None, knowledge=None):
         self.dialogue = MemoryDialogue()
         self.final_text = ""
         self.memory = memory
+        self.reminders = reminders
+        self.knowledge = knowledge
         self.memory_tasks = set()
         self.memory_order = asyncio.Lock()
         self.memory_writes = set()
@@ -79,6 +89,11 @@ class Bridge:
         self.memory_result = None
         self.transcribed = asyncio.Event()
         self.echo_control = echo_control
+        self.reminder_callback = None
+        self._reminder_waiting = None
+        self._reminder_epochs = {}
+        self.pending_reminder_results = {}
+        self.pending_knowledge_results = {}
         self._send_device = send_device
         self._send_moss = send_moss
         self._device_lock = asyncio.Lock()
@@ -100,6 +115,91 @@ class Bridge:
         self.speech_turn = 0
         self.face_calls = OrderedDict()
         self.pending_face_results = {}
+
+    def set_reminder_callback(self, callback):
+        self.reminder_callback = callback
+
+    def clear_reminder_waiting(self, event_id=None):
+        if event_id is None or self._reminder_waiting == event_id:
+            self._reminder_waiting = None
+
+    async def speak_commentary(self, event_id, text):
+        """Ask MOSS to speak a reminder without a user turn.
+
+        Returns sent as soon as the commentary append is written to MOSS. Device
+        playback is confirmed later by playback receipts; callers must not treat
+        'sent' as 'played'.
+        """
+        if not self.listening:
+            return NotifierResult(False, "offline")
+        if self.user_speaking:
+            return NotifierResult(False, "busy")
+        if self.inflight or self._reminder_waiting:
+            return NotifierResult(False, "busy")
+        self._reminder_waiting = event_id
+        try:
+            await self.moss_json({"action": "session.commentary.append",
+                                  "event_id": event_id,
+                                  "content": text[:2000],
+                                  "status": "in_progress"})
+            return NotifierResult(True, "sent")
+        except Exception:
+            self._reminder_waiting = None
+            return NotifierResult(False, "error")
+
+    def start_reminder_call(self, data):
+        call_id = data.get("call_id")
+        if not self.listening or not isinstance(call_id, str) or not call_id:
+            return
+        task = asyncio.create_task(
+            self.reminder_call(call_id, self.speech_turn, data.get("arguments")))
+        self.memory_tasks.add(task)
+        task.add_done_callback(self.finish_memory_task)
+
+    def start_knowledge_call(self, data):
+        call_id = data.get('call_id')
+        if not self.listening or not isinstance(call_id, str) or not call_id:
+            return
+        task = asyncio.create_task(self.knowledge_call(call_id, self.speech_turn, data.get('arguments')))
+        self.memory_tasks.add(task)
+        task.add_done_callback(self.finish_memory_task)
+
+    async def knowledge_call(self, call_id, turn, arguments):
+        try:
+            args = json.loads(arguments or '{}')
+            query = args.get('query') if isinstance(args, dict) else None
+            if not isinstance(query, str) or not 0 < len(query.strip()) <= 200:
+                result = {'error': '请提供不超过 200 字的资料检索问题'}
+            else:
+                rows = await asyncio.to_thread(self.knowledge.search, 'local-user', query.strip(), top_k=3)
+                result = {'sources': [
+                    {'document_id': row['document_id'], 'chunk_id': row['chunk_id'],
+                     'title': row['title'], 'location': row['location'], 'content': row['content'][:800]}
+                    for row in rows], 'has_evidence': bool(rows)}
+        except (TypeError, ValueError, KeyError):
+            result = {'error': '资料检索参数无效'}
+        except Exception:
+            logging.getLogger(__name__).warning('Personal document search failed')
+            result = {'error': '本机资料检索暂不可用'}
+        if self.listening and self.speech_turn == turn:
+            self.pending_knowledge_results[call_id] = turn
+            await self.moss_json({'action': 'conversation.item.create', 'item': {
+                'type': 'function_call_output', 'call_id': call_id,
+                'output': json.dumps(result, ensure_ascii=False)}})
+
+    async def reminder_call(self, call_id, turn, arguments):
+        try:
+            args = json.loads(arguments or "{}")
+            if not isinstance(args, dict):
+                args = {}
+        except (TypeError, ValueError):
+            args = {}
+        result = self.reminders.handle(args, now=local_now())
+        if self.listening and self.speech_turn == turn:
+            self.pending_reminder_results[call_id] = turn
+            await self.moss_json({"action": "conversation.item.create", "item": {
+                "type": "function_call_output", "call_id": call_id,
+                "output": json.dumps(result, ensure_ascii=False)}})
 
     async def apply_memory(self, request, turn):
         try:
@@ -128,6 +228,8 @@ class Bridge:
             return
         self.final_text = text.strip()[:513]
         request = self.dialogue.interpret(text, self.speech_turn)
+        if not request and getattr(self.memory, "governed", False) and self.final_text and not OPT_OUT.search(text):
+            request = ("observe", self.final_text)
         if not request and getattr(self.memory, "analysis", None) and observation_candidate(text):
             request = ("observe", self.final_text)
         if request:
@@ -156,7 +258,7 @@ class Bridge:
                     and 0 < len(self.final_text) <= 512 and not OPT_OUT.search(self.final_text)):
                 keyword = args.get("keyword")
                 if args.get("intent") == "recall" and isinstance(keyword, str) and 0 < len(keyword.strip()) <= 64:
-                    if not self.memory_result or result.get("matches") == []:
+                    if not self.memory_result or not result.get("matches"):
                         result = await self.apply_memory(("recall", keyword.strip()), turn)
                 elif not self.memory_result and args.get("intent") == "remember" and personal_statement(self.final_text):
                     result = await self.apply_memory(("observe", self.final_text.strip("。， ")), turn)
@@ -251,6 +353,9 @@ class Bridge:
         reply = Reply(*key, self._epoch)
         self.replies[key] = reply
         self._epochs[reply.epoch] = reply
+        if self._reminder_waiting:
+            self._reminder_epochs[reply.epoch] = self._reminder_waiting
+            self._reminder_waiting = None
         await self.device_json({'type': 'audio.start', 'epoch': reply.epoch})
         if self.listening and not self.user_speaking:
             self.waiting_for_reply = False
@@ -291,7 +396,11 @@ class Bridge:
         if not isinstance(data, dict):
             raise ProtocolError('MOSS event data must be an object')
         if action == 'response.function_call_arguments.done':
-            if self.memory and data.get('name') == MEMORY_TOOL['name']:
+            if self.reminders and data.get('name') == REMINDER_TOOL['name']:
+                self.start_reminder_call(data)
+            elif self.knowledge and data.get('name') == KNOWLEDGE_TOOL['name']:
+                self.start_knowledge_call(data)
+            elif self.memory and data.get('name') == MEMORY_TOOL['name']:
                 self.start_memory_call(data)
             else:
                 await self.choose_face(data)
@@ -299,9 +408,13 @@ class Bridge:
             item = data.get('item')
             if isinstance(item, dict) and item.get('type') == 'function_call_output':
                 call_id = item.get('call_id')
-                if isinstance(call_id, str) and self.pending_face_results.pop(call_id, None) == self.speech_turn:
-                    if not self.user_speaking:
-                        await self.moss_json({'action': 'response.create', 'response': {'call_ids': [call_id]}})
+                if isinstance(call_id, str):
+                    face = self.pending_face_results.pop(call_id, None)
+                    reminder = self.pending_reminder_results.pop(call_id, None)
+                    knowledge = self.pending_knowledge_results.pop(call_id, None)
+                    if (face == self.speech_turn) or (reminder == self.speech_turn) or (knowledge == self.speech_turn):
+                        if not self.user_speaking:
+                            await self.moss_json({'action': 'response.create', 'response': {'call_ids': [call_id]}})
         elif action == 'input.speech.started' and self.listening:
             self.speech_turn += 1
             self.transcribed = asyncio.Event()
@@ -362,6 +475,9 @@ class Bridge:
             self.echo_control.reset()
         self.pending = deque(f for f in self.pending if f.reply is not reply)
         await self.device_json({'type': 'audio.stop', 'epoch': reply.epoch})
+        event = self._reminder_epochs.pop(reply.epoch, None)
+        if event and self.reminder_callback:
+            await self.reminder_callback(event, "failed")
         if self.listening:
             await self.show_icon((self.scene_icon or 'thinking') if self.waiting_for_reply else 'microphone')
         self._changed.set()
@@ -372,6 +488,9 @@ class Bridge:
             reply.completed = True
             await self.moss_json({'action': 'playback.completed', 'run_id': reply.run_id, 'turn_id': reply.turn_id})
             await self.device_json({'type': 'audio.end', 'epoch': reply.epoch})
+            event = self._reminder_epochs.pop(reply.epoch, None)
+            if event and self.reminder_callback:
+                await self.reminder_callback(event, "delivered")
             if self.listening:
                 await self.show_icon((self.scene_icon or 'thinking') if self.waiting_for_reply else 'microphone')
 
@@ -462,7 +581,7 @@ class Bridge:
             self._changed.set()
 
 
-async def configure_moss(ws, instructions: str, memory=False) -> str:
+async def configure_moss(ws, instructions: str, memory=False, reminders=False, knowledge=False) -> str:
     """Wait for each configuration acknowledgement before the device can upload."""
     async def exchange(message: dict, expected: str) -> dict:
         await ws.send(json.dumps(message, ensure_ascii=False))
@@ -483,9 +602,19 @@ async def configure_moss(ws, instructions: str, memory=False) -> str:
     attached = await exchange({'action': 'attach_session', 'session_id': None}, 'session_attached')
     await exchange({'action': 'session.update', 'session': {'persona': {'name': '小七',
                     'prompt': '你叫小七，是一个友善、简洁的中文语音助手。'},
-                    'instructions': instructions + (INSTRUCTIONS if memory else '') + '\n遇到难题或日常逗乐，先调用一次 show_expression 再自然回答。'
+                    'instructions': instructions
+                    + (INSTRUCTIONS if memory else '')
+                    + ('\n用户提出提醒时先调用 personal_reminder 的 create；把返回的日期、时间和时区复述给用户，'
+                       '确认后再次调用 create 且 confirmed=true。不要猜测日期时间；提醒不要写入长期记忆。'
+                       if reminders else '')
+                    + ('\n用户询问个人上传资料时调用 search_personal_documents；只引用返回的原文片段及位置。'
+                       '若 has_evidence 为 false，不要编造资料来源。' if knowledge else '')
+                    + '\n遇到难题或日常逗乐，先调用一次 show_expression 再自然回答。'
                     '与个人资料无关的普通问答直接回答。表情仅供屏幕显示，勿念出标签、解释选图或重复调用。',
-                    'tools': [FACE_TOOL, MEMORY_TOOL] if memory else [FACE_TOOL]}}, 'session.updated')
+                    'tools': [FACE_TOOL]
+                    + ([MEMORY_TOOL] if memory else [])
+                    + ([REMINDER_TOOL] if reminders else [])
+                    + ([KNOWLEDGE_TOOL] if knowledge else [])}}, 'session.updated')
     media = await exchange({'action': 'media.configure', 'input_audio': {'format': 'pcm16'},
                             'output_audio': {'format': 'pcm16', 'sample_rate': RATE},
                             'playback': 'client'}, 'media.configured')

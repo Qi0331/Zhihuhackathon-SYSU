@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import sys
+import threading
 import wave
 
 from websockets.asyncio.client import connect
@@ -43,20 +45,21 @@ def local_addresses() -> list[str]:
     return sorted(values)
 
 
-async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None, echo_mode='auto', memory=None, on_ready=None) -> None:
+async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None, echo_mode='auto', memory=None, reminders=None, scheduler=None, knowledge=None) -> None:
     hello = json.loads(await asyncio.wait_for(device.recv(), timeout=10))
     if (not isinstance(hello, dict) or hello.get('type') != 'hello' or hello.get('version') != 1 or
             hello.get('input_rate') != 16000 or hello.get('output_rate') != 24000):
         raise ProtocolError('Firmware must use Qi PCM protocol v1, input 16 kHz, output 24 kHz')
-    session_id = await configure_moss(moss, instructions, memory=memory is not None)
-    if on_ready:
-        on_ready()
+    session_id = await configure_moss(moss, instructions, memory=memory is not None,
+                                      reminders=reminders is not None, knowledge=knowledge is not None)
     echo = None
     if echo_mode == 'auto' and hello.get('aec') is False:
         from echo_control import PlaybackEchoControl
         echo = PlaybackEchoControl()
     LOG.info('Gateway playback echo control: %s', 'active' if echo else 'bypass')
-    bridge = Bridge(device.send, moss.send, echo_control=echo, memory=memory)
+    bridge = Bridge(device.send, moss.send, echo_control=echo, memory=memory, reminders=reminders, knowledge=knowledge)
+    if scheduler:
+        scheduler.attach_bridge(bridge)
     await bridge.device_json({'type': 'hello', 'version': 1, 'session_id': session_id})
     LOG.info('Device connected; AEC reference configured: %s', bool(hello.get('aec')))
     activity = {'last_receipt': asyncio.get_running_loop().time()}
@@ -94,6 +97,8 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
         for task in done:
             task.result()
     finally:
+        if scheduler:
+            scheduler.detach_bridge(bridge)
         bridge.listening = False
         tasks.extend(bridge.memory_tasks - bridge.memory_writes)
         for task in tasks:
@@ -114,13 +119,43 @@ async def run(args) -> None:
     memory = None
     if getattr(args, "memory", None):
         from personal_memory import PersonalMemory, memory_root
-        memory = PersonalMemory(memory_root(), args.memory_store, args.memory == "deepseek")
+        if args.memory == "governed":
+            from governed_memory import GovernedVoiceMemory
+            memory = GovernedVoiceMemory(memory_root(), args.governed_memory_store)
+        else:
+            memory = PersonalMemory(memory_root(), args.memory_store, args.memory == "deepseek")
         LOG.info("Qi Mem ready (%s)", args.memory)
+    reminder_store = None
+    reminder_service = None
+    reminder_scheduler = None
+    reminder_task = None
+    if getattr(args, "reminders", False):
+        from reminders import ReminderStore, ReminderService, ReminderScheduler, PersonalMemoryLookup
+        reminder_store = ReminderStore(getattr(args, "reminder_store",
+            Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "reminders" / "reminders.db"))
+        reminder_service = ReminderService(reminder_store)
+        reminder_scheduler = ReminderScheduler(
+            reminder_store, reminder_service,
+            memory=PersonalMemoryLookup(memory) if memory else None)
+        reminder_task = asyncio.create_task(reminder_scheduler.run())
+        LOG.info("Reminders ready: %s", reminder_store.path)
+    knowledge = None
+    if getattr(args, "knowledge", False):
+        root = Path(os.environ.get("QI_MEM_ROOT") or HERE.parent / "qi-mem")
+        sys.path.insert(0, str(root.resolve()))
+        from knowledge_base import KnowledgeBase
+        knowledge = KnowledgeBase(args.knowledge_store,
+                                  model_name=os.environ.get("QI_KNOWLEDGE_MODEL", r"D:\a-mem\models\all-MiniLM-L6-v2"))
+        LOG.info("Personal knowledge ready: %s", args.knowledge_store)
+    local_api = None
+    if knowledge is not None or reminder_service is not None or getattr(memory, "governed", False):
+        from local_api import create_local_api
+        local_api = create_local_api(knowledge, reminder_service,
+                                     candidates=memory if getattr(memory, "governed", False) else None,
+                                     port=getattr(args, "local_api_port", 8766))
+        threading.Thread(target=local_api.serve_forever, daemon=True, name="qi-local-page").start()
+        LOG.info("Local page: http://127.0.0.1:%d/", local_api.server_port)
     semaphore = asyncio.Semaphore(1)
-    state = {"device": False, "voice": False, "memory": getattr(args, "memory", None) or "off"}
-
-    def voice_ready():
-        state["voice"] = True
 
     async def handler(device):
         auth = device.request.headers.get('Authorization', '')
@@ -131,24 +166,26 @@ async def run(args) -> None:
             await device.close(1013, 'One device at a time')
             return
         async with semaphore:
-            state["device"] = True
             try:
                 if args.mock:
-                    mock = MockMoss()
+                    mock = MockMoss(auto_tone=not getattr(args, "reminders", False))
                     try:
                         with contextlib.ExitStack() as stack:
                             path = getattr(args, 'record_mic', None)
                             recorder = stack.enter_context(wave.open(str(path), 'wb')) if path else None
                             if recorder:
                                 recorder.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
-                            await relay(device, mock, args.instructions, record_mic=recorder, echo_mode=getattr(args, "echo_control", "auto"))
+                            await relay(device, mock, args.instructions, record_mic=recorder, echo_mode=getattr(args, "echo_control", "auto"),
+                                        memory=memory if getattr(memory, "governed", False) else None,
+                                        reminders=reminder_service, scheduler=reminder_scheduler, knowledge=knowledge)
                     finally:
                         await mock.close()
                 else:
                     async with connect(ENDPOINT, additional_headers={'Authorization': 'Bearer ' + key},
                                        max_size=2 * 1024 * 1024, max_queue=16, compression=None,
                                        open_timeout=15, ping_interval=20, ping_timeout=20) as moss:
-                        await relay(device, moss, args.instructions, memory=memory, echo_mode=getattr(args, "echo_control", "auto"), on_ready=voice_ready)
+                        await relay(device, moss, args.instructions, memory=memory, echo_mode=getattr(args, "echo_control", "auto"),
+                                    reminders=reminder_service, scheduler=reminder_scheduler, knowledge=knowledge)
             except ConnectionClosed:
                 LOG.info('Conversation closed')
             except Exception as exc:
@@ -159,25 +196,38 @@ async def run(args) -> None:
                 with contextlib.suppress(ConnectionClosed):
                     await device.send(json.dumps({'type': 'error', 'message': message}, ensure_ascii=False))
             finally:
-                state.update(device=False, voice=False)
                 await device.close()
 
     async def process_request(connection, request):
         if request.path == '/health':
-            return connection.respond(200, json.dumps({'ok': True, 'mode': 'mock' if args.mock else 'moss', 'protocol': 1, **state}))
+            return connection.respond(200, json.dumps({'ok': True, 'mode': 'mock' if args.mock else 'moss', 'protocol': 1}))
         if request.path not in ('/', '/device'):
             return connection.respond(404, 'Not found\n')
         return None
 
-    with memory.owner if memory else contextlib.nullcontext():
-        async with serve(handler, args.host, args.port, max_size=4096, max_queue=16,
-                         compression=None, ping_interval=20, ping_timeout=20, process_request=process_request):
-            LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')
-            for addr in local_addresses():
-                LOG.info('Gateway address: ws://%s:%d/device', addr, args.port)
-            LOG.info('Device token file: %s (contents are not printed)', args.token_file)
-            LOG.info('Keep this window open during conversations. Ctrl+C exits.')
-            await asyncio.Future()
+    try:
+        with memory.owner if memory else contextlib.nullcontext():
+            async with serve(handler, args.host, args.port, max_size=4096, max_queue=16,
+                             compression=None, ping_interval=20, ping_timeout=20, process_request=process_request):
+                LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')
+                for addr in local_addresses():
+                    LOG.info('Gateway address: ws://%s:%d/device', addr, args.port)
+                LOG.info('Device token file: %s (contents are not printed)', args.token_file)
+                LOG.info('Keep this window open during conversations. Ctrl+C exits.')
+                await asyncio.Future()
+    finally:
+        if local_api:
+            local_api.shutdown()
+            local_api.server_close()
+        if knowledge:
+            knowledge.close()
+        if reminder_task:
+            reminder_task.cancel()
+            await asyncio.gather(reminder_task, return_exceptions=True)
+        if reminder_store:
+            reminder_store.close()
+        if memory is not None and hasattr(memory, "close"):
+            memory.close()
 
 
 def main():
@@ -189,11 +239,21 @@ def main():
     parser.add_argument('--token-file', type=Path, default=HERE / 'device-token.txt')
     parser.add_argument('--instructions', default='用简短自然的中文回答。用户修正问题时，按最新要求继续对话。')
     parser.add_argument('--record-mic', type=Path, help='With --mock, explicitly record up to 60 seconds of microphone PCM to WAV')
-    parser.add_argument('--memory', choices=['local', 'deepseek'])
+    parser.add_argument('--memory', choices=['local', 'deepseek', 'governed'])
     parser.add_argument('--memory-store', type=Path, default=Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "memory" / "board.json")
+    parser.add_argument('--governed-memory-store', type=Path,
+                        default=Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "governed-memory")
+    parser.add_argument('--reminders', action='store_true',
+                        help='Enable the independent local reminder scheduler')
+    parser.add_argument('--reminder-store', type=Path,
+                        default=Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "reminders" / "reminders.db")
+    parser.add_argument('--knowledge', action='store_true', help='Enable the local personal document library')
+    parser.add_argument('--knowledge-store', type=Path,
+                        default=Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "knowledge")
+    parser.add_argument('--local-api-port', type=int, default=8766)
     args = parser.parse_args()
-    if args.mock and args.memory:
-        parser.error('--memory requires a voice session')
+    if args.mock and args.memory and args.memory != 'governed':
+        parser.error('legacy memory modes require a voice session')
     if args.record_mic and not args.mock:
         parser.error('--record-mic is only available with --mock')
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
