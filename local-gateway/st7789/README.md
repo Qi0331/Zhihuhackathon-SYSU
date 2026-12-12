@@ -48,6 +48,18 @@
 
 后续在同一目录运行启动命令即可。原电脑的记忆继续使用原存档，新电脑首次启动使用独立存档。已有开发环境可通过 `QI_MEM_ROOT` 和 `QI_MEM_PYTHON` 分别覆盖内核位置和预装依赖的解释器。普通部署可直接使用脚本默认值。
 
+## 主动提醒（实验）
+
+单用户提醒使用独立的 `%LOCALAPPDATA%\XiaoQi\reminders\reminders.db`，不写入
+`board.json`，也不伪装成 DSH 事件。启动时加 `-Reminders`；MOSS 通过
+`personal_reminder` 工具创建/确认/查询/取消，到期后由本地调度器主动发起
+`session.commentary.append`。完整调用链、数据格式和实机验证边界见
+[REMINDERS.md](REMINDERS.md)。
+
+```powershell
+.\start-gateway.ps1 -Memory local -Reminders
+```
+
 ## 外放回声与打断
 
 实机观察：距离约 40 厘米时，连续快读较难打断，降低喇叭音量后改善。此前 15 次成功触发的云端停止均已转发并收到设备回执。录音及打断日志均留在测试电脑。
@@ -59,6 +71,28 @@
 - 默认 `auto` 仅在设备握手明确上报 `aec=false` 时启用；`off` 可直接回到原始上行。离线匹配不能覆盖所有房间混响、声学失真和延迟。实际收益以同板对照为准。
 
 ## 本机启动
+
+### 资料、提醒与待确认记忆页面
+
+只在当前电脑使用的页面位于 [http://127.0.0.1:8766/](http://127.0.0.1:8766/)；网关仅把此页面绑定到回环地址，不向局域网设备开放。离线预览资料与提醒：
+
+```powershell
+.\start-gateway.ps1 -Mock -Knowledge -Reminders
+```
+
+资料支持 TXT、Markdown、文本型 PDF、DOCX 的上传、原文查看、检索、替换和删除。PDF 引用显示真实页码，DOCX 显示段落；扫描 PDF、旧版 `.doc`、OCR 暂不支持。资料默认保存在 `%LOCALAPPDATA%\XiaoQi\knowledge`；可用 `-KnowledgeStore` 指定目录。知识索引默认使用本机 `D:\a-mem\models\all-MiniLM-L6-v2`；其他电脑可通过 `QI_KNOWLEDGE_MODEL` 指向可用的本地 Embedding 模型。
+
+真实语音会话启用 `-Knowledge` 后，小七可通过 `search_personal_documents` 只读检索个人资料；仅所问问题命中的原文片段和来源会回传给 MOSS，不上传完整资料文件。资料语义改写可能检索不到，空结果不会补造引用。页面视觉与交互规则见 [DESIGN.md](gateway/pages/DESIGN.md)。
+
+候选记忆及提取理由需使用新版治理模式：
+
+```powershell
+.\start-gateway.ps1 -Memory governed -Knowledge -Reminders
+```
+
+仅预览本机已有候选、不连接真实 MOSS 时可加 `-Mock`。模拟会话不会把测试语音识别成新候选。
+
+治理模式默认调用本机 Ollama `qwen2.5:7b`；模型地址和名称可用 `QI_MEMORY_BASE_URL`、`QI_MEMORY_MODEL` 配置。它使用独立存档，不读取旧 `board.json`。页面中的候选可确认或拒绝；旧 `-Memory local/deepseek` 不会产生新版候选。真实 MOSS 的主动提醒播报及设备播放仍需实机验证。
 
 Windows、Python 3.11+，在本目录运行：
 

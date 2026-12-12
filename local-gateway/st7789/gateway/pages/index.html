@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>小七 · 个人空间</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand"><span class="mark">七</span><span><strong>小七</strong><small>PERSONAL SPACE</small></span></div>
+      <span id="connection" class="connection">正在连接本地网关…</span>
+    </header>
+    <main>
+      <section class="intro">
+        <p class="eyebrow">QI · YOUR PRIVATE CONTEXT</p>
+        <h1>把重要的事，<br>留在自己身边<span>。</span></h1>
+        <p>资料、提醒与待确认记忆都保存在本机。每条资料回答都能回到原文。</p>
+      </section>
+      <nav class="tabs" aria-label="功能页面">
+        <button class="tab active" data-tab="knowledge" aria-selected="true">个人资料</button>
+        <button class="tab" data-tab="reminders" aria-selected="false">主动提醒</button>
+        <button class="tab" data-tab="candidates" aria-selected="false">待确认记忆</button>
+      </nav>
+      <div id="notice" role="status" aria-live="polite"></div>
+      <section id="knowledge" class="panel active">
+        <div class="section-heading"><div><p class="eyebrow">01 / KNOWLEDGE</p><h2>让资料有迹可循</h2></div><p>支持 TXT、Markdown、文本型 PDF 与 DOCX，单份最多 5 MB。</p></div>
+        <div class="grid">
+          <form id="upload-form" class="card">
+            <h3>导入资料</h3><p>原文件保存在本机，检索结果标出真实来源位置。</p>
+            <label>选择文件<input id="upload-file" type="file" accept=".txt,.md,.markdown,.pdf,.docx" required></label>
+            <label>标题（可选）<input id="upload-title" type="text" maxlength="160" placeholder="默认使用文件名"></label>
+            <button class="primary" type="submit">上传并建立索引 <span aria-hidden="true">↗</span></button>
+          </form>
+          <form id="search-form" class="card">
+            <h3>检索资料</h3><p>只展示能定位到原文的片段；没有证据时会直接说明。</p>
+            <label>你想查什么？<input id="search-query" type="search" required placeholder="例如：活动几点开始？"></label>
+            <button class="primary" type="submit">查找原文 <span aria-hidden="true">↗</span></button>
+            <div id="search-results" class="results"></div>
+          </form>
+        </div>
+        <div class="list-heading"><h3>我的资料</h3><button id="refresh-docs" class="quiet" type="button">刷新</button></div>
+        <div id="documents" class="items"></div>
+      </section>
+      <section id="reminders" class="panel">
+        <div class="section-heading"><div><p class="eyebrow">02 / REMINDERS</p><h2>在合适的时候提醒我</h2></div><p>创建后先核对时间，再确认启用。离线时提醒会保留。</p></div>
+        <form id="reminder-form" class="card compact">
+          <label>提醒事项<input id="reminder-text" type="text" maxlength="500" required placeholder="例如：准备明天的会议资料"></label>
+          <label>本地日期与时间<input id="reminder-time" type="datetime-local" required></label>
+          <button class="primary" type="submit">创建待确认提醒 <span aria-hidden="true">↗</span></button>
+        </form>
+        <div class="list-heading"><h3>我的提醒</h3><button id="refresh-reminders" class="quiet" type="button">刷新</button></div>
+        <div id="reminder-list" class="items"></div>
+      </section>
+      <section id="candidates" class="panel">
+        <div class="section-heading"><div><p class="eyebrow">03 / MEMORY</p><h2>小七注意到的事</h2></div><p>模型提出的偏好、目标与决定需要你确认，才会进入长期记忆。</p></div>
+        <div id="candidate-list" class="items"></div>
+      </section>
+    </main>
+    <footer>小七 · 数据留在本机 · <span id="footer-status">本地网关</span></footer>
+  </div>
+</body>
+</html>

@@ -19,6 +19,7 @@
 | --- | --- |
 | 查看硬件同学交付的 ESP-IDF 工程 | [固件源码与板型配置](firmware/README.md) |
 | 用小七的麦克风和喇叭对话，测试打断和个人记忆 | [ST7789 板端启动与实测指南](local-gateway/st7789/README.md) |
+| 在电脑上管理资料、提醒与待确认记忆 | [本机个人空间与启动方式](local-gateway/st7789/README.md#本机启动) |
 | 在新电脑运行小七 | [下载与首次配置](local-gateway/st7789/README.md#新电脑准备) · [随仓库分发的 Qi Mem 内核](local-gateway/st7789/qi-mem/README.md) |
 | 启用 DeepSeek 整理长期记忆 | [模式选择、Key 配置与实测示例](local-gateway/st7789/README.md#选择记忆模式) |
 | 连接桌面网关与 DSH 插件，验证工具和事件汇报 | [桌面网关联调指南](local-gateway/EVENING_TEST.md) |
@@ -67,6 +68,8 @@
 优先自研 ESP32-S3 音频 PCB；Korvo-2 V3.1 是参考和可选对照，不是默认采购项；不考虑 ESP32-P4。候选 ESP32-S3-WROOM-1-N16R8、ES7210、ES8311、NS4150 系列、模拟 MEMS 麦克风（单麦或双麦待定）、DAC 回采 AEC、4 Ω / 3 W 扬声器。具体器件、BOM、PCB、屏幕和声学设计需审查及实测。旧 YD-ESP32-23 单麦克风方案保留作为对照。
 
 ## 项目状态及边界
+
+2026-12-12 新增板端本机个人空间：资料支持 TXT、Markdown、文本型 PDF、DOCX 上传、检索、原文位置引用、替换和删除；提醒支持本机确认、调度及模拟播放回执；新版 Qi Mem 治理模式可在页面展示对话产生的待确认记忆及理由。板端 MOSS 工具可只读检索个人资料。上述本机接口已通过离线测试；真实 MOSS 主动提醒、实体设备播放及 DSH 会话级资料授权仍待联调。[使用和边界](local-gateway/st7789/README.md#本机启动)。
 
 产品层架构已确认；MOSS/DSH 联调、会话接管、关键事件汇报、全双工及 AEC、知乎实际调用、会话级知识权限等仍待验证。现有仓库文档及候选设计不是交付完成证明。
 
