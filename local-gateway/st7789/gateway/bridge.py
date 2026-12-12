@@ -82,6 +82,7 @@ class Bridge:
         self.output = None
         self.voice_id = voice_id
         self.dsh_seen = set()
+        self.submitted_turn = None
         self.dsh_calls = {}
         self.dialogue = MemoryDialogue()
         self.final_text = ""
@@ -341,11 +342,15 @@ class Bridge:
             return self.listening and turn == self.speech_turn and call_id in self.dsh_calls
 
         async def run():
+            continue_reply = True
             try:
                 raw = data.get('arguments', {})
                 args = json.loads(raw) if isinstance(raw, str) else raw
                 if len(self.dsh_calls) > 8:
                     result = {'ok': False, 'code': 'TOOL_BUSY'}
+                elif self.submitted_turn == turn and name in ('qi_get_task', 'qi_list_tasks'):
+                    result = {'skipped': True, 'reason': '任务已受理，等待主动汇报。'}
+                    continue_reply = False
                 else:
                     if not TOOLS[name]['read_only']:
                         await asyncio.wait_for(ready.wait(), 3)
@@ -356,6 +361,9 @@ class Bridge:
                         result = await control.cancel_prompt(args, call_id, current)
                     else:
                         result = await self.dsh.invoke(self.voice_id, call_id, name, args, current)
+                        if (name == 'qi_submit_task' and current() and result.get('ok') is True
+                                and result.get('data', {}).get('status') == 'accepted'):
+                            self.submitted_turn = turn
             except DshError as exc:
                 result = {'ok': False, 'code': exc.code}
             except TimeoutError:
@@ -368,7 +376,8 @@ class Bridge:
                     output = json.dumps({'ok': False, 'code': 'RESULT_TOO_LARGE'})
                 async with self._moss_lock:
                     if current():
-                        self.pending_results[call_id] = turn
+                        if continue_reply:
+                            self.pending_results[call_id] = turn
                         await self._send_moss(json.dumps({'action': 'conversation.item.create', 'item': {
                             'type': 'function_call_output', 'call_id': call_id, 'output': output}}))
 

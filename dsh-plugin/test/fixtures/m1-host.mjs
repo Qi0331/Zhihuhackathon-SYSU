@@ -81,15 +81,20 @@ export function apply(ctx) {
     if (gate) {
       await writeFile(join(root, `${gate}-entered`), 'entered');
       await wait(`${gate}-release`, signal);
+      if (gate === 'm2-guidance') {
+        yield* textResponse('stop', '已按引导复查登录，刷新测试未执行。');
+        return;
+      }
     }
     const progress = /^m1-fixture: report (m2-[a-z]+)$/.exec(instruction ?? '')?.[1];
     if (progress) {
       if (!calls.has(progress)) {
         calls.add(progress);
         const count = progress === 'm2-high' ? 3 : 1;
+        const text = '登录仅在测试环境失败，初步怀疑配置差异。';
         yield { type: 'block-start', index: 0, blockType: 'text' };
-        yield { type: 'text-delta', index: 0, text: 'M2 fixture progress' };
-        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'M2 fixture progress' } };
+        yield { type: 'text-delta', index: 0, text };
+        yield { type: 'block-end', index: 0, block: { type: 'text', text } };
         for (const event of toolResponse(Array.from({ length: count }, (_, index) => ({
           id: `${progress}-${index}`, name: count === 3 ? 'qi_m2_failure' : 'qi_m1_noop', arguments: '{}',
         })))) yield 'index' in event ? { ...event, index: event.index + 1 } : event;

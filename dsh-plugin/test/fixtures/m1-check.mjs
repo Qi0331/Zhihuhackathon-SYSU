@@ -211,6 +211,8 @@ export async function verifyM1({ root, origin, token, restart }) {
       assert.equal(received.event.binding_version_at_event, 2);
       assert.equal(received.event.is_current_binding_at_event, false);
       assert.equal(received.speak, false);
+      const view = await getTask(task.task_id);
+      assert.ok(received.event.summary === (type === 'task.failed' ? view.error_summary : view.result_summary));
     }
 
     const approval = await success(client.submitTask({ instruction: 'm1-fixture: approval', expected_binding_version: 2 }));
@@ -369,17 +371,20 @@ export async function verifyM1({ root, origin, token, restart }) {
     await taskState(removable.task_id, 'queued');
     const cancellation = client.cancelTask(removable.task_id, v);
     assert.equal((await success(cancellation)).status, 'cancel_requested');
-    await taskState(removable.task_id, 'cancelled');
+    const cancelled = await taskState(removable.task_id, 'cancelled');
     assert.equal((await success(cancellation)).status, 'cancel_requested');
     await eventSeen(removable.task_id, 'task.cancel_requested');
-    await eventSeen(removable.task_id, 'task.cancelled');
+    const stopped = await eventSeen(removable.task_id, 'task.cancelled');
+    assert.ok(stopped.speak && stopped.event.summary === cancelled.result_summary);
     await signalFor('m2-primary-release');
     await eventual(() => existsSync(join(root, 'm2-guidance-entered')), Boolean, 'M2 guidance round entered');
     await taskState(active.task_id, 'running');
     assert.equal(seen.filter(({ event }) => event.task_id === active.task_id && event.type === 'task.completed').length, 0);
     await signalFor('m2-guidance-release');
-    await taskState(active.task_id, 'completed');
-    await eventSeen(active.task_id, 'task.completed');
+    const completed = await taskState(active.task_id, 'completed');
+    const finished = await eventSeen(active.task_id, 'task.completed');
+    assert.ok(finished.speak && finished.event.summary === completed.result_summary);
+    assert.ok(completed.result_summary === '已按引导复查登录，刷新测试未执行。');
     assert.equal(seen.filter(({ event }) => event.task_id === active.task_id && event.type === 'task.completed').length, 1);
     assert.equal(existsSync(join(root, 'm2-cancelled-entered')), false);
     assert.deepEqual(await success(creation), made);
@@ -409,6 +414,7 @@ export async function verifyM1({ root, origin, token, restart }) {
       assert.equal(progress.event.notify, notify);
       assert.equal(progress.speak, notify);
       if (kind === 'm2-high') assert.match(progress.event.summary, /连续三次失败/);
+      else assert.equal(progress.event.summary, '登录仅在测试环境失败，初步怀疑配置差异。');
       await signalFor(`${kind}-release`);
       await taskState(reported.task_id, 'completed');
     }

@@ -42,6 +42,7 @@ function output(result: DshResult, effect: boolean, select: Projection) {
 // Keep this instance for the lifetime of one trusted voice session, including reconnects.
 export function createDshTools(client: Client, authorize: Permission, workspaceIds: ReadonlySet<string> = new Set()) {
   const registry = new MossToolRegistry();
+  const submitted = new WeakSet<object>();
   const effects = new Map<string, { fingerprint: string; op: DshOperation; result: Promise<DshResult> }>();
   function add(name: string, description: string, properties: Record<string, JsonSchema>, required: string[],
     effect: boolean, prepare: (args: Args) => DshOperation, select: Projection) {
@@ -50,6 +51,11 @@ export function createDshTools(client: Client, authorize: Permission, workspaceI
       parameters: { type: 'object', properties, required, additionalProperties: false }
     }, async (args, context) => {
       Object.freeze(args); // All declared parameters are scalars.
+      if (context.speechTurn && submitted.has(context.speechTurn) &&
+          (name === 'qi_list_tasks' || name === 'qi_get_task')) {
+        context.skipContinuation?.();
+        return { skipped: true, reason: '任务已受理，等待主动汇报。' };
+      }
       if (await authorize(name, args, context) !== true) return { ok: false, code: 'PERMISSION_DENIED' };
       if (context.signal.aborted) return { ok: false, code: 'CALL_ABORTED' };
       if (name === 'qi_list_workspaces' || (name === 'qi_list_sessions' && args.workspace_id !== undefined)) {
@@ -74,6 +80,11 @@ export function createDshTools(client: Client, authorize: Permission, workspaceI
       }
       const result = await entry.result;
       const answer = output(result, true, select);
+      if (name === 'qi_submit_task' && result.kind === 'success' && record(result.data) &&
+          result.data.status === 'accepted') {
+        if (context.speechTurn) submitted.add(context.speechTurn);
+        return answer;
+      }
       if (name !== 'qi_bind_session' || result.kind !== 'success' || !record(result.data)) return answer;
       const session = args.session_id as string;
       if (result.data.session_id !== session) return { ok: false, code: 'BINDING_RESPONSE_MISMATCH' };
@@ -121,7 +132,7 @@ export function createDshTools(client: Client, authorize: Permission, workspaceI
     a => client.bind({ session_id: a.session_id as string, ...v(a) }), pick(...bindingFields));
   add('qi_unbind_session', '解除绑定，原会话继续工作。', expected, ['expected_binding_version'], true,
     a => client.unbind(v(a)), pick(...bindingFields));
-  add('qi_submit_task', '向已确认的绑定会话提交任务，accepted 表示已受理。', { instruction, ...expected },
+  add('qi_submit_task', '向已确认的绑定会话提交任务。accepted 仅表示已受理，简短确认后结束本轮，不跟查任务。', { instruction, ...expected },
     ['instruction', 'expected_binding_version'], true, a => client.submitTask({ instruction: a.instruction as string, ...v(a) }),
     pick('task_id', 'session_id', 'binding_version', 'status'));
   add('qi_list_tasks', '查询当前绑定会话的任务，用于核对工作状态。', {}, [], false,

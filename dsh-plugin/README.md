@@ -120,6 +120,18 @@ python -B dsh-plugin/test/run-q11.py --desktop-exe 'D:/dsh/DeepSeek Harness.exe'
 
 ### M4 工作流与语音测试
 
+在启动 DSH 宿主前设置 `$env:QI_DSH_FLASH_SUMMARY = '1'` 可启用[运行时 Flash 语音摘要](../docs/dsh-plugin/33-flash-integration.md)。需要已登录的 DSH，会把局部遮蔽后的本条公开正文发给模型并消耗额度。运行时不做关键词筛选或生成后的事实比对。请先用合成材料，避免私人会话。取消设置或设为 `0` 后重启 DSH 可恢复本地摘录。隔离的 `--dialogue` 默认启用，附加 `--scripted-moss` 可用模拟语音验证两个不同主题的任务。
+
+[阶段 1 原生说明观察与复跑](../docs/dsh-plugin/24-native-progress-observation.md)使用独立的 `--progress`，默认固定替身，另加 `--work-model` 才调用真实工作模型。两种运行均不连接 MOSS。离线双模式回放已纳入 `npm test`。
+
+[阶段 2 终态安全摘录与任务查询验收](../docs/dsh-plugin/25-terminal-result-validation.md)记录本机复跑和回退方法。当前 `--progress` 固定替身会逐条核对最终结果。正常结束且有可靠正文时可返回中文结果摘录，无法核对时只提示本轮结束。
+
+[阶段 3 运行中进展与双模式验收](../docs/dsh-plugin/26-running-progress-validation.md)记录同一步修改说明、普通进展去重和过期回放。`--progress` 另核对固定任务 C 的实际进展摘要，`--m2` 核对简要和详细模式的事件内容及通知筛选。仅用隔离合成数据。
+
+[阶段 4 语音对照与听辨](../docs/dsh-plugin/27-voice-comparison.md)记录真实 MOSS 和听者复述。先构建桌面网关，再使用 `test/compare-voice.mjs` 运行固定合成材料。默认离线，`--live` 会调用真实服务，可能计费。用 `test/voice-listening.mjs` 生成只在本地运行的随机听辨页。
+
+[4B 语音摘要设计](../docs/dsh-plugin/28-flash-voice-summary-design.md)和[实施与验收计划](../docs/dsh-plugin/29-flash-voice-summary-plan.md)规定首轮只试 V2。使用隔离的 `--flash --work-model`，[首轮实测](../docs/dsh-plugin/30-flash-voice-summary-validation.md)已记录 30 份候选和两路各 27 条真实直读，已收集听感反馈。现在默认按[自然口语复测](../docs/dsh-plugin/31-natural-voice-retest.md)只跑六条，措辞与语气分开评价。现有 `--rewrite` 使用工作 Agent，`--review` 采用人工修订稿，均不能代替 V2 验收。
+
 [M4 自检和上板交接](../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含干净检出、故障注入、权限复验、停用与回退步骤。
 
 [模拟设备复跑](../local-gateway/st7789/README.md#不接板复跑) 使用同一安装包验证桌面与 Python 网关。`--m4 --voice` 运行合成语音场景，另加 `--work-model` 时单独运行需账户额度的工作模型测试。[M4-4 至 M4-6 验证记录](../docs/dsh-plugin/20-m4-voice-validation.md) 区分了真实宿主、真实工作模型和模拟语音的证据。原生待决交互只在运行器的独立测试环境启用，常规安装继续使用 V1.0.2。
