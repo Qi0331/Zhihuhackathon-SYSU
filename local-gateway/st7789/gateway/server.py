@@ -43,12 +43,14 @@ def local_addresses() -> list[str]:
     return sorted(values)
 
 
-async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None, echo_mode='auto', memory=None) -> None:
+async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None, echo_mode='auto', memory=None, on_ready=None) -> None:
     hello = json.loads(await asyncio.wait_for(device.recv(), timeout=10))
     if (not isinstance(hello, dict) or hello.get('type') != 'hello' or hello.get('version') != 1 or
             hello.get('input_rate') != 16000 or hello.get('output_rate') != 24000):
         raise ProtocolError('Firmware must use Qi PCM protocol v1, input 16 kHz, output 24 kHz')
     session_id = await configure_moss(moss, instructions, memory=memory is not None)
+    if on_ready:
+        on_ready()
     echo = None
     if echo_mode == 'auto' and hello.get('aec') is False:
         from echo_control import PlaybackEchoControl
@@ -115,6 +117,10 @@ async def run(args) -> None:
         memory = PersonalMemory(memory_root(), args.memory_store, args.memory == "deepseek")
         LOG.info("Qi Mem ready (%s)", args.memory)
     semaphore = asyncio.Semaphore(1)
+    state = {"device": False, "voice": False, "memory": getattr(args, "memory", None) or "off"}
+
+    def voice_ready():
+        state["voice"] = True
 
     async def handler(device):
         auth = device.request.headers.get('Authorization', '')
@@ -125,6 +131,7 @@ async def run(args) -> None:
             await device.close(1013, 'One device at a time')
             return
         async with semaphore:
+            state["device"] = True
             try:
                 if args.mock:
                     mock = MockMoss()
@@ -141,7 +148,7 @@ async def run(args) -> None:
                     async with connect(ENDPOINT, additional_headers={'Authorization': 'Bearer ' + key},
                                        max_size=2 * 1024 * 1024, max_queue=16, compression=None,
                                        open_timeout=15, ping_interval=20, ping_timeout=20) as moss:
-                        await relay(device, moss, args.instructions, memory=memory, echo_mode=getattr(args, "echo_control", "auto"))
+                        await relay(device, moss, args.instructions, memory=memory, echo_mode=getattr(args, "echo_control", "auto"), on_ready=voice_ready)
             except ConnectionClosed:
                 LOG.info('Conversation closed')
             except Exception as exc:
@@ -152,11 +159,12 @@ async def run(args) -> None:
                 with contextlib.suppress(ConnectionClosed):
                     await device.send(json.dumps({'type': 'error', 'message': message}, ensure_ascii=False))
             finally:
+                state.update(device=False, voice=False)
                 await device.close()
 
     async def process_request(connection, request):
         if request.path == '/health':
-            return connection.respond(200, json.dumps({'ok': True, 'mode': 'mock' if args.mock else 'moss', 'protocol': 1}))
+            return connection.respond(200, json.dumps({'ok': True, 'mode': 'mock' if args.mock else 'moss', 'protocol': 1, **state}))
         if request.path not in ('/', '/device'):
             return connection.respond(404, 'Not found\n')
         return None
