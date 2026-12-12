@@ -11,8 +11,8 @@ import { environmentPaths, healthPath, loadToken, loopbackOrigin } from '../lib/
 
 const { values } = parseArgs({ options: { 'desktop-exe': { type: 'string' }, bundle: { type: 'string' },
   m1: { type: 'boolean' }, m2: { type: 'boolean' }, m3: { type: 'boolean' }, q11: { type: 'boolean' },
-  'check-permissions': { type: 'boolean' } } });
-const integration = values.m2 || values.m1;
+  m4: { type: 'boolean' }, python: { type: 'string' }, 'check-permissions': { type: 'boolean' } } });
+const integration = values.m2 || values.m1 || values.m4;
 assert.ok(values['desktop-exe'] && values.bundle, 'Usage: node test/run-m0.mjs --desktop-exe <path> --bundle <tgz>');
 assert.ok(!(values.m3 && integration), 'Choose either --m2 or --m3');
 const executable = resolve(values['desktop-exe']);
@@ -36,6 +36,7 @@ Object.assign(env, {
   PNPM_HOME: join(root, 'pnpm'),
 });
 if (values.m3) Object.assign(env, { QI_DSH_M3_STAGE: 'initial', QI_DSH_KNOWLEDGE_MEMORY: 'stub' });
+if (values.m4) env.QI_DSH_M4 = '1';
 if (values.q11) {
   assert.ok(values.m3 && process.env.QI_TEST_Q11_FILE && process.env.QI_TEST_Q11_ORIGIN, 'Use run-q11.py');
   Object.assign(env, { QI_DSH_KNOWLEDGE_MEMORY: 'q11', QI_Q11_TOKEN_FILE: process.env.QI_TEST_Q11_FILE,
@@ -46,8 +47,8 @@ const dshArgs = ['--expose-internals', cli];
 const profile = ['--profile', 'qi-m0'];
 const redact = (line) => line.replace(/([?&]token=)[^&\s]+/g, '$1[redacted]');
 
-function start(command, args, onLine = () => {}) {
-  const child = spawn(command, args, { env, cwd: isolatedCwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+function start(command, args, onLine = () => {}, childEnv = env) {
+  const child = spawn(command, args, { env: childEnv, cwd: isolatedCwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const lines = [];
   for (const stream of [child.stdout, child.stderr]) {
     createInterface({ input: stream }).on('line', (raw) => {
@@ -63,8 +64,8 @@ function start(command, args, onLine = () => {}) {
   return { child, closed, lines };
 }
 
-async function execute(command, args, label) {
-  const proc = start(command, args);
+async function execute(command, args, label, childEnv) {
+  const proc = start(command, args, undefined, childEnv);
   const timer = setTimeout(() => proc.child.kill(), 60000);
   try {
     const { code, error } = await proc.closed;
@@ -184,6 +185,16 @@ try {
     if (checkAccess && ['inherited', 'restricted'].some((key) => report.initial.permissions?.[key] !== 'isolated')) {
       process.exitCode = 1;
     }
+  } else if (values.m4) {
+    const { verifyDesktop } = await import('./fixtures/m1-check.mjs');
+    const desktop = await verifyDesktop({ root, origin, token });
+    const [result] = await execute(values.python ?? 'python',
+      ['-B', join(pluginDir, '../local-gateway/st7789/gateway/simulate_dsh.py')], 'M4 simulated device',
+      { ...env, QI_DSH_ORIGIN: origin, QI_DSH_API_TOKEN: token });
+    report = { version: env.QI_DSH_TEST_VERSION, desktop, board: JSON.parse(result) };
+    assert.equal(report.board.tools, 15);
+    assert.equal(await readFile(join(root, 'workspace', 'remaining.txt'), 'utf8'), 'replay、delivery\n'.repeat(2));
+    await writeFile(join(root, 'm4-report.json'), JSON.stringify(report, null, 2));
   } else if (integration) {
     const { verifyM1 } = await import('./fixtures/m1-check.mjs');
     report = await verifyM1({ root, origin, token, async restart(whileStopped) {

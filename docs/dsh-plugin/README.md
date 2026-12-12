@@ -2,7 +2,7 @@
 
 > 2026-12-12 · M2、M3 替身及 Q11 真实模型记忆查询已有本机验证。[经历候选及软件交付](17-m3-experience-and-delivery.md)已完成本机回归。板端语音和个人资料检索暂缓，见 [M3 剩余任务与验收计划](15-m3-completion-plan.md)。
 > 产品基线：[产品架构 V1.1](../PRODUCT_ARCHITECTURE_V1.1.md)｜外部接口：[本地语音网关—DSH 插件接口规范 V1.0.2](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)
-> 本目录记录小七 DSH 插件的内部设计和 M0 至 M3 的验证范围。安装和复跑命令见 [插件工程](../../dsh-plugin/README.md)。
+> 本目录记录小七 DSH 插件的内部设计、M0 至 M3 的验证范围及 [M4 软件集成计划](18-m4-software-integration-plan.md)。安装和复跑命令见 [插件工程](../../dsh-plugin/README.md)。
 
 [Q11 V1.0](../protocols/DSH_KNOWLEDGE_MEMORY_Q11.md) 于 2026-12-12 确认由 Python 网关提供知识与记忆接口。DSH 0.2.2-rc.5 已验证真实模型自主查询合成存档。[模型调用与对照结果](14-q11-validation.md#真实模型自主检索)
 
@@ -31,6 +31,8 @@
 | [15 M3 剩余任务与验收计划](15-m3-completion-plan.md) | 真实模型效果复核、软件对照、板端验收、经历候选及资料检索 | 实施计划，按项补充验收证据 |
 | [16 M3 检索与隔离复验](16-m3-retrieval-and-isolation.md) | 真实模型对照、故障判分、撤权与未绑定命令工具访问 | 受限目录仿真复验通过，默认继承权限未通过，个人数据暂不启用 |
 | [17 工作经历候选与软件交付](17-m3-experience-and-delivery.md) | 提交、审核、确认回查、停用和 M3-6 联审清单 | 本机软件回归通过，跨组签核、合并和发布待完成 |
+| [18 M4 软件集成与全语音联调计划](18-m4-software-integration-plan.md) | 插件与双网关整合、L2、真实语音、故障回归和上板交接 | M4-4 至 M4-9 待执行 |
+| [19 M4-1 至 M4-3 复用、宿主与板端工具验证](19-m4-workflow-validation.md) | 固定提交差异、宿主矩阵、工具适配与模拟设备回归 | DSH 0.2.2-rc.5 本机通过，联审和实际语音待完成 |
 
 ## 本目录不做的事
 

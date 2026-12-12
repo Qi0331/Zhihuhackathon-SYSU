@@ -113,6 +113,19 @@ test('reports unavailable for a missing controller or method, or a failed call',
   }
 });
 
+test('M4 tracking requires follow, page and projections even if state and events exist', async (t) => {
+  for (const missing of ['follow', 'page', 'projections']) {
+    const host = await mount(t, { controller: { [missing]: undefined, state() {}, events() {} } });
+    const caps = (await host.request({ url: `${basePath}/capabilities` })).body.data;
+    assert.equal(caps.api_version, '1.0');
+    assert.equal(caps.sessions.list, true);
+    for (const flag of [caps.sessions.bind, caps.sessions.create, caps.sessions.handover_summary,
+      caps.tasks.submit, caps.tasks.guidance, caps.tasks.exact_cancel, caps.events.levels]) assert.equal(flag, false);
+    const summary = await host.request({ method: 'POST', url: `${basePath}/sessions/fixture/handover-summary` });
+    assert.equal(summary.body.error.code, 'CAPABILITY_UNAVAILABLE');
+  }
+});
+
 test('generates a stable private token and prioritizes the file over the environment', async (t) => {
   const work = await mkdtemp(join(tmpdir(), 'qi-dsh-token-unit-'));
   t.after(() => rm(work, { recursive: true, force: true }));

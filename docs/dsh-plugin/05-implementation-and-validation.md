@@ -49,7 +49,11 @@
 
 替身阶段已完成。插件按 Agent 作用域注册工具，并通过真实宿主验证切换、解绑、Agent 重建、插件热重载、直接子代理授权和嵌套子代理隔离。[Q11 本机 Qi Mem 查询](14-q11-validation.md)已使用合成转写验证。[经历候选和软件交付](17-m3-experience-and-delivery.md)已完成本机回归，资料库和板端验收暂缓。 [M3 替身验证](13-m3-stub-validation.md)
 
-### 各阶段的能力声明
+### M4 软件集成与全语音联调
+
+[M4 任务计划](18-m4-software-integration-plan.md) 承接 009 软件验收。[M4-1 至 M4-3](19-m4-workflow-validation.md) 已用真实宿主、模拟设备和合成任务验证工作流工具。接下来验证板端 SSE 和待播。新增待决交互尚待联审。
+
+### M1 至 M3 的能力声明
 
 | `capabilities` 字段 | M1 | M2 | M3 |
 |---|---|---|---|
