@@ -4,7 +4,8 @@
 )
 $ErrorActionPreference='Stop'
 $python = Join-Path $PSScriptRoot 'gateway/.venv/Scripts/python.exe'
-if (!(Test-Path -LiteralPath $python)) { throw 'Run start-gateway.cmd once to install the Python environment.' }
+if (!(Test-Path -LiteralPath $python) -and $env:QI_MEM_PYTHON) { $python = $env:QI_MEM_PYTHON }
+if (!(Test-Path -LiteralPath $python)) { throw '请先运行 .\start-gateway.ps1 -Mock 安装网关环境。' }
 $parsed = $null
 if (![System.Net.IPAddress]::TryParse($GatewayIP, [ref]$parsed) -or $GatewayIP -eq '127.0.0.1' -or $GatewayIP -eq '0.0.0.0') {
     throw 'Use the computer LAN IPv4 address printed by the gateway.'

@@ -6,6 +6,11 @@ from pathlib import Path
 import re
 import threading
 
+def memory_root():
+    """Resolve the runtime shipped with the board gateway, or a developer's explicit override."""
+    return Path(os.environ.get("QI_MEM_ROOT") or Path(__file__).resolve().parents[1] / "qi-mem")
+
+
 MEMORY_TOOL = {
     "type": "function", "name": "personal_memory",
     "description": "涉及用户以前说过的事情、称呼、习惯、偏好和目标时先查本地记忆。用户直接陈述稳定的个人事实时自动保存。",
@@ -56,6 +61,17 @@ def command(text):
     return None
 
 
+def observation_candidate(text):
+    return (personal_statement(text) and re.search(r"^(?:小七[，, ]*)?(?:我|对我来说|说到我)|(?:对我来说|我的习惯)", text)
+            and not re.search(r"^(?:小七[，, ]*)?我(?:想知道|想问|要问|希望你帮|想让你|要你)|帮我(?:查|找|讲|翻译|解释)", text))
+
+
+def personal_query(text):
+    if re.search(r"还记得我|我的|我(?:以前|平时|之前|现在|一般|最|都|通常|叫|喜欢|习惯|偏好|喝|吃|要不要)", text):
+        return True
+    return bool(re.search(r"我.{0,12}(?:目标|项目|安排|计划|会议|口味|名字|工作|提过|说过)", text))
+
+
 class MemoryDialogue:
     """Keep one turn for explicit references such as 把刚才那句记下来."""
     def __init__(self):
@@ -77,7 +93,7 @@ class MemoryDialogue:
             return explicit
         if re.search(r"关于我.*记得什么|你.*记得我(?:哪些|什么)|你.*记住了哪些", text):
             return ("recent", "")
-        if ("我" in text and (QUESTION.search(raw) or re.search(r"多久|还记得|按我的|照我的|根据我的", text))):
+        if (personal_query(text) and (QUESTION.search(raw) or re.search(r"多久|还记得|按我的|照我的|根据我的|合我口味", text))):
             return ("recall", text)
         match = re.fullmatch(r"(.+?)[，,、 ]+(?:这(?:一)?点|这个|这件事)?(?:请|帮我|你帮我|你)?(?:记一下|记下来|记住|记着)(?:吧|哦)?", text)
         if match:
@@ -90,7 +106,7 @@ class MemoryDialogue:
         if text.startswith("我") and not re.search(r"[？?]|(?:吗|呢)$", raw.strip()):
             self.previous = (turn, text)
         if personal_statement(raw) and (STABLE.match(text) or re.fullmatch(r"我叫[\w·]{1,12}", text) and not re.match(r"我叫[了过你他她]", text)):
-            return ("save", text)
+            return ("observe", text)
         return None
 
 
@@ -147,6 +163,7 @@ class PersonalMemory:
             raise ValueError("找不到 Qi Mem，请检查 QI_MEM_ROOT")
         sys.path.insert(0, str(root.resolve()))
         from agentic_memory.roam_memory_system import ROAMMemorySystem
+        self.analysis = None
         controller = IndependentFacts()
         if deepseek:
             from roam_controller import ROAMController
@@ -154,6 +171,8 @@ class PersonalMemory:
                 raise ValueError("请在本机输入 DEEPSEEK_API_KEY")
             controller = ROAMController(os.environ.get("ROAM_LLM_MODEL", "deepseek-flash"),
                                         "https://api.deepseek.com", provider="deepseek", timeout=20)
+            from voice_fact_analysis import VoiceFactAnalysis
+            self.analysis = VoiceFactAnalysis(controller)
         self.factory = lambda: ROAMMemorySystem(controller, model_name="keyword", retriever_factory=KeywordIndex)
         self.store = Path(store)
         self.store.parent.mkdir(parents=True, exist_ok=True)
@@ -181,6 +200,38 @@ class PersonalMemory:
     def _execute(self, request):
         op, arg, *rest = request
         system = self.system
+        if self.analysis and (OPT_OUT.search(arg) or re.search(r"密码|密钥|验证码", " ".join((arg, *rest)))):
+            return {"status": "本轮未处理个人记忆"}
+        if op in {"observe", "save"}:
+            if self.analysis:
+                atoms, observed_at = self.analysis.extract(arg, explicit=op == "save")
+                facts = [(a.content, {"temporal": a.temporal, "source_turn_role": "user",
+                                      "source_turn_index": 0, "source_turn_text": arg,
+                                      "temporal_observed_at": observed_at, "source_time_provenance": "turn"})
+                         for a in atoms]
+            else:
+                clauses = [part.strip(EDGE) for part in re.split(r"[，,。；;！!]", arg) if part.strip(EDGE)]
+                if op == "observe" and len(clauses) > 1:
+                    facts = [(part, {}) for part in clauses if STABLE.match(part) and personal_statement(part)]
+                else:
+                    facts = [(arg, {})]
+            if not facts:
+                return {"status": "本轮没有需要保存的事实"}
+            known = {note.content for note in system.memories.values()}
+            new_facts = {}
+            for content, metadata in facts:
+                if content not in known:
+                    new_facts.setdefault(content, metadata)
+            if not new_facts:
+                return {"status": "已经保存过"}
+            # Stage the entire turn. A failed atom or disk write leaves the active archive intact.
+            updated = self.factory()
+            updated.load(self.store)
+            for content, metadata in new_facts.items():
+                updated.add_note(content, analyze_metadata=False, **metadata)
+            updated.save(self.store)
+            self.system = updated
+            return {"status": f"已保存 {len(new_facts)} 条" if self.analysis or len(new_facts) > 1 else "已保存"}
         if op == "recent":
             recent = [n for n in reversed(list(system.memories.values())) if n.role == "Primary"]
             return {"matches": [{"text": n.read_view[:512], "time": n.timestamp,
@@ -191,8 +242,19 @@ class PersonalMemory:
                 for row in system.retrieve_hybrid(topic, k=5):
                     if topic.casefold() in row["read_view"].casefold():
                         hits[row["id"]] = row
+            rows = list(hits.values())[:3]
+            if self.analysis:
+                # Include a small semantic fallback for utterances with no shared literal topic.
+                for row in system.retrieve_hybrid(arg, k=6):
+                    hits.setdefault(row["id"], row)
+                for note in reversed(list(system.memories.values())):
+                    if len(hits) >= 12:
+                        break
+                    if note.role == "Primary":
+                        hits.setdefault(note.id, {"read_view": note.read_view, "timestamp": note.timestamp})
+                rows = self.analysis.evidence(arg, list(hits.values())[:12])
             return {"matches": [{"text": row["read_view"][:512], "time": row["timestamp"],
-                                 "source": "小七语音保存"} for row in list(hits.values())[:3]]}
+                                 "source": "小七语音保存"} for row in rows]}
         if op == "find":
             rows = system.retrieve_hybrid(arg, k=3)
             rows = [row for row in rows if arg.casefold() in row["read_view"].casefold()]
@@ -200,21 +262,17 @@ class PersonalMemory:
                                   "source": "小七语音明确保存"} for row in rows[:3]]}
         notes = list(system.memories.values())
         target = next((note for note in notes if note.content == arg), None)
-        if op == "save" and target:
-            return {"status": "已经保存过"}
-        if op != "save" and not target:
+        if op not in {"forget", "correct"}:
+            raise ValueError("Unknown memory operation")
+        if not target:
             return {"status": "没有找到原文完全相同的记忆，请先查记忆"}
         # Stage changes independently. Rebuild after removal so fused views cannot retain old text.
         updated = self.factory()
-        if op == "save":
-            updated.load(self.store)
-            updated.add_note(arg, analyze_metadata=False)
-        else:
-            for note in notes:
-                if note.id != target.id:
-                    updated.add_note(note.content, time=note.timestamp, id=note.id, analyze_metadata=False)
-            if op == "correct" and all(n.content != rest[0] or n.id == target.id for n in notes):
-                updated.add_note(rest[0], analyze_metadata=False)
+        for note in notes:
+            if note.id != target.id:
+                updated.add_note(note.content, time=note.timestamp, id=note.id, analyze_metadata=False)
+        if op == "correct" and all(n.content != rest[0] or n.id == target.id for n in notes):
+            updated.add_note(rest[0], analyze_metadata=False)
         updated.save(self.store)
         self.system = updated
         return {"status": {"save": "已保存", "correct": "已更正", "forget": "已删除"}[op]}

@@ -18,27 +18,35 @@
 
 看到网关窗口显示 `Qi Mem save | 已保存` 或 `已经保存过`，即可结束对话。屏幕也会显示本地回执。若窗口没有保存回执，请核对屏幕上的转写。
 
-日常对话也可以使用记忆。说“我平时喜欢喝乌龙茶”，网关收到完整转写后直接保存，不打断对话询问。若这句话不想保存，可以在同一句里说“这件事别记”。说“以后都叫我小林”可以直接保存这个称呼。重启后问“我喜欢喝什么茶？”，网关会按主题查找。说法更灵活时，MOSS 可以根据语义选择查询关键词，也可以识别值得长期保存的自述。写入内容取自本轮用户原话。屏幕显示本机结果，语音复述依赖 MOSS 发起工具调用。此模式沿用现有 MOSS 会话，无需 DeepSeek Key。
+日常对话也可以使用记忆。说“我平时喜欢喝乌龙茶”，网关收到完整转写后直接保存，不打断对话询问。若这句话不想保存，可以在同一句里说“这件事别记”。说“以后都叫我小林”可以直接保存这个称呼。重启后问“我喜欢喝什么茶？”，网关会按主题查找。说法更灵活时，MOSS 可以根据语义选择查询关键词，也可以识别值得长期保存的自述。记忆来自本轮用户转写。屏幕显示本机结果，语音复述依赖 MOSS 发起工具调用。此模式沿用现有 MOSS 会话，无需 DeepSeek Key。
 
 网关收到当前最终转写后直接执行明确命令，即使 MOSS 没有调用工具也能写入。工具调用复用同一份结果，更正和删除需要原文匹配。查找使用关键词，最多把三条匹配项及来源、时间返回当前 MOSS 语音会话。存档位于 `%LOCALAPPDATA%\XiaoQi\memory\board.json`，仅适合单用户绑定设备。在同一 Windows 用户下使用该设备的人能操作这份存档。已经送进当前语音会话的文字会保留在该会话上下文中。
 
-默认 `local` 使用 Qi Mem 的 ROAM 内核及本地关键词索引，每条明确记忆独立保存。选择 `-Memory deepseek` 时，脚本在本机隐藏提示输入 DeepSeek Key，ROAM 可将新事实和相关的已有事实发送给 DeepSeek 作关系判断或融合。模型名沿用上游默认 `deepseek-flash`，可在本机通过 `ROAM_LLM_MODEL` 设置账户可用的模型 ID。板端音频仍走 MOSS。个人文件检索、跨会话候选管理和 DSH 会话授权尚待单独接入。
+### 选择记忆模式
+
+| 启动参数 | 保存时 | 询问时 |
+| --- | --- | --- |
+| `-Memory local` | 本机规则识别偏好；遇到带标点的混合自述，仅保留能独立识别的稳定片段 | Qi Mem 关键词检索 |
+| `-Memory deepseek` | 在后台用 Qi Mem 的 AtomicFactExtractor 和 SemanticCoverageReviewer 拆分、复核事实，再筛选长期信息，整轮成功后才替换本机存档 | 从本机召回候选并用 DeepSeek 按问题选取证据，最多三条交给 MOSS |
+
+两个模式均由 MOSS-Live 处理板载麦克风音频、对话与播报，共用本机存档。启用 DeepSeek 时，网关会发送进入分析的用户转写、候选事实，关系判断和融合也可能发送已有事实。个性化查询会发送问题及最多十二条候选记录，候选可包含近期记忆。DeepSeek 收到的是文本。明确保存的事项可包含短期安排；自动记忆按长期价值筛选。同句免记在本机优先处理。
+
+在已配置的测试电脑上运行 `.\start-gateway.ps1 -Memory deepseek`，按隐藏提示输入两个服务的 Key。模型默认 `deepseek-flash`，可用 `ROAM_LLM_MODEL` 指定账户支持的模型。提取、复核、筛选及关系判断可能分多次请求，耗时和用量需实测。云端处理在线程中执行，记忆工具的回答可能稍后返回。语音和屏幕回执分别核对，保存成功以后再测跨会话查询。
+
+建议用测试事实验收，例如说“我以前喝咖啡，现在改喝乌龙茶，今晚想早点睡”。检查保留的事实及时间含义，重启后问“按我现在的口味点一杯”。再说一句带“别记”的偏好，复核存档。2026-12-06，测试者按板端指南启用 DeepSeek 后反馈本轮可用。另有 40 项本地自动化测试通过，模型相关用例使用真实 Qi Mem 核心和模拟模型响应。抽取准确率、实际用量和端到端延迟尚无量化数据。
 
 ### 新电脑准备
 
-已有 Git、Python 3.13 的 Windows 电脑，在 ST7789 网关目录执行一次。以下命令建立独立环境，克隆上游到当前用户目录，运行时无需额外下载向量模型。
+1. 在 Windows 安装 Python 3.13（64 位）。下载[正式仓库 main ZIP](https://github.com/Qi0331/Zhihuhackathon-SYSU/archive/refs/heads/main.zip)，完整解压，在 `local-gateway/st7789` 文件夹打开 PowerShell。Qi Mem 源码已包含在 [qi-mem/](qi-mem/README.md)。
+2. 运行下面的命令。首次启动会在 `gateway/.venv` 创建环境并从 Python 包源安装网关和记忆依赖，包括 PyTorch，需要联网及足够的磁盘空间。按提示输入 MOSS 和 DeepSeek Key。要使用本地记忆模式，将 `deepseek` 改成 `local`，只需 MOSS Key。
 
 ```powershell
-$env:QI_MEM_ROOT = Join-Path $env:USERPROFILE 'qi-memory-core'
-git clone https://github.com/Qi0331/qi-mem-system.git $env:QI_MEM_ROOT
-git -C $env:QI_MEM_ROOT checkout 6dc9da670058f1c61a24ecd7c6b939d16632cbf5
-py -3.13 -m venv "$env:USERPROFILE\.qi-memory-runtime"
-$env:QI_MEM_PYTHON = "$env:USERPROFILE\.qi-memory-runtime\Scripts\python.exe"
-& $env:QI_MEM_PYTHON -m pip install -r "$env:QI_MEM_ROOT\requirements.txt" -r .\gateway\requirements.txt
-.\start-gateway.ps1 -Memory local
+.\start-gateway.ps1 -Memory deepseek
 ```
 
-新开 PowerShell 时重新设置上面的两个环境变量。如果测试包旁已有 `qi-memory-core` 和 `.qi-memory-runtime` 两个目录，脚本会自动使用。2026-12-06 用户反馈本轮板端记忆复测通过。可选 DeepSeek 云端关系分析仍待单独验证。
+3. 换电脑时，用 USB 接上小七，让两者连到同一可互访的局域网。在同一文件夹打开第二个 PowerShell，运行 `.\configure-device.ps1 -Port COM7 -GatewayIP 192.168.1.23`。请把示例串口和 IP 替换为这台电脑的实际值。网关窗口出现 `Device connected` 后即可用小七说话，已有配套固件可继续使用。
+
+后续在同一目录运行启动命令即可。原电脑的记忆继续使用原存档，新电脑首次启动使用独立存档。已有开发环境可通过 `QI_MEM_ROOT` 和 `QI_MEM_PYTHON` 分别覆盖内核位置和预装依赖的解释器。普通部署可直接使用脚本默认值。
 
 ## 外放回声与打断
 
