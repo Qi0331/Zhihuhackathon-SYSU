@@ -2,7 +2,7 @@
 
 > 2026-12-12 · 计划 V0.1 · 本地基线 `feat/dsh-plugin-m3` / `86bf635`。本文承接 [009 联合验收](../../local-gateway/EVENING_TEST.md)的软件部分，沿用[产品架构 V1.1](../PRODUCT_ARCHITECTURE_V1.1.md)、[网关控制接口 V1.0.2](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md) 和 [Q11 V1.0](../protocols/DSH_KNOWLEDGE_MEMORY_Q11.md)。新增接口和进程安排待评审。
 
-**进度**　[M4-1 至 M4-3 实施与复测](19-m4-workflow-validation.md) 已覆盖真实宿主和模拟设备。[M4-4 至 M4-6](20-m4-voice-validation.md) 已完成可自动验证部分，待决答复限隔离实验。真实 MOSS、口头确认、听感、跨组签核、M4-7 至 M4-9 和硬件仍待完成。下文起点表保留实施前基线。
+**进度**　[M4-1 至 M4-3 实施与复测](19-m4-workflow-validation.md) 已覆盖真实宿主和模拟设备。[M4-4 至 M4-6](20-m4-voice-validation.md) 已完成可自动验证部分，待决答复限隔离实验。[M4-7 至 M4-9](21-m4-recovery-and-handoff.md) 已交付故障与权限结果、启动自检、回退和上板清单。默认文件隔离未通过，真实 MOSS 握手返回 HTTP 429。口头确认、听感、跨组签核和硬件仍待验。下文起点表保留实施前基线。
 
 **目标场景**：用户在电脑会话 A 继续工作，通过语音让小七接管会话 B、整理一份验收清单。B 遇到问题时，小七读出选项，用户口头选择，B 继续执行。用户可以打断播报、询问进度、聊天或查询测试记忆。最终核对 B 的产物和用户实际听到的完成通知，确认 A 未受影响。
 

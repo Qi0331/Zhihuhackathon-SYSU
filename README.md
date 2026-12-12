@@ -27,6 +27,7 @@
 | 准备 DSH 与板端网关的软件集成、真实语音测试和上板交接 | [M4 任务与验收计划](docs/dsh-plugin/18-m4-software-integration-plan.md) |
 | 不接板复测 DSH 工作流工具 | [模拟设备与回退](local-gateway/st7789/README.md#dsh-工作流工具) · [M4-1 至 M4-3 宿主矩阵与结果](docs/dsh-plugin/19-m4-workflow-validation.md) |
 | 复测主动汇报、原生单选与操作确认 | [M4-4 至 M4-6 模拟语音与真实工作模型记录](docs/dsh-plugin/20-m4-voice-validation.md) |
+| 从干净检出复现 S1，检查权限、回退和上板条件 | [M4-7 至 M4-9 故障回归、自检与上板交接](docs/dsh-plugin/21-m4-recovery-and-handoff.md) |
 
 ## 产品设计中的核心体验
 

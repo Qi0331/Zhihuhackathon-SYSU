@@ -11,6 +11,8 @@
 
 ## 2026-12-12 M4 软件集成计划
 
+[M4-7 至 M4-9 故障回归、自检与上板交接](dsh-plugin/21-m4-recovery-and-handoff.md) 已在 `01467e4` 复验模拟 S1–S8、并发重放、断线、撤权及回退。真实 MOSS 握手两次返回 HTTP 429。默认继承权限下的五类仿真文件均可被未绑定命令打开，继续仅用隔离合成数据。可进行设备连接与离线音频联调，真实语音和板端工作流未验收。
+
 [M4 计划](dsh-plugin/18-m4-software-integration-plan.md) 中的 [M4-1 至 M4-3](dsh-plugin/19-m4-workflow-validation.md) 已完成本机软件验证。ST7789 Python 网关可选直连 V1.0.2，真实 DSH 0.2.2-rc.5、固定模型替身和模拟设备覆盖 15 个工具。隔离测试证实会话级取消可能误伤新轮次，活动精准取消继续关闭。[M4-4 至 M4-6](dsh-plugin/20-m4-voice-validation.md) 已自动验证 SSE、待播恢复、模拟 S1–S8 和真实工作模型的合成清单。待决交互仅在隔离实验启用，[联审稿](protocols/changes/2026-12-12-m4-interactions-review.md) 尚未签核。真实 MOSS、口头确认、听感与硬件待验。继续限用隔离合成数据。
 
 ## 2026-12-12 M3-4 经历候选与 M3-6 软件交付

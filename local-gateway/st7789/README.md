@@ -6,6 +6,8 @@
 
 ## DSH 工作流工具
 
+[M4-7 至 M4-9 完整复跑、自检与上板清单](../../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含首次安装两份 Python 依赖的命令。启动前运行 `python -B local-gateway/st7789/gateway/m4_check.py --audio`（仓库根目录，先配置测试实例并绑定）。默认只检查本机，`--moss` 另建真实会话，可能计费。当前真实握手返回 429，默认文件隔离未通过。
+
 默认关闭。[M4-1 至 M4-3 验证记录](../../docs/dsh-plugin/19-m4-workflow-validation.md) 包含宿主矩阵、复用取舍、15 个工具和未验收项。仅使用隔离工作区与合成数据。
 
 ### 不接板复跑
@@ -25,7 +27,7 @@ node dsh-plugin/test/run-m0.mjs --m4 --voice --desktop-exe $exe --bundle $bundle
 
 检查输出中的 `desktop.tasks=1`、`board.tools=15`、`board.checklist_tasks=1` 和两边的 `artifact=true`。运行目录的 `m4-report.json` 保存计数和断言结果。模拟器由脚本启动，测试确认回调仅供此隔离环境使用。不要将模拟器接到日常实例。复核原生、M2、M3 和 Q11 时沿用同一个包，见[插件回归验证](../../dsh-plugin/README.md#回归验证)。
 
-`--voice` 追加模拟 S1–S8，需要仓库内 Qi Mem 及其依赖。检查 `voice.scenarios`、`voice.reports` 和 `voice.simulated_speech`。合成转写、PCM 及播放回执仅验证软件行为。去掉 `--voice` 可只跑桌面、工具与原生交互回归。
+`--voice` 追加模拟 S1–S8、故障恢复、回退和心跳自检，需要仓库内 Qi Mem 及其依赖。检查 `voice.scenarios`、`voice.reports`、`voice.simulated_speech`、`voice.faults` 和 `voice.preflight`。合成转写、PCM 及播放回执仅验证软件行为。去掉 `--voice` 可只跑桌面、工具与原生交互回归。
 
 若要同时验证真实工作模型，单独运行下列命令。**需要本机 DSH 已登录，会消耗 DeepSeek 额度**。DSH 通过本机账户组件读取现有登录状态。模型收到隔离环境的上下文和合成验收清单。模拟用户选“设备体验”，脚本检查 `workspace/result.json`，写出 `m4-model-report.json`。本轮只验证工作模型的目标任务，语音侧仍为模拟。见 [M4-4 至 M4-6 记录](../../docs/dsh-plugin/20-m4-voice-validation.md)。
 
