@@ -10,7 +10,7 @@ import asyncio
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 import json
-from personal_memory import MEMORY_TOOL, INSTRUCTIONS, HELP, MemoryDialogue, personal_statement
+from personal_memory import MEMORY_TOOL, INSTRUCTIONS, HELP, MemoryDialogue, OPT_OUT, observation_candidate, personal_statement
 import logging
 import secrets
 import struct
@@ -73,6 +73,7 @@ class Bridge:
         self.final_text = ""
         self.memory = memory
         self.memory_tasks = set()
+        self.memory_order = asyncio.Lock()
         self.memory_writes = set()
         self.memory_turn = None
         self.memory_result = None
@@ -105,13 +106,17 @@ class Bridge:
             if request[0] == "clarify":
                 result = {"status": "请再说一遍想让我记下的内容"}
             else:
-                result = await asyncio.to_thread(self.memory.execute, request)
+                if self.memory_order.locked() and len(self.memory_writes) > 4:
+                    result = {"status": "记忆处理繁忙，请稍后再试"}
+                else:
+                    async with self.memory_order:
+                        result = await asyncio.to_thread(self.memory.execute, request)
         except Exception as exc:
             logging.getLogger(__name__).warning("Qi Mem %s failed (%s)", request[0], type(exc).__name__)
             result = {"status": "记忆操作失败，请检查本机网关"}
         matches = result.get("matches", [])
         receipt = result.get("status", f"找到 {len(matches)} 条")
-        logging.getLogger(__name__).info("Qi Mem %s | %s", request[0], receipt)
+        logging.getLogger(__name__).info("Qi Mem %s | %s", "save" if request[0] == "observe" else request[0], receipt)
         if self.listening and self.speech_turn == turn:
             lines = [item["text"] for item in matches]
             await self.device_json({"type": "tts", "state": "sentence_start",
@@ -123,6 +128,8 @@ class Bridge:
             return
         self.final_text = text.strip()[:513]
         request = self.dialogue.interpret(text, self.speech_turn)
+        if not request and getattr(self.memory, "analysis", None) and observation_candidate(text):
+            request = ("observe", self.final_text)
         if request:
             task = asyncio.create_task(self.apply_memory(request, self.speech_turn))
             self.memory_result = task
@@ -145,13 +152,14 @@ class Bridge:
                 args = json.loads(arguments or "{}")
             except (TypeError, ValueError):
                 args = {}
-            if isinstance(args, dict) and 0 < len(self.final_text) <= 512:
+            if (isinstance(args, dict) and self.speech_turn == turn and self.listening
+                    and 0 < len(self.final_text) <= 512 and not OPT_OUT.search(self.final_text)):
                 keyword = args.get("keyword")
                 if args.get("intent") == "recall" and isinstance(keyword, str) and 0 < len(keyword.strip()) <= 64:
                     if not self.memory_result or result.get("matches") == []:
                         result = await self.apply_memory(("recall", keyword.strip()), turn)
                 elif not self.memory_result and args.get("intent") == "remember" and personal_statement(self.final_text):
-                    result = await self.apply_memory(("save", self.final_text.strip("。， ")), turn)
+                    result = await self.apply_memory(("observe", self.final_text.strip("。， ")), turn)
         except asyncio.TimeoutError:
             result = {"status": "尚未收到完整指令，请再说一次"}
         except Exception as exc:

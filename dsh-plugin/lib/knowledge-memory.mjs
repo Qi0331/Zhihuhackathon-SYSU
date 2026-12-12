@@ -1,0 +1,223 @@
+import { deliver, goalFromMessage, proposal } from './experience.mjs';
+import { createQ11Client } from './q11.mjs';
+
+export function createKnowledgeMemoryClient(mode, { env = process.env, controlToken, warn } = {}) {
+  if (mode === 'q11') {
+    try { return createQ11Client(env, controlToken); }
+    catch {
+      warn?.('小七 Q11 未启用，请检查回环地址、端口与独立凭证文件。');
+      return undefined;
+    }
+  }
+  if (mode !== 'stub') return undefined;
+  return {
+    async searchKnowledge(_query, { signal }) {
+      signal.throwIfAborted();
+      return '知识替身结果：演示文档的标题是「小七测试资料」。';
+    },
+    async searchMemory(_query, { signal }) {
+      signal.throwIfAborted();
+      return '记忆替身结果：演示偏好是先说结论。';
+    },
+  };
+}
+
+const toolSpecs = [
+  { capability: 'knowledge_search', method: 'searchKnowledge',
+    stubDescription: '按问题查询测试知识资料。', description: '按问题检索用户提供的资料和出处。' },
+  { capability: 'memory_search', method: 'searchMemory',
+    stubDescription: '按问题查询测试个人记忆。', description: '按问题检索小七个人记忆和来源。' },
+];
+const queryLimit = 2000;
+const denied = '知识与记忆工具只允许当前绑定会话及其直接子代理使用。';
+const unavailable = '知识与记忆服务暂不可用。';
+
+function eligible(agent, sessionId) {
+  const session = agent?.session;
+  if (!sessionId || !session?.id || !session.header) return false;
+  if (session.header.origin === 'subagent') return session.id !== sessionId && session.header.parentSession === sessionId;
+  return session.id === sessionId;
+}
+
+export function createKnowledgeMemoryTools({ client, binding, agents, warn = () => {}, refreshMs = 5000 }) {
+  if (!client) return undefined;
+  const registrations = new Map();
+  let closed = false;
+  let enabled = client.capabilities ? [] : toolSpecs;
+  let canSubmit = false;
+  let discovery;
+  let timer;
+
+  function report(message) {
+    try { warn(message); } catch { /* Keep diagnostics out of host lifecycle events. */ }
+  }
+
+  function revoke(registration) {
+    registrations.delete(registration.sessionId);
+    registration.controller.abort();
+    for (const dispose of registration.disposers.reverse()) {
+      try { dispose(); } catch { report('小七知识与记忆工具撤销失败，调用权限已失效。'); }
+    }
+  }
+
+  function authorize(registration, caller) {
+    if (closed || registrations.get(registration.sessionId) !== registration || caller !== registration.agent) return false;
+    try {
+      const current = binding();
+      const live = agents().list();
+      return current.binding_version === registration.version && eligible(caller, current.session_id) &&
+        live.includes(caller) && live.includes(registration.root) && eligible(registration.root, current.session_id);
+    } catch { return false; }
+  }
+
+  function definition({ capability, method, description, stubDescription }, registration) {
+    return {
+      name: 'qi_' + capability, description: client.capabilities ? description : stubDescription,
+      parameters: { type: 'object', properties: { query: { type: 'string', minLength: 1, maxLength: queryLimit } },
+        required: ['query'], additionalProperties: false },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      isConcurrencySafe: () => true,
+      async execute(args, exec) {
+        const caller = exec?.agent;
+        if (!authorize(registration, caller)) throw new Error(denied);
+        const query = args?.query;
+        if (typeof query !== 'string' || !query.trim() || !query.isWellFormed() || [...query.trim()].length > queryLimit ||
+            Array.isArray(args) || !Object.hasOwn(args, 'query') || Object.keys(args).length !== 1) throw new Error('查询内容无效。');
+
+        const revoked = registration.controller.signal;
+        const signal = exec.signal ? AbortSignal.any([revoked, exec.signal]) : revoked;
+        let result;
+        try {
+          signal.throwIfAborted();
+          result = await client[method](query.trim(), { signal });
+        } catch {
+          if (!authorize(registration, caller)) throw new Error(denied);
+          if (client.capabilities && !signal.aborted) offline();
+          throw new Error(unavailable);
+        }
+        if (!authorize(registration, caller)) throw new Error(denied);
+        if (signal.aborted || typeof result !== 'string') throw new Error(unavailable);
+        return result;
+      },
+    };
+  }
+
+  function register(agent, root, version) {
+    const sessionId = agent.session.id;
+    const registration = { agent, root, sessionId, version, controller: new AbortController(), disposers: [], goals: new Map() };
+    registrations.set(sessionId, registration);
+    try {
+      for (const spec of enabled) registration.disposers.push(agent.ctx.tools.register(definition(spec, registration)));
+    } catch {
+      revoke(registration);
+      report('小七知识与记忆工具注册失败。');
+    }
+  }
+
+  function reconcile(changedAgent) {
+    if (closed || !enabled.length) return;
+    try {
+      const current = binding();
+      if (changedAgent && !eligible(changedAgent, current.session_id)) return;
+      const live = current.session_id ? agents()?.list() ?? [] : [];
+      const root = live.find((agent) => agent.session?.id === current.session_id && eligible(agent, current.session_id));
+      const desired = new Map(root ? live.filter((agent) => eligible(agent, current.session_id))
+        .map((agent) => [agent.session.id, agent]) : []);
+      for (const registration of registrations.values()) {
+        if (registration.version !== current.binding_version || registration.root !== root ||
+            desired.get(registration.sessionId) !== registration.agent) {
+          revoke(registration);
+        }
+      }
+      for (const [sessionId, agent] of desired) {
+        if (!registrations.has(sessionId)) register(agent, root, current.binding_version);
+      }
+    } catch {
+      for (const registration of registrations.values()) revoke(registration);
+      report('小七暂时无法核对知识与记忆工具的会话作用域。');
+    }
+  }
+
+  function setTools(next, submit = false) {
+    if (submit !== canSubmit || next.length !== enabled.length || next.some((spec, i) => spec !== enabled[i])) {
+      for (const registration of registrations.values()) revoke(registration);
+      enabled = next;
+      canSubmit = submit;
+    }
+    reconcile();
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (closed) return;
+    if (client.paused) {
+      report('小七 Q11 鉴权或访问被拒绝，请检查配置后重载插件。');
+      return;
+    }
+    timer = setTimeout(discover, refreshMs);
+    timer.unref();
+  }
+
+  function offline() {
+    discovery?.abort();
+    setTools([]);
+    schedule();
+  }
+
+  async function discover() {
+    discovery = new AbortController();
+    const { signal } = discovery;
+    try {
+      const capabilities = await client.capabilities(signal);
+      if (!signal.aborted) setTools(toolSpecs.filter((spec) => capabilities[spec.capability] === true),
+        capabilities.experience_submit === true && capabilities.memory_search === true && Boolean(client.submitExperience));
+    } catch {
+      if (!signal.aborted) setTools([]);
+    } finally {
+      if (!signal.aborted) schedule();
+    }
+  }
+
+  function forTask(task) {
+    const entry = registrations.get(task.session_id);
+    if (canSubmit && entry && entry.root === entry.agent && entry.version === task.binding_version_at_submit &&
+        authorize(entry, entry.agent)) return entry;
+  }
+
+  if (client.capabilities) void discover();
+  return {
+    reconcile,
+    observeGoal(task, content) {
+      const entry = forTask(task);
+      if (!entry) return;
+      const goal = goalFromMessage(content);
+      if (goal) entry.goals.set(task.task_id, goal);
+    },
+    async terminalTask(task) {
+      const entry = forTask(task);
+      if (!entry) return;
+      const goal = entry.goals.get(task.task_id);
+      entry.goals.delete(task.task_id);
+      const item = proposal(task, goal);
+      if (!item) return;
+      try {
+        return await deliver(client, item, entry.controller.signal, () => forTask(task) === entry);
+      } catch {
+        if (client.paused) offline();
+        report('小七未能核实经历候选受理结果，请在本机审核入口核对。');
+      }
+    },
+    agentCreated({ agent }) {
+      if (agent) reconcile(agent);
+    },
+    agentDisposed({ agent }) {
+      if (agent) reconcile(agent);
+    },
+    close() {
+      closed = true;
+      clearTimeout(timer);
+      discovery?.abort();
+      for (const registration of registrations.values()) revoke(registration);
+    },
+  };
+}

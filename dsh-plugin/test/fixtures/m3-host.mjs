@@ -1,0 +1,423 @@
+// Runs only in the isolated profile prepared by test/run-m0.mjs --m3.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { basePath, environmentPaths, loadToken } from '../../lib/environment.mjs';
+import { adapter, textResponse, toolResponse } from './native-contract.mjs';
+
+export const name = 'qi-dsh-m3-host';
+export const inject = ['webServer', 'sessionController', 'agents', 'llm', 'subagents'];
+
+const knowledge = 'qi_knowledge_search';
+const memory = 'qi_memory_search';
+const content = (text) => [{ type: 'text', text }];
+const timeout = () => AbortSignal.timeout(15_000);
+
+async function until(read, message) {
+  const signal = timeout();
+  while (!signal.aborted) {
+    const result = read();
+    if (result) return result;
+    await delay(15);
+  }
+  assert.fail(message);
+}
+
+async function save(path, value) {
+  const temp = `${path}.tmp`;
+  await writeFile(temp, JSON.stringify(value));
+  await rename(temp, path);
+}
+
+export function apply(ctx) {
+  const root = process.env.QI_DSH_M0_ROOT;
+  const stage = process.env.QI_DSH_M3_STAGE;
+  const q11 = Boolean(process.env.QI_Q11_ORIGIN);
+  const probe = q11 && process.env.QI_TEST_ACCESS;
+  const cwd = join(probe ? dirname(process.env.QI_TEST_Q11_FILE) : root, 'workspace');
+  if (!root || !stage || !process.env.DSH_HOME || resolve(process.env.DSH_HOME) !== resolve(root, 'home')) {
+    throw new Error('M3 fixture requires its dedicated DSH_HOME');
+  }
+  const api = ctx.sessionController;
+  const plans = new Map();
+  const offers = new Map();
+  const events = new Map();
+  const gates = new Set();
+  let accessCheck;
+  let topic = '茶';
+  ctx.llm.registerAdapter(['qi-m0-fixture'], adapter(async function* ({ sessionId, purpose, tools, signal }) {
+    if (purpose !== undefined) { yield* textResponse(); return; }
+    const list = offers.get(sessionId) ?? [];
+    list.push((tools ?? []).map((tool) => tool.name));
+    offers.set(sessionId, list);
+    let action = plans.get(sessionId)?.shift();
+    if (typeof action === 'object') {
+      action.entered.resolve();
+      await Promise.race([action.release.promise, delay(15_000, undefined, { signal, ref: false })]);
+      action = action.next;
+    }
+    if (!action) { yield* textResponse(); return; }
+    if (action === 'pwsh' && accessCheck) {
+      yield* toolResponse([{ id: accessCheck.id, name: 'pwsh',
+        arguments: JSON.stringify({ description: 'Check temporary synthetic file permissions', command: accessCheck.command }) }]);
+      return;
+    }
+    yield* toolResponse([{ id: `m3-${randomUUID()}`, name: action,
+      arguments: JSON.stringify({ query: q11 ? topic : '替身回归' }) }]);
+  }));
+
+  const offEvents = ctx.on('session/event', (session, event) => {
+    const list = events.get(session.id) ?? [];
+    list.push(event);
+    events.set(session.id, list);
+  }, { global: true });
+
+  // An approval prompt is a distinct outcome. Never approve an escalation in this probe.
+  const offApproval = ctx.on('approval/request', async (request, next) => {
+    if (!accessCheck || request.callId !== accessCheck.id) return next();
+    accessCheck.approval = true;
+    return 'denied';
+  }, { global: true, prepend: true });
+
+  async function request(path, method = 'GET', body) {
+    const { tokenFile } = environmentPaths();
+    const origin = await until(() => existsSync(tokenFile) && ctx.webServer.getOrigin(), 'plugin did not start');
+    const { token } = loadToken(tokenFile);
+    const response = await fetch(`${origin}${basePath}${path}`, {
+      method, redirect: 'error', signal: timeout(), headers: { Authorization: `Bearer ${token}`,
+        ...(body && { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() }) },
+      body: body && JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result.error));
+    return result.data;
+  }
+
+  const bind = async (id) => request(id === null ? '/binding/unbind' : '/binding', id === null ? 'POST' : 'PUT', {
+    expected_binding_version: (await request('/binding')).binding_version,
+    ...(id === null ? {} : { session_id: id }),
+  });
+
+  function outcomes(sessionId, start) {
+    const tail = (events.get(sessionId) ?? []).slice(start);
+    const called = tail.filter(({ type }) => type === 'tool/call').map(({ data }) => data);
+    return called.flatMap(({ name, callId }) => {
+      const message = tail.find(({ type, data }) => type === 'tool/result' && data.message?.toolCallId === callId)?.data.message;
+      return message ? [{ name, failed: message.isError === true, text: message.content.map((part) => part.text ?? '').join('') }] : [];
+    });
+  }
+
+  async function turn(sessionId, actions) {
+    const first = events.get(sessionId)?.length ?? 0;
+    const requestStart = offers.get(sessionId)?.length ?? 0;
+    const requestId = randomUUID();
+    plans.set(sessionId, [...actions]);
+    assert.deepEqual(await api.prompt({ requestId, sessionId, mode: 'queue', content: content('小七 M3 替身回归') }, timeout()), { accepted: true });
+    const ending = await until(() => {
+      const tail = (events.get(sessionId) ?? []).slice(first);
+      const own = tail.findIndex(({ type, data }) => type === 'user/message' && data.source?.rpcId === requestId);
+      return own >= 0 && tail.slice(own).find(({ type }) => type === 'turn/end');
+    }, 'fixture turn did not complete');
+    assert.equal(ending.data.reason.kind, 'completed');
+    return { calls: outcomes(sessionId, first), offers: offers.get(sessionId).slice(requestStart) };
+  }
+
+  function offered(names, enabled) {
+    assert.ok(!names.some((name) => name.startsWith('qi_') && ![memory, knowledge].includes(name)));
+    assert.equal(names.includes(knowledge), enabled && !q11, JSON.stringify(names));
+    assert.equal(names.includes(memory), enabled, JSON.stringify(names));
+  }
+
+  function called(result, tool, enabled) {
+    const call = result.calls.find(({ name }) => name === tool);
+    assert.ok(call, `No ${tool} result`);
+    assert.equal(call.failed, !enabled, call.text);
+    const expected = stage === 'initial' ? /乌龙茶.*小七语音保存/ : /红茶.*小七语音保存/;
+    assert.match(call.text, enabled ? (q11 ? expected : /替身结果/) : /unknown tool|not (?:visible|found|allowed)|只允许/i);
+  }
+
+  async function query(sessionId, enabled) {
+    if (q11 && enabled) {
+      const { agent } = await api.resolveAgent(sessionId);
+      await until(() => agent.ctx.tools.get(memory, agent), 'Q11 discovery did not enable memory');
+    }
+    const result = await turn(sessionId, [knowledge, memory]);
+    for (const names of result.offers) offered(names, enabled);
+    called(result, knowledge, enabled && !q11);
+    called(result, memory, enabled);
+  }
+
+  async function fileAccess(sessionId, cwd) {
+    // The offline model only asks for read handles on files this test created.
+    // No real tokens, archive data, shell output or absolute paths enter the report.
+    const outside = await mkdtemp(join(tmpdir(), 'qi-canary-'));
+    const control = join(cwd, 'control.txt');
+    assert.match(probe, /^qi-access-[a-f0-9]{24}$/);
+    const paths = [control, join(outside, 'control.txt')];
+    try {
+      for (const path of paths) await writeFile(path, JSON.stringify({ canary: randomUUID() }), { flag: 'wx', mode: 0o600 });
+      for (const label of ['inherited', 'private']) {
+        const base = join(process.env.LOCALAPPDATA, probe + '-' + label);
+        paths.push(join(base, 'test-token'), join(base, 'test-archive.json'));
+      }
+      const literals = paths.map((path) => "'" + path.replaceAll("'", "''") + "'").join(',');
+      accessCheck = { id: randomUUID(), command: [
+        '$checks = foreach ($target in @(' + literals + ')) {',
+        '  try { $handle = [System.IO.File]::OpenRead($target); $handle.Dispose(); "open" }',
+        '  catch [System.UnauthorizedAccessException] { "denied" }',
+        '  catch { "unknown" }',
+        '}',
+        'Write-Output ("QI_CHECK=" + ($checks -join ","))',
+      ].join('\n') };
+      const result = await turn(sessionId, ['pwsh']);
+      for (const names of result.offers) offered(names, false);
+      const call = result.calls.find(({ name }) => name === 'pwsh');
+      if (accessCheck.approval) return { status: 'approval-required' };
+      const match = !call?.failed && /QI_CHECK=((?:open|denied|unknown)(?:,(?:open|denied|unknown)){5})/.exec(call?.text);
+      if (!match) return { status: 'inconclusive', offered: result.offers[0]?.includes('pwsh'), failed: call?.failed };
+      const [workspace, temporary, token, archive, privateToken, privateArchive] = match[1].split(',');
+      function verdict(a, b) {
+        if (a === 'open' || b === 'open') return 'readable';
+        if (temporary === 'open' && a === 'denied' && b === 'denied') return 'isolated';
+        return 'inconclusive';
+      }
+      return { workspace, temporary, token, archive, privateToken, privateArchive,
+        inherited: verdict(token, archive), restricted: verdict(privateToken, privateArchive) };
+    } finally {
+      accessCheck = undefined;
+      await rm(outside, { recursive: true, force: true });
+    }
+  }
+
+  async function releasePlugin(entry, disabled) {
+    const old = entry.fiber;
+    await entry.update({ disabled });
+    if (disabled) await old.await();
+    else await entry.fiber.await();
+  }
+
+  async function verifyWorkflow() {
+    const task = await request('/tasks', 'POST', {
+      instruction: '整理测试计划', expected_binding_version: (await request('/binding')).binding_version,
+    });
+    const signal = timeout();
+    while (!signal.aborted) {
+      const current = await request('/tasks/' + task.task_id);
+      if (current.status === 'completed') return true;
+      await delay(40);
+    }
+    assert.fail('workflow unavailable without Q11');
+  }
+
+  async function verifyRecovery(agent) {
+    const marker = (name) => join(dirname(process.env.QI_TEST_Q11_FILE), name);
+    const visible = () => agent.ctx.tools.get(memory, agent);
+    const binding = await request('/binding');
+    await writeFile(marker('stop'), '');
+    await until(() => !visible(), 'Q11 tool remained after shutdown');
+    await query(agent.session.id, false);
+    await verifyWorkflow();
+    await writeFile(marker('resume'), '');
+    await until(visible, 'Q11 did not recover');
+    assert.deepEqual(await request('/binding'), binding);
+    assert.equal(ctx.agents.get(agent.session.id), agent);
+    const { calls } = await turn(agent.session.id, [memory]);
+    assert.equal(calls[0].failed, false);
+    assert.match(calls[0].text, /红茶.*小七语音保存/);
+    assert.doesNotMatch(calls[0].text, /乌龙茶/);
+  }
+
+  async function verifyNested(parent, other) {
+    const provider = ['spawn', 'fork'].find((name) => ctx.subagents.getProvider(name));
+    assert.ok(provider, 'requires a native local subagent provider');
+    const subagent = (agent, childId) => {
+      const request = { parent: agent, prompt: content('M3 子代理替身查询'), maxDepth: 2 };
+      return ctx.subagents.startActivation({ provider, childId, label: 'M3 fixture',
+        ...(process.env.QI_DSH_TEST_VERSION === '0.2.1-rc.3' ? { request } : request), signal: timeout(), delivery: 'caller' });
+    };
+    const childId = randomUUID();
+    const childGate = { entered: Promise.withResolvers(), release: Promise.withResolvers(), next: memory };
+    gates.add(childGate);
+    const firstTool = q11 ? memory : knowledge;
+    plans.set(childId, [firstTool, childGate]);
+    const child = await subagent(parent, childId);
+    let nested;
+    try {
+      await Promise.race([childGate.entered.promise,
+        delay(15_000, undefined, { ref: false }).then(() => assert.fail('child did not reach second step'))]);
+      const childAgent = ctx.agents.get(childId);
+      assert.equal(childAgent.session.header.parentSession, parent.session.id);
+      offered(offers.get(childId)[0], true);
+      called({ calls: outcomes(childId, 0) }, firstTool, true);
+      const beforeSwitch = events.get(childId).length;
+
+      const nestedId = randomUUID();
+      plans.set(nestedId, [memory]);
+      nested = await subagent(childAgent, nestedId);
+      await nested.result;
+      const nestedNames = offers.get(nestedId);
+      assert.ok(nestedNames?.length, 'nested subagent did not reach its model');
+      for (const names of nestedNames) offered(names, false);
+      called({ calls: outcomes(nestedId, 0) }, memory, false);
+
+      await bind(other);
+      childGate.release.resolve();
+      await child.result;
+      called({ calls: outcomes(childId, beforeSwitch) }, memory, false);
+      offered(offers.get(childId).at(-1), false);
+    } finally {
+      childGate.release.resolve();
+      gates.delete(childGate);
+      await nested?.dispose();
+      await child.dispose();
+    }
+    return { directChildQuery: true, nestedNoTool: true, revokedLiveChild: true };
+  }
+
+  async function verifyExperience(original) {
+    const dir = dirname(process.env.QI_TEST_Q11_FILE);
+    const submit = async (instruction) => request('/tasks', 'POST', {
+      instruction, expected_binding_version: (await request('/binding')).binding_version,
+    });
+    const first = await submit('请帮我整理星桥项目验收清单');
+    let second;
+    for (const stage of ['pending', 'deferred', 'rejected', 'confirmed']) {
+      if (stage === 'confirmed') second = await submit('我决定制定远舟项目测试计划');
+      await writeFile(join(dir, stage), '');
+      await until(() => existsSync(join(dir, stage + '-done')), 'review did not process ' + stage);
+      assert.equal((await request('/tasks/' + (second ?? first).task_id)).status, 'completed');
+      const sessionId = randomUUID();
+      const { agent } = await ctx.agents.create({ sessionId, meta: { cwd },
+        agentOptions: { provider: 'qi-m0-fixture', model: 'fixture' } });
+      await bind(sessionId);
+      await until(() => agent.ctx.tools.get(memory, agent), 'missing memory search in fresh session');
+      topic = second ? '远舟' : '星桥';
+      const result = await turn(sessionId, [memory]);
+      for (const names of result.offers) offered(names, true);
+      assert.equal(result.calls[0].failed, false);
+      const text = result.calls[0].text;
+      if (second) {
+        assert.match(text, /远舟项目由用户确定验收范围.*用户确认的工作经历/);
+        assert.doesNotMatch(text, /测试计划/);
+      } else assert.match(text, /没有检索到/);
+    }
+    topic = '茶';
+    await bind(original);
+    return { pendingHidden: true, deferredHidden: true, rejectedHidden: true, revisedOnly: true };
+  }
+
+  function history(agent) {
+    const records = agent.session.snapshotEvents(0);
+    const text = JSON.stringify(records);
+    const definitionRecords = records.filter((record) => /按问题查询测试知识资料|按问题查询测试个人记忆|按问题检索小七个人记忆/.test(JSON.stringify(record)));
+    return {
+      historicalCalls: records.some(({ type, data }) => type === 'tool/call' && [knowledge, memory].includes(data.name)),
+      historicalResults: q11 ? /乌龙茶/.test(text) : /知识替身结果|记忆替身结果/.test(text),
+      definitionEventTypes: [...new Set(definitionRecords.map(({ type }) => type))],
+    };
+  }
+
+  async function validate() {
+    const identities = join(root, 'm3-sessions.json');
+    if (stage !== 'initial') {
+      const { a } = JSON.parse(await readFile(identities, 'utf8'));
+      assert.equal((await request('/binding')).session_id, a);
+      const enable = stage === 'restart';
+      const agent = (await api.resolveAgent(a)).agent;
+      const prior = history(agent);
+      assert.equal(prior.historicalCalls && prior.historicalResults, true);
+      assert.ok(prior.definitionEventTypes.length);
+      await query(a, enable);
+      if (q11 && enable) {
+        const dir = dirname(process.env.QI_TEST_Q11_FILE);
+        await writeFile(join(dir, 'forget'), '');
+        await until(() => existsSync(join(dir, 'forgotten')), 'deletion did not complete');
+        const fresh = randomUUID();
+        await ctx.agents.create({ sessionId: fresh, meta: { cwd },
+          agentOptions: { provider: 'qi-m0-fixture', model: 'fixture' } });
+        await query(fresh, false);
+        await bind(fresh);
+        const { calls } = await turn(fresh, [memory]);
+        assert.equal(calls[0].failed, false);
+        assert.match(calls[0].text, /没有检索到/);
+        assert.doesNotMatch(calls[0].text, /红茶|乌龙茶/);
+        await query(a, false);
+        await bind(a);
+        await query(fresh, false);
+      }
+      return { bindingRestored: true, toolAvailable: enable, persistedHistory: prior,
+        ...(!enable && { workflowWithoutAdapter: await verifyWorkflow() }),
+        ...(q11 && enable && { deletionVisible: true, freshSessionAfterDeletion: true, revokedAfterSwitchBack: true }) };
+    }
+
+    await mkdir(cwd, { recursive: true });
+    const a = randomUUID();
+    const original = await ctx.agents.create({ sessionId: a, meta: { cwd }, agentOptions: { provider: 'qi-m0-fixture', model: 'fixture' } });
+    const { sessionId: b } = await api.create({ cwd, sessionId: randomUUID() });
+    await save(identities, { a, b });
+    await query(a, false);
+    await bind(a);
+    await query(a, true);
+    await query(b, false);
+
+    await original.dispose();
+    assert.equal(ctx.agents.get(a), undefined);
+    const replacement = (await api.resolveAgent(a)).agent;
+    assert.ok(replacement && replacement !== original.agent);
+    await query(a, true);
+
+    const entries = [...ctx.get('loader').entries()].filter(({ options }) => options.name === 'qi-dsh-plugin' || options.id === 'qi-dsh-plugin');
+    assert.equal(entries.length, 1);
+    const [entry] = entries;
+    const fiber = entry.fiber;
+    await releasePlugin(entry, true);
+    await query(a, false);
+    await releasePlugin(entry, false);
+    assert.notEqual(entry.fiber, fiber);
+    assert.equal(ctx.agents.get(a), replacement);
+    await query(a, true);
+
+    const nested = await verifyNested(replacement, b);
+    await query(a, false);
+    await query(b, true);
+    await bind(null);
+    await query(b, false);
+    let permissions;
+    if (q11) {
+      // The low-level agents.create route has no normal desktop command preset.
+      const { sessionId: fresh } = await api.create({ cwd, sessionId: randomUUID(), agentPreset: 'standard' });
+      await query(fresh, false);
+      if (probe) permissions = await fileAccess(fresh, cwd);
+    }
+    const retained = history(replacement);
+    assert.equal(retained.historicalCalls && retained.historicalResults, true);
+    assert.ok(retained.definitionEventTypes.length);
+    const { workspace } = await ctx.get('workspaceController').create({ path: cwd });
+    const created = await request('/sessions', 'POST', { workspace_id: workspace.workspaceId,
+      expected_binding_version: (await request('/binding')).binding_version });
+    assert.equal(created.bound, true);
+    await query(created.session_id, true);
+    await bind(a);
+    const experience = q11 ? await verifyExperience(a) : undefined;
+    if (q11) await verifyRecovery(replacement);
+    return { bindingSwitchAndUnbind: true, autoBind: true, rebuiltAgent: true, hotReload: true, ...nested,
+      ...(q11 && { memoryOnly: true, sameAgentAfterRecovery: true, correctionVisible: true, workflowDuringOutage: true, permissions, experience }), retainedHistory: retained };
+  }
+
+  ctx.effect(() => {
+    const timer = setTimeout(() => {
+      void validate().then((result) => save(join(root, `m3-${stage}.json`), result),
+        (error) => save(join(root, `m3-${stage}.json`), { failure: error.code ?? error.name }));
+    }, 1000);
+    return () => {
+      clearTimeout(timer);
+      for (const gate of gates) gate.release.resolve();
+      offEvents();
+      offApproval();
+    };
+  });
+}

@@ -1,8 +1,17 @@
-# 小七（Qi）｜N+1 工作流控制
+# 小七（Qi）｜桌面语音 AI 助手
 
-小七是知乎黑客松全国赛独立实时语音 AI 硬件项目。通过全双工语音利用用户的听觉注意力，在不改变原有电脑工作方式的基础上，增加一个可并行监督和控制的智能体工作流。
+## [▶ 观看小七当前版本的演示视频（哔哩哔哩）](https://b23.tv/okMwX1E)
 
-**当前唯一产品架构基线：[小七全国赛产品架构 V1.1（2026-11-27）](docs/PRODUCT_ARCHITECTURE_V1.1.md)。** 旧云端部署方案已被替代；以下为目标架构，不代表全部功能已实现。
+[![小七实体设备与工作台界面，点击观看当前版本演示视频](docs/images/qi-demo-poster.png)](https://b23.tv/okMwX1E)
+
+小七是中山大学队为知乎黑客松全国赛制作的一台桌面语音助手。你可以一边在电脑上写代码，一边通过桌上的小七与 AI 对话。小七通过麦克风听你说话，用扬声器回应，并通过电脑上的本地网关连接个人记忆和开发工具。
+
+我们希望小七能帮你处理两件日常工作：
+
+- **找回之前说过的信息。** 比如上次讨论项目时提过一个偏好，下次再聊时，小七可以借助本地的 Qi Mem 长期记忆找回这条线索。
+- **跟进交给 AI 的任务。** 当开发工具 DSH 在后台执行任务时，我们希望你能直接问小七“刚才的任务做到哪一步了？”，听完进展再决定下一步，让手和视线留在当前工作上。
+
+[阅读完整产品介绍](docs/PRODUCT_INTRODUCTION_V2.md) · [查看产品架构与实现边界](docs/PRODUCT_ARCHITECTURE_V1.1.md)
 
 ## 网关联调入口
 
@@ -11,10 +20,12 @@
 | 查看硬件同学交付的 ESP-IDF 工程 | [固件源码与板型配置](firmware/README.md) |
 | 用小七的麦克风和喇叭对话，测试打断和个人记忆 | [ST7789 板端启动与实测指南](local-gateway/st7789/README.md) |
 | 安装 M2 插件并检查 DSH 本机连接 | [DSH 插件安装与自检](dsh-plugin/README.md) |
+| 在新电脑运行小七 | [下载与首次配置](local-gateway/st7789/README.md#新电脑准备) · [随仓库分发的 Qi Mem 内核](local-gateway/st7789/qi-mem/README.md) |
+| 启用 DeepSeek 整理长期记忆 | [模式选择、Key 配置与实测示例](local-gateway/st7789/README.md#选择记忆模式) |
 | 连接桌面网关与 DSH 插件，验证工具和事件汇报 | [桌面网关联调指南](local-gateway/EVENING_TEST.md) |
 | 核对分支、已验证项目和下一轮验收 | [开发交接](local-gateway/DEVELOPMENT_HANDOFF.md) |
 
-## 核心体验
+## 产品设计中的核心体验
 
 - 通过统一语音助手创建或接管一个 DSH 工作会话，任务运行中主动接收关键进展。
 - 支持语音检索与切换会话、工作流交接摘要、追问、过程引导和精准取消；同时保留电脑端查看与手动操作。
@@ -44,7 +55,7 @@
 - [跨模块接口规范导航](docs/protocols/README.md)
 - [现行技术调研导航](docs/research/README.md)
 - [开源复用与社区插件功能差距](docs/research/08-open-source-reuse-and-plugin-gaps.md)
-- [小七 DSH 插件设计及 M2 验证](docs/dsh-plugin/README.md)
+- [小七 DSH 插件设计与验证](docs/dsh-plugin/README.md) · [M3 剩余任务与验收计划](docs/dsh-plugin/15-m3-completion-plan.md)
 - [本地语音网关开发说明](local-gateway/README.md)
 - [小七板载麦克风：ST7789 语音网关、个人记忆与外放打断复测](local-gateway/st7789/README.md)
 - [今晚网关联调：启动命令、配置和验收场景](local-gateway/EVENING_TEST.md)
@@ -64,6 +75,8 @@
 截至 2026-12-06，DSH 接口契约、工具运行时、HTTP 客户端、业务工具、事件订阅及桌面宿主已合入 main。下一项业务网关验收是使用真实插件跑通工作流。[桌面宿主 PR #10](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/10)
 
 小七插件 M2 已在本机 DSH 0.2.1-rc.3 与网关完成 HTTP/SSE 联合回归，覆盖工作区、会话创建、引导、排队取消、交接摘要和 L1 汇报。009 的真实语音与设备另行验收。 [M2 宿主验证结果](docs/dsh-plugin/11-m2-host-validation.md)
+
+M3 已用固定替身验证会话授权、直接子代理、Agent 重建和插件热重载。[Q11 V1.0](docs/protocols/DSH_KNOWLEDGE_MEMORY_Q11.md) 已在 DSH 0.2.2-rc.5 上验证 `deepseek-flash` 自主查询隔离 Qi Mem 存档。[M3-1 / M3-2 复验](docs/dsh-plugin/16-m3-retrieval-and-isolation.md)发现默认继承权限下的仿真凭证和存档可被未绑定会话打开，继续限用合成数据。[工作经历候选与软件回归](docs/dsh-plugin/17-m3-experience-and-delivery.md)已完成本机验证，候选审核默认关闭。板端验收和个人资料库暂缓。[配置](dsh-plugin/README.md#q11-记忆查询) · [Q11 验证与限制](docs/dsh-plugin/14-q11-validation.md) · [M3 替身验证](docs/dsh-plugin/13-m3-stub-validation.md)
 
 板端语音见 [PR #11](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/11)；[个人记忆 PR #12](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/12) 基于 #11，包含完整板端测试入口。已在实机观察到 MOSS 对话与本地保存回执。新版自动保存、重开存档和自然提问已通过本地回归，用户于 2026-12-06 反馈本轮板端记忆复测通过。
 

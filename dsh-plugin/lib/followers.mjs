@@ -45,7 +45,7 @@ export async function observeQuestion(request, next, observe) {
   finally { try { release?.(); } catch { /* keep the answer path independent */ } }
 }
 
-export function createFollowers({ store, controller, emit, accept, isGuiding, retryMs = 500 }) {
+export function createFollowers({ store, controller, emit, accept, isGuiding, experience, retryMs = 500 }) {
   const slots = new Map();
   let disposed = false;
 
@@ -77,6 +77,14 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, re
     if (next === 'failed') task.error_summary = summary;
     store.saveTask(task);
     if (event) emit(event, task.session_id, task, summary, seq);
+    // Wait for the task + follower transaction to commit, then re-read the terminal evidence.
+    if (experience && terminal.has(next)) queueMicrotask(async () => {
+      if (disposed) return;
+      try {
+        const saved = store.task(task.task_id);
+        if (saved?.status === next) await experience.terminalTask(saved);
+      } catch { /* Optional review never changes task delivery. */ }
+    });
   }
 
   function queued(sessionId, entry, seq) {
@@ -198,7 +206,12 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, re
             (turn.guides ??= []).push(guide.id);
           } else {
             if (task.turn_start !== undefined && task.turn_start !== turn.seq && !task.turn_end) break;
-            if (task.request_id === source.rpcId) turn.original = true;
+            if (task.request_id === source.rpcId) {
+              turn.original = true;
+              if (source.kind === 'user' && turn.exclusive) {
+                experience?.observeGoal(task, data.content ?? data.message?.content);
+              }
+            }
           }
           turn.taskId = task.task_id;
           task.turn_start = turn.seq;
@@ -210,6 +223,10 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, re
         }
         break;
       }
+      case 'assistant/message':
+        if (turn?.taskId && !data.interrupted && data.message?.content?.some?.(
+          (part) => part.type === 'text' && typeof part.text === 'string' && part.text.trim())) turn.answered = true;
+        break;
       case 'step/start':
       case 'step/end':
         if (turn?.number === data.turn) turn.step = data.step;
@@ -237,7 +254,8 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, re
         if (task && !terminal.has(task.status)) {
           const original = turn.original || (turn.original === undefined && !turn.guides?.length && !task.turn_end);
           if (original) task.turn_end = seq;
-          if (original || turn.exclusive) task.last_outcome = { kind: data.reason?.kind, seq };
+          if (!turn.exclusive) task.experience_ambiguous = true;
+          if (original || turn.exclusive) task.last_outcome = { kind: data.reason?.kind, seq, answered: Boolean(turn.answered) };
           for (const guideId of turn.guides ?? []) {
             const guide = task.guidance[guideId];
             if (turn.exclusive || original) guide.phase = 'done';

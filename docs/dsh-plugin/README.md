@@ -1,8 +1,10 @@
 # 小七 DSH 插件设计文档
 
-> 状态：**M0、N8、M1 与 M2 已在本机 DSH 0.2.1-rc.3 验证，009 的实际语音与设备验收待执行**（2026-12-06）
+> 2026-12-12 · M2、M3 替身及 Q11 真实模型记忆查询已有本机验证。[经历候选及软件交付](17-m3-experience-and-delivery.md)已完成本机回归。板端语音和个人资料检索暂缓，见 [M3 剩余任务与验收计划](15-m3-completion-plan.md)。
 > 产品基线：[产品架构 V1.1](../PRODUCT_ARCHITECTURE_V1.1.md)｜外部接口：[本地语音网关—DSH 插件接口规范 V1.0.2](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)
-> 本目录记录小七 DSH 插件的内部设计和 M0 验证结果。安装和复跑命令见 [插件工程](../../dsh-plugin/README.md)。
+> 本目录记录小七 DSH 插件的内部设计和 M0 至 M3 的验证范围。安装和复跑命令见 [插件工程](../../dsh-plugin/README.md)。
+
+[Q11 V1.0](../protocols/DSH_KNOWLEDGE_MEMORY_Q11.md) 于 2026-12-12 确认由 Python 网关提供知识与记忆接口。DSH 0.2.2-rc.5 已验证真实模型自主查询合成存档。[模型调用与对照结果](14-q11-validation.md#真实模型自主检索)
 
 ## 为什么单独建目录
 
@@ -23,11 +25,16 @@
 | [09 插话行为与误投窗口验证](09-steer-validation.md) | `steer` 在运行中、准备结束、空闲和轮次切换时的去向，提交耗时与跟随延迟 | 本机桌面版 0.2.1-rc.3 已验证，M2 已按条件开放 |
 | [10 N7 工作区校验验证](10-n7-workspace-validation.md) | 工作区列表的读取方式、按工作区创建会话与重试、错误码，Q14 建议方案 | 本机桌面版 0.2.1-rc.3 已验证，V1.0.2 已采纳 |
 | [11 M2 交付与宿主验证](11-m2-host-validation.md) | 工作区、控制、交接摘要与 L1，含 M1 回归 | 本机真实宿主已联合验证 HTTP/SSE |
-| [12 N10 知识与记忆工具的作用域验证](12-n10-tool-scope-validation.md) | 工具按会话作用域注册、撤销、切换、子代理及全局注册对比 | 本机桌面版 0.2.1-rc.3 已验证；工具方案待确认，依赖 Q11 |
+| [12 N10 知识与记忆工具的作用域验证](12-n10-tool-scope-validation.md) | 工具按会话作用域注册、撤销、切换、子代理及全局注册对比 | 本机桌面版 0.2.1-rc.3 已验证，真实服务接口依赖 Q11 |
+| [13 M3 知识与记忆工具替身验证](13-m3-stub-validation.md) | 绑定授权、重建、卸载、子代理及会话历史 | 本机真实宿主已验证，查询使用固定替身 |
+| [14 Q11 记忆查询验证](14-q11-validation.md) | 真实模型自主检索、共享存档、更正删除、服务恢复和权限隔离 | DSH 0.2.2-rc.5 与 Qi Mem 本机验证，实际语音待测 |
+| [15 M3 剩余任务与验收计划](15-m3-completion-plan.md) | 真实模型效果复核、软件对照、板端验收、经历候选及资料检索 | 实施计划，按项补充验收证据 |
+| [16 M3 检索与隔离复验](16-m3-retrieval-and-isolation.md) | 真实模型对照、故障判分、撤权与未绑定命令工具访问 | 受限目录仿真复验通过，默认继承权限未通过，个人数据暂不启用 |
+| [17 工作经历候选与软件交付](17-m3-experience-and-delivery.md) | 提交、审核、确认回查、停用和 M3-6 联审清单 | 本机软件回归通过，跨组签核、合并和发布待完成 |
 
 ## 本目录不做的事
 
-- 跨模块的字段、状态和错误码以 [接口规范 V1.0.2](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md) 为准。后续变更按 [团队协作规范第 3 节](../development/TEAM_COLLABORATION_AND_DEVELOPMENT.md#3-接口变更) 处理。
+- 工作流控制以 [接口规范 V1.0.2](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md) 为准，知识与记忆访问以 [Q11 V1.0](../protocols/DSH_KNOWLEDGE_MEMORY_Q11.md) 为准。后续变更按 [团队协作规范第 3 节](../development/TEAM_COLLABORATION_AND_DEVELOPMENT.md#3-接口变更) 处理。
 - M2 采用已确认的 L1 结构规则及 A 版交接摘要。文中其他标为“候选”的设计仍待确认。
 - 不涉及 ESP32 固件、设备协议、MOSS-Live 协议和网关内部实现。网关侧的改进建议只作为参考列出，由网关负责人决定是否采纳。
 
