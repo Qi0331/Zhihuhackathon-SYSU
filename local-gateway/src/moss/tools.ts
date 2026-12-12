@@ -19,6 +19,9 @@ export type MossToolDefinition = {
   execution_mode?: 'async_query' | 'async_effect'; read_only?: boolean;
 };
 export type ToolCallContext = {
+  speechTurn?: object;
+  // A skipped follow-up query still returns its output, without starting another response.
+  skipContinuation?: () => void;
   callId: string; responseId?: string; itemId?: string; taskId?: string;
   revision?: number; argumentsSha256?: string; signal: AbortSignal;
 };
@@ -36,7 +39,8 @@ export type ToolTransport = {
 type Entry = { definition: ToolDefinition; wire: MossToolDefinition; handler: ToolHandler };
 type Snapshot = { definitions: MossToolDefinition[]; handlers: Map<string, Entry> };
 type State = 'running' | 'awaiting_ack' | 'ack_timeout' | 'completed' | 'cancelled' | 'failed';
-type Call = { id: string; controller: AbortController; state: State; timer?: ReturnType<typeof setTimeout>; counted?: boolean };
+type Call = { id: string; controller: AbortController; state: State; timer?: ReturnType<typeof setTimeout>; counted?: boolean;
+  turn?: object; skipContinuation?: boolean };
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const KEYS = new Set(['type','properties','required','additionalProperties','items','enum','minLength','maxLength','minimum','maximum','minItems','maxItems','title','description','default','examples']);
@@ -133,6 +137,7 @@ export class MossToolRegistry {
 }
 
 export class MossToolRuntime {
+  private speechTurn = {};
   private calls = new Map<string, Call>();
   private responseIds = new Set<string>();
   private flushQueued = false;
@@ -152,7 +157,8 @@ export class MossToolRuntime {
   handleEvent(event: ServerEvent): void {
     if (this.closed) return;
     try {
-      if (event.action === 'response.function_call_arguments.done') this.call(event.data ?? {});
+      if (event.action === 'input.speech.started') this.speechTurn = {};
+      else if (event.action === 'response.function_call_arguments.done') this.call(event.data ?? {});
       else if (event.action === 'response.done') {
         const response = event.data?.response;
         if (isObj(response) && Array.isArray(response.output)) for (const item of response.output) if (isObj(item) && item.type === 'function_call') this.call(item);
@@ -199,7 +205,9 @@ export class MossToolRuntime {
     const abort = new Promise<never>((_, reject) => { abortListener = () => reject(new Error('cancelled')); call.controller.signal.addEventListener('abort', abortListener, { once: true }); });
     const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { timedOut = true; call.controller.abort(); reject(new Error('timeout')); }, this.limits.executionTimeoutMs); });
     try {
-      const ctx: ToolCallContext = { callId: call.id,
+      call.turn = this.speechTurn;
+      const ctx: ToolCallContext = { callId: call.id, speechTurn: call.turn,
+        skipContinuation: () => { call.skipContinuation = true; },
         ...(typeof data.response_id === 'string' ? { responseId: data.response_id } : {}),
         ...(typeof data.item_id === 'string' ? { itemId: data.item_id } : {}),
         ...(typeof data.task_id === 'string' ? { taskId: data.task_id } : {}),
@@ -229,7 +237,9 @@ export class MossToolRuntime {
     if (!isObj(item) || item.type !== 'function_call_output' || typeof item.call_id !== 'string') return;
     const call = this.calls.get(item.call_id);
     if (!call || (call.state !== 'awaiting_ack' && call.state !== 'ack_timeout')) return;
-    clearTimeout(call.timer); call.state = 'completed'; this.responseIds.add(call.id); this.flush();
+    clearTimeout(call.timer); call.state = 'completed';
+    if (call.skipContinuation || (call.turn && call.turn !== this.speechTurn)) return;
+    this.responseIds.add(call.id); this.flush();
   }
   private flush(): void {
     if (this.flushQueued) return;

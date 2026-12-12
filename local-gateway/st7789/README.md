@@ -6,7 +6,7 @@
 
 ## DSH 工作流工具
 
-[M4-7 至 M4-9 完整复跑、自检与上板清单](../../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含首次安装两份 Python 依赖的命令。启动前运行 `python -B local-gateway/st7789/gateway/m4_check.py --audio`（仓库根目录，先配置测试实例并绑定）。默认只检查本机，`--moss` 另建真实会话，可能计费。当前真实握手返回 429，默认文件隔离未通过。
+[M4-7 至 M4-9 完整复跑、自检与上板清单](../../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含首次安装两份 Python 依赖的命令。启动前运行 `python -B local-gateway/st7789/gateway/m4_check.py --audio`（仓库根目录，先配置测试实例并绑定）。默认只检查本机，`--moss` 另建真实会话，可能计费。握手间歇返回 429，默认文件隔离未通过。[阶段 4](../../docs/dsh-plugin/27-voice-comparison.md)在软件网关取得了真实 MOSS 音频，模拟设备回执与听者复述单独记录，实体设备仍待验。
 
 默认关闭。[M4-1 至 M4-3 验证记录](../../docs/dsh-plugin/19-m4-workflow-validation.md) 包含宿主矩阵、复用取舍、15 个工具和未验收项。仅使用隔离工作区与合成数据。
 
@@ -48,6 +48,8 @@ node dsh-plugin/test/run-m0.mjs --m4 --voice --work-model --desktop-exe $exe --b
 在仓库根目录运行 `.\local-gateway\st7789\start-gateway.ps1 -Dsh`。已有合成存档的测试环境可直接用 `python -B local-gateway/st7789/gateway/server.py --dsh --memory local --memory-store <隔离存档路径>`。不要与经历审核共用终端。离线音频 `-Mock` 不执行工作流，使用上面的 `--m4` 复跑。
 
 先询问当前绑定。创建、切换、解绑、提交、引导、取消和模式修改均需在交互终端核对目标、参数及绑定版本，30 秒内输入本次显示的随机码。非交互环境拒绝写入。结果未知先查询并核实电脑端状态，避免重复提交。活动任务取消需要到电脑处理。DSH 不可用时可继续普通对话。原生待决项在电脑处理，单选与语音确认仅用于隔离实验。
+
+提交成功后由 MOSS 简短回应，网关不追加固定语音。进展和结果仍主动汇报，用户另起一轮追问时仍可查任务。见[Flash 接入、回退与纯软件复测](../../docs/dsh-plugin/33-flash-integration.md)。
 
 启用 DSH 后，网关在设备离线时继续订阅 SSE。游标与待播队列默认存放在 `%LOCALAPPDATA%\XiaoQi\reports`，按地址、控制凭证和白名单隔离。请保护存储目录，勿提交数据库。连接恢复后逐条核对当前绑定再播，关闭麦克风时仍可接收输出。服务接受后本机尚未记账即崩溃可能重播。存储不可用或被占用时会提示主动汇报停用。
 

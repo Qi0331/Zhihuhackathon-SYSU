@@ -46,6 +46,8 @@ async function main(env) {
     for (const approve of approvals.values()) approve(false);
   }
   const voice = new VoiceSessionManager({
+    // Forward the plugin's safety-checked wording without conversational rewrites.
+    reportMode: 'speech',
     tools: tools.registry, onDisconnect: clearAudio,
     onAudio: (...args) => { lastActivity = Date.now(); audio?.audio(...args); },
     onEvent: (...args) => audio?.event(...args)
@@ -65,7 +67,8 @@ async function main(env) {
         if (audio !== device) throw new Error('Voice opening superseded');
         if (voice.state === 'disconnected' && voice.sessionId) await voice.resume();
         else await voice.start(env, { configuration: { instructions:
-          '接管已有会话后主动汇报 handover 中有依据的目标、进展和待决项；若摘要不可用请明说。操作前查询绑定版本。仅在用户明确要求停止 DSH 工作时调用取消工具。' } });
+          '接管已有会话后主动汇报 handover 中有依据的目标、进展和待决项。若摘要不可用请明说。操作前查询绑定版本。仅在用户明确要求停止 DSH 工作时调用取消工具。' +
+          '提交前不要宣称已受理。qi_submit_task 返回 accepted 后，只用一句短话确认一次，已经说过就结束本轮。不要复述任务、再次查询或重提。进展和结果由系统主动播报。用户另行询问时再查。' } });
         lastActivity = Date.now();
       } catch (error) { device.close(); throw error; }
     })().finally(() => { opening = undefined; });
@@ -146,7 +149,16 @@ async function main(env) {
   }
 }
 
-main(process.env).catch(() => {
-  console.error('网关启动或运行失败。请检查 Node 版本、本地配置及是否已有相同配置的实例。');
+const configErrors = new Map([
+  ['Invalid DSH loopback origin', '请将 QI_DSH_ORIGIN 设为 DSH 实际监听的本机地址，例如 http://127.0.0.1:3080。'],
+  ['Invalid DSH token', 'QI_DSH_API_TOKEN 为空或无效。请填写当前 DSH 实例的小七插件 api-token，不能复用 MOSS_API_KEY。'],
+  ['Invalid MOSS_API_KEY', 'MOSS_API_KEY 为空或无效，请检查本机配置。'],
+  ['Invalid user', 'MOSS_USER 不能为空，未使用时请移除该配置。']
+]);
+
+main(process.env).catch(error => {
+  // Only print known diagnostics. Other errors can include credentials or session data.
+  console.error(configErrors.get(error?.message) ??
+    '网关启动或运行失败。请检查 Node 版本、本地配置及是否已有相同配置的实例。');
   process.exitCode = 1;
 });

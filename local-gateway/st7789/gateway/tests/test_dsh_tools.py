@@ -187,6 +187,38 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(2):
             await self.event('conversation.item.created', item=self.upstream[0]['item'])
         self.assertEqual([row['action'] for row in self.upstream], ['conversation.item.create', 'response.create'])
+        self.assertEqual(self.upstream[-1]['response'], {'call_ids': ['x']})
+
+    async def test_accepted_only_suppresses_followup_queries_until_next_speech(self):
+        async def call(name, args):
+            await self.event('response.function_call_arguments.done', call_id=str(len(self.upstream)),
+                             name=name, arguments=args)
+            await asyncio.gather(*self.bridge.dsh_calls.values())
+            return json.loads(self.upstream[-1]['item']['output'])
+
+        async def speak(text):
+            await self.event('input.speech.started')
+            await self.event('input.speech.stopped')
+            await self.event('input.transcript.done', text=text)
+
+        await speak('提交任务')
+        self.confirm.return_value = False
+        self.assertNotIn('reply', await call('qi_submit_task', SUBMIT))
+        self.assertTrue((await call('qi_list_tasks', {}))['ok'])
+        self.confirm.return_value = True
+        receipt = await call('qi_submit_task', SUBMIT)
+        self.assertEqual(receipt['data']['status'], 'accepted')
+        before = len(self.plugin.sent)
+        self.assertTrue((await call('qi_get_task', {'task_id': 't'}))['skipped'])
+        self.assertTrue((await call('qi_list_tasks', {}))['skipped'])
+        self.assertEqual(len(self.plugin.sent), before)
+        skipped = self.upstream[-2:]
+        before_ack = len(self.upstream)
+        for output in skipped:
+            await self.event('conversation.item.created', item=output['item'])
+        self.assertEqual(len(self.upstream), before_ack)
+        await speak('刚才那个任务怎么样了？')
+        self.assertTrue((await call('qi_list_tasks', {}))['ok'])
 
     async def test_offline_dsh_does_not_disable_chat(self):
         async def disconnect(reader, writer):

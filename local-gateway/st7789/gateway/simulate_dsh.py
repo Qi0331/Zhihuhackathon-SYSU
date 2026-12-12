@@ -32,9 +32,11 @@ class ScriptedMoss(MockMoss):
             assert names == set(TOOLS) | {'show_expression'} | ({'personal_memory'} if self.memory else set())
         if event['action'] == 'conversation.item.create':
             item = event['item']
+            result = json.loads(item['output'])
             await self.emit('conversation.item.created', {'item': item})
-            await self.outputs.put((item['call_id'], json.loads(item['output'])))
+            await self.outputs.put((item['call_id'], result))
         if event['action'] == 'response.create':
+            assert set(event['response']) == {'call_ids'}
             call_id, = event['response']['call_ids']
             assert call_id not in self.continuations
             self.continuations.add(call_id)

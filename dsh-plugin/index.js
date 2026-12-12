@@ -11,6 +11,7 @@ import { openStore } from './lib/store.mjs';
 import { createService } from './lib/service.mjs';
 import { interactionLab } from './lib/interaction-lab.mjs';
 import { observeQuestion } from './lib/followers.mjs';
+import { flashSummary } from './lib/flash.mjs';
 import { createKnowledgeMemoryClient, createKnowledgeMemoryTools } from './lib/knowledge-memory.mjs';
 
 export const name = metadata.name;
@@ -67,11 +68,17 @@ export function apply(ctx) {
     const warn = (message) => ctx.logger?.warn(message);
     const client = createKnowledgeMemoryClient(process.env.QI_DSH_KNOWLEDGE_MEMORY, { controlToken: token, warn });
     knowledgeTools = createKnowledgeMemoryTools({ client, binding: store.binding, agents: () => ctx.get('agents'), warn });
+    const summarize = process.env.QI_DSH_FLASH_SUMMARY === '1'
+      ? flashSummary(request => ctx.get('llm').stream(request), {
+        observe: ({ decision, ms }) => {
+          if (process.env.QI_DSH_FLASH_DIAGNOSTICS === '1') console.info('Qi Flash ' + decision + ' ' + ms + 'ms');
+        },
+      }) : undefined;
     service = createService({ store, controller: () => ctx.get('sessionController'),
       lab: interactionLab(ctx, store),
       workspaceController: () => ctx.get('workspaceController'), allowCwd: process.env.QI_DSH_ALLOW_CWD === '1',
       onBindingChange: knowledgeTools?.reconcile,
-      followerOptions: { experience: knowledgeTools } });
+      followerOptions: { experience: knowledgeTools, summarize } });
   } catch {
     knowledgeTools?.close();
     knowledgeTools = undefined;

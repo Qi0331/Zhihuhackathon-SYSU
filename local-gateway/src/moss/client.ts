@@ -6,6 +6,7 @@ import { MossToolRegistry, MossToolRuntime, type ToolRuntimeError, type ToolRunt
 export type AudioContext = ReturnType<typeof readAudioContext>;
 export type SocketFactory = (url: string, headers: Record<string, string>) => WebSocket;
 export type ClientOptions = {
+  reportMode?: 'commentary' | 'speech';
   attach?: AttachOptions;
   configuration?: Fields;
   tools?: MossToolRegistry;
@@ -30,7 +31,7 @@ export class MossClient {
   private handshake = new MossHandshake();
   private phase: 'idle' | 'connecting' | 'ready' | 'closed' = 'idle';
   private micEnabled = false;
-  private commentary?: { id: string; finish(accepted: boolean): void };
+  private pendingReport?: { id: string; acknowledgement: string; finish(accepted: boolean): void };
   private pendingAudio?: AudioContext;
   private timer?: ReturnType<typeof setTimeout>;
   private resolve?: () => void;
@@ -104,8 +105,12 @@ export class MossClient {
           this.resolve?.(); this.resolve = undefined; this.reject = undefined;
         }
       }
-      if (event.action === 'session.commentary.appended' && this.commentary &&
-          event.data?.client_event_id === this.commentary.id) this.commentary.finish(true);
+      const report = this.pendingReport;
+      if (report && event.action === report.acknowledgement && event.data?.client_event_id === report.id) {
+        const valid = event.action !== 'response.created' ||
+          [event.data.run_id, event.data.turn_id].every(id => typeof id === 'string' && id.trim());
+        report.finish(valid);
+      }
       if (event.action === 'response.audio.context') {
         if (this.phase !== 'ready' || this.pendingAudio) throw new Error('Unexpected audio context');
         this.pendingAudio = readAudioContext(event);
@@ -133,22 +138,29 @@ export class MossClient {
     socket.send(new Uint8Array(pcm));
   }
   async report(summary: string, eventId: string, status: 'in_progress' | 'completed' | 'failed', signal: AbortSignal) {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(eventId));
-    const id = 'qi.dsh.' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    const speech = this.options.reportMode === 'speech';
+    // A late response.created must not acknowledge a retry of the same DSH event.
+    const id = speech ? 'qi.dsh.' + crypto.randomUUID() : 'qi.dsh.' + Array.from(
+      new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(eventId))),
+      b => b.toString(16).padStart(2, '0')).join('');
     signal.throwIfAborted();
-    if (this.phase !== 'ready' || this.commentary) throw new Error('Voice unavailable');
+    if (this.phase !== 'ready' || this.pendingReport) throw new Error('Voice unavailable');
     return new Promise<void>((resolve, reject) => {
       const abort = () => finish(false);
       const finish = (accepted: boolean) => {
         clearTimeout(timer);
         signal.removeEventListener('abort', abort);
-        this.commentary = undefined;
-        if (accepted) resolve(); else reject(new Error('Commentary acknowledgement unavailable'));
+        this.pendingReport = undefined;
+        if (accepted) resolve(); else reject(new Error('Report acknowledgement unavailable'));
       };
       const timer = setTimeout(abort, this.timeout);
-      this.commentary = { id, finish };
+      this.pendingReport = { id, finish, acknowledgement: speech ? 'response.created' : 'session.commentary.appended' };
       signal.addEventListener('abort', abort, { once: true });
-      try { this.sendJson({ action: 'session.commentary.append', event_id: id, content: summary, status }); }
+      try {
+        this.sendJson(speech
+          ? { action: 'response.create', event_id: id, response: { speech: summary, interrupt: false } }
+          : { action: 'session.commentary.append', event_id: id, content: summary, status });
+      }
       catch { finish(false); }
     });
   }
@@ -185,7 +197,7 @@ export class MossClient {
     this.micEnabled = false;
     this.pendingAudio = undefined;
     this.handshake.close();
-    this.commentary?.finish(false);
+    this.pendingReport?.finish(false);
     this.toolRuntime?.close();
     clearTimeout(this.timer);
     this.reject?.(new Error(reason)); this.reject = undefined; this.resolve = undefined;

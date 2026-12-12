@@ -1,10 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStore } from '../host/store.mjs';
 import { createDshTools } from '../dist/dsh/tools.js';
+
+test('desktop startup identifies invalid configuration without printing credentials', () => {
+  const entry = fileURLToPath(new URL('../host/main.mjs', import.meta.url));
+  const base = { ...process.env, MOSS_API_KEY: 'fixture-secret', MOSS_USER: 'test',
+    QI_DSH_ORIGIN: 'http://127.0.0.1:3080', QI_DSH_API_TOKEN: 'fixture-token' };
+  for (const [field, value] of [
+    ['QI_DSH_API_TOKEN', ''], ['QI_DSH_API_TOKEN', base.MOSS_API_KEY],
+    ['QI_DSH_ORIGIN', 'http://localhost:3080'], ['MOSS_API_KEY', ''], ['MOSS_USER', '']
+  ]) {
+    const result = spawnSync(process.execPath, [entry], {
+      env: { ...base, [field]: value }, encoding: 'utf8', timeout: 5000
+    });
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(field));
+    assert.doesNotMatch(result.stdout + result.stderr, /fixture-secret|fixture-token/);
+  }
+});
 
 test('pending report survives restart and duplicate replay without reopening a delivered event', () => {
   const directory = mkdtempSync(join(tmpdir(), 'qi-store-'));

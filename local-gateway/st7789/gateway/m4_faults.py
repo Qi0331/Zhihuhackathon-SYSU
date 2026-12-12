@@ -175,7 +175,7 @@ async def exercise(root, profile, tools, reports, memory, connected):
             await asyncio.sleep(.02)
     assert reports.outbox.pending()['task'] == active['task_id']
     async with connected(tools, reports, memory) as (recovered, device):
-        await recovered.heard_by_simulator('已完成任务', 0)
+        await recovered.heard_completion(tools, active, 0)
         assert len(recovered.played) == 1 and not recovered.mic
     assert old.continuations == continuations
     assert await restore_trial(tools, original, owned, mode)

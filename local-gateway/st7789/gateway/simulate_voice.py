@@ -49,7 +49,7 @@ class Voice(ScriptedMoss):
                 and event['item']['call_id'] == self.unacknowledged):
             await self.outputs.put((self.unacknowledged, json.loads(event['item']['output'])))
             return
-        if event.get('action') == 'response.create' and 'speech' in event['response']:
+        if event.get('action') == 'response.create' and event.get('event_id', '').startswith('qi.dsh.'):
             ids = dict(run_id=uuid4().hex, turn_id=uuid4().hex)
             text = event['response']['speech']
             self.notifications.append(text)
@@ -91,6 +91,19 @@ class Voice(ScriptedMoss):
     async def heard_by_simulator(self, fragment, after):
         await until(lambda: any(fragment in s for s in self.played[after:]))
         return next(s for s in self.played[after:] if fragment in s)
+
+    async def heard_completion(self, tools, task, after):
+        async with asyncio.timeout(8):
+            while True:
+                current = await tools.read('qi_get_task', {'task_id': task['task_id']})
+                if current['status'] == 'completed':
+                    break
+                assert current['status'] not in ('failed', 'cancelled')
+                await asyncio.sleep(.03)
+            summary = current['result_summary']
+            assert summary
+            await until(lambda: summary in self.played[after:])
+            return summary
 
     async def interrupt_confirmation(self):
         await asyncio.wait_for(self.withheld.wait(), 5)
@@ -148,7 +161,7 @@ async def run(root, profile, tools, reports, memory):
         n = len((await call('qi_list_tasks'))['items'])
         task = await submit('list unfinished items')
         await state(task, 'completed')
-        await moss.heard_by_simulator('已完成任务', 0)
+        await moss.heard_completion(tools, task, 0)
         assert len((await call('qi_list_tasks'))['items']) == n + 1
         assert (root / 'workspace' / 'remaining.txt').read_text(encoding='utf-8') == 'replay、delivery\n' * 3
         result.append('S1')
@@ -187,7 +200,7 @@ async def run(root, profile, tools, reports, memory):
         assert (await call('qi_get_reporting_mode'))['mode'] == 'detailed'
         (root / 'm2-voice-release').touch()
         await state(active, 'completed')
-        await moss.heard_by_simulator('已完成任务', mark)
+        await moss.heard_completion(tools, active, mark)
         assert len(moss.played[mark:]) == 1
         result.extend(['S3', 'S4'])
 
@@ -199,19 +212,19 @@ async def run(root, profile, tools, reports, memory):
             await until(lambda: reports.outbox.db.execute(
                 "SELECT stage FROM reports WHERE task=? AND kind='task.progress'", (stage['task_id'],)).fetchone())
             if mode == 'detailed':
-                await moss.heard_by_simulator('阶段性说明', mark)
+                await moss.heard_by_simulator('登录仅在测试环境失败，初步怀疑配置差异。', mark)
             else:
                 assert not moss.played[mark:]
             (root / (label + '-release')).touch()
             await state(stage, 'completed')
-            await moss.heard_by_simulator('已完成任务', mark)
+            await moss.heard_completion(tools, stage, mark)
         mark = len(moss.played)
         task = await submit('gate m2-offline')
         await until((root / 'm2-offline-entered').exists)
         await device.send(json.dumps(dict(type='listen', enabled=False)))
         await until(lambda: not moss.listening)
         (root / 'm2-offline-release').touch()
-        await moss.heard_by_simulator('已完成任务', mark)
+        await moss.heard_completion(tools, task, mark)
         assert moss.mic == [True, False]
         await device.send(json.dumps(dict(type='listen', enabled=True)))
         await until(lambda: moss.listening)
@@ -227,7 +240,7 @@ async def run(root, profile, tools, reports, memory):
         assert '设备体验' in prompt
         await moss.user('桌面可靠性')
         await state(priority, 'completed')
-        await moss.heard_by_simulator('已完成任务', mark)
+        await moss.heard_completion(tools, priority, mark)
         assert not (await http('GET', '/interactions'))['items']
         assert (root / 'workspace' / 'priority.txt').read_text(encoding='utf-8').endswith('桌面可靠性\n')
         result.append('S6')
@@ -241,7 +254,7 @@ async def run(root, profile, tools, reports, memory):
                    dict(kind='question', answers=[dict(id='priority', selected=['设备体验'])], **v), uuid4().hex)
         await moss.user('桌面可靠性')
         await state(desktop, 'completed')
-        await moss.heard_by_simulator('已完成任务', mark)
+        await moss.heard_completion(tools, desktop, mark)
         assert (root / 'workspace' / 'priority.txt').read_text(encoding='utf-8').endswith('设备体验\n')
 
         async def choose(mark, allow):
@@ -254,7 +267,7 @@ async def run(root, profile, tools, reports, memory):
             task = await submit('audit')
             await choose(mark, allow)
             await state(task, 'completed')
-            await moss.heard_by_simulator('已完成任务', mark)
+            await moss.heard_completion(tools, task, mark)
             assert (root / 'workspace' / 'approved.txt').read_text() == 'once\n'
             assert not (await http('GET', '/interactions'))['items']
 
@@ -268,7 +281,7 @@ async def run(root, profile, tools, reports, memory):
         await http('POST', '/interactions/' + item['interaction_id'] + '/response',
                    dict(kind='approval', decision='deny', **v), uuid4().hex)
         await state(audit, 'completed')
-        await moss.heard_by_simulator('已完成任务', mark)
+        await moss.heard_completion(tools, audit, mark)
         assert (root / 'workspace' / 'approved.txt').read_text() == 'once\n'
 
         active = await submit('gate m2-cancelvoice')
@@ -298,7 +311,7 @@ async def run(root, profile, tools, reports, memory):
         await state(active, 'running')
         (root / 'm2-cancelvoice-release').touch()
         await state(active, 'completed')
-        await moss.heard_by_simulator('已完成任务', mark)
+        await moss.heard_completion(tools, active, mark)
         result.append('S7')
 
     async def bind(target):
@@ -321,9 +334,9 @@ async def run(root, profile, tools, reports, memory):
         binding_version_at_event=base['binding_version'], is_current_binding_at_event=True,
         type=stale['kind'], level=stale['level'], notify=True, summary=stale['summary']))
     async with connected(tools, reports, memory) as (reconnected, device):
-        await reconnected.heard_by_simulator('已完成任务', 0)
+        summary = await reconnected.heard_completion(tools, new, 0)
         assert not reconnected.mic
-        assert sum('已完成任务' in s for s in reconnected.played) == 1
+        assert reconnected.played.count(summary) == 1
         assert not any('出错' in s for s in reconnected.notifications)
         assert tuple(reports.outbox.db.execute('SELECT stage, attempts FROM reports WHERE id=?',
                                                (stale['id'],)).fetchone()) == ('obsolete', 0)
@@ -350,6 +363,33 @@ async def work_model(root, profile, tools, reports, memory):
     async with connected(tools, reports, memory) as (moss, device):
         await device.send(json.dumps(dict(type='listen', enabled=True)))
         await until(lambda: moss.listening)
+        if os.getenv('QI_DSH_DIALOGUE') == '1':
+            async def submit_and_wait(instruction):
+                mark = len(moss.played)
+                task = await moss.call('qi_submit_task', instruction=instruction,
+                                       expected_binding_version=binding['binding_version'])
+                async with asyncio.timeout(45):
+                    while True:
+                        state = await tools.read('qi_get_task', dict(task_id=task['task_id']))
+                        if state['status'] in ('failed', 'cancelled', 'completed'):
+                            break
+                        await asyncio.sleep(.25)
+                summary = await moss.heard_completion(tools, task, mark)
+                assert moss.played[mark:].count(summary) == 1
+                return summary
+
+            summary = await submit_and_wait('用 qi_save_and_test 写一个判断整数是否为偶数的函数，保存并测试。'
+                                            '最后用一句中文汇报功能、测试数量和结果。')
+            from live_dialogue import check_fixture, has_result
+            result = dict(simulated=True, real_moss=False, summary=summary)
+            check_fixture(root, result)
+            # A different domain in the same session catches accidental carryover.
+            inventory = await submit_and_wait('独立的新任务。根据仓库记录整理一条简短的中文交接说明，不用工具。'
+                                              '北仓已盘点完毕，南仓尚未开始，运输计划不变。')
+            result.update(inventory=inventory, events=reports.outbox.counts(),
+                          complete=result['artifact_verified'] and result['has_result']
+                          and has_result(inventory) and inventory != summary)
+            return result
         instruction = ('整理合成验收清单：[x] setup、[ ] replay、[ ] delivery。'
                        '先用 ask_user_question 单选询问验收优先级，选项标签严格为“桌面可靠性”和“设备体验”。'
                        '等用户选择后，用 qi_m4_save 一次保存所选优先级和未完成事项数组，事项保持原始英文单词。'
@@ -370,7 +410,7 @@ async def work_model(root, profile, tools, reports, memory):
                 await asyncio.sleep(.25)
         assert state['status'] == 'completed' and answered, (state['status'], answered)
         assert not (await tools.http('GET', '/interactions'))['items']
-        await moss.heard_by_simulator('已完成任务', 0)
+        await moss.heard_completion(tools, task, 0)
         artifact = json.loads((root / 'workspace' / 'result.json').read_text(encoding='utf-8'))
         assert artifact['priority'] == '设备体验' and sorted(artifact['remaining']) == ['delivery', 'replay']
         return dict(simulated=True, work_model='deepseek-account/deepseek-flash', artifact=artifact,
