@@ -2,7 +2,7 @@
 
 ## 当前交接（2026-12-12）
 
-[M4 软件集成计划](../docs/dsh-plugin/18-m4-software-integration-plan.md) 的 [M4-1 至 M4-3](../docs/dsh-plugin/19-m4-workflow-validation.md) 已完成本机回归。ST7789 网关使用可选的 Python 直连适配。[模拟设备入口](st7789/README.md#dsh-工作流工具) 已验证 15 个工具。下一项是 M4-4 板端 SSE、待播与主动汇报；实际语音、硬件与新增待决接口评审另行完成。
+[M4 软件集成计划](../docs/dsh-plugin/18-m4-software-integration-plan.md) 的 [M4-1 至 M4-3](../docs/dsh-plugin/19-m4-workflow-validation.md) 已完成本机回归。ST7789 网关使用可选的 Python 直连适配。[模拟设备入口](st7789/README.md#dsh-工作流工具) 已验证 15 个工具。[M4-4 至 M4-6 回归](../docs/dsh-plugin/20-m4-voice-validation.md) 覆盖 SSE、待播、隔离问答与确认、模拟 S1–S8 和真实工作模型的合成清单。真实 MOSS 与听感待验。新增待决接口仍待联审。
 
 | 测试对象 | 代码位置 | 已有记录 | 下一步 |
 | --- | --- | --- | --- |

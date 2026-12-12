@@ -18,6 +18,15 @@ export function apply(ctx) {
   const m4 = process.env.QI_DSH_M4 === '1';
   const artifact = join(root, 'workspace', 'remaining.txt');
   if (m4) ctx.tools.register({
+    name: 'qi_m4_approve', description: 'Only append one marker to the synthetic checklist audit file',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async () => {
+      await appendFile(join(root, 'workspace', 'approved.txt'), 'once\n');
+      return 'recorded';
+    },
+  });
+  if (m4) ctx.tools.register({
     name: 'qi_m4_checklist', description: 'Extract unfinished entries from a synthetic checklist',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
@@ -36,6 +45,25 @@ export function apply(ctx) {
   ctx.llm.registerAdapter(['qi-m0-fixture'], adapter(async function* ({ messages, signal }) {
     const instruction = messages.filter(({ role }) => role === 'user').flatMap(({ content }) => content)
       .filter(({ type, text }) => type === 'text' && text.startsWith('m1-fixture:')).at(-1)?.text;
+    if (m4 && instruction === 'm1-fixture: priority') {
+      if (messages.at(-1).role === 'user') {
+        yield* toolResponse([{ id: randomUUID(), name: 'ask_user_question', arguments: JSON.stringify({
+          questions: [{ id: 'priority', question: '验收时优先考虑哪一项？',
+            options: [{ label: '桌面可靠性' }, { label: '设备体验' }] }],
+        }) }]);
+      } else {
+        const result = JSON.stringify(messages.at(-1).content);
+        const choices = ['桌面可靠性', '设备体验'].filter(label => result.includes(label));
+        if (choices.length !== 1) throw new Error('No unambiguous answer');
+        await appendFile(join(root, 'workspace', 'priority.txt'), choices[0] + '\n');
+        yield* textResponse('stop', '下一步：' + choices[0]);
+      }
+      return;
+    }
+    if (m4 && instruction === 'm1-fixture: audit' && messages.at(-1).role === 'user') {
+      yield* toolResponse([{ id: 'm4-audit-' + randomUUID(), name: 'qi_m4_approve', arguments: '{}' }]);
+      return;
+    }
     if (m4 && instruction === 'm1-fixture: list unfinished items') {
       if (messages.at(-1).role === 'user') {
         yield* toolResponse([{ id: randomUUID(), name: 'qi_m4_checklist', arguments: '{}' }]);
@@ -96,7 +124,7 @@ export function apply(ctx) {
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     execute: async () => { throw new Error('M2 fixture failure'); },
   });
-  ctx.on('tools/pre-execute', (exec, next) => exec.callId === 'qi-m1-approval'
+  ctx.on('tools/pre-execute', (exec, next) => (exec.callId === 'qi-m1-approval' || (m4 && exec.name === 'qi_m4_approve'))
     ? Promise.resolve({ kind: 'ask', reason: 'M1 private approval reason' }) : next(), { global: true, prepend: true });
   ctx.on('approval/request', async (request, next) => {
     if (request.callId !== 'qi-m1-approval') return next();
@@ -156,11 +184,19 @@ export function apply(ctx) {
       }
       if (m4) {
         await wait('m4-manual');
+        const target = await readFile(join(root, 'm4-manual'), 'utf8');
+        await api.rename({ sessionId: target, title: 'M4 Checklist B' });
         const requestId = randomUUID();
         await api.prompt({ requestId, sessionId: report.a, mode: 'queue',
           content: [{ type: 'text', text: 'm1-fixture: manual A' }] }, signal());
         await awaitEnd(report.a, requestId);
         await writeFile(join(root, 'm4-manual-done'), 'completed');
+        await wait('m2-voice-entered');
+        const concurrent = randomUUID();
+        await api.prompt({ requestId: concurrent, sessionId: report.a, mode: 'queue',
+          content: [{ type: 'text', text: 'm1-fixture: concurrent manual A' }] }, signal());
+        await awaitEnd(report.a, concurrent);
+        await writeFile(join(root, 'm4-concurrent-done'), 'completed');
         return;
       }
       const command = join(root, 'recovery-prompt.json');

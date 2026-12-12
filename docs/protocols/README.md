@@ -19,7 +19,7 @@ V1.0.1 与 V1.0.2 已于 2026-12-06 确认并合订到规范正文。Q20 会话�
 
 ## 待评审
 
-[M4 原生待决答复与语音确认](changes/2026-12-12-m4-interactions-review.md) 为差异与联审材料，尚未确认或注册。继续使用 V1.0.2，见 [M4 宿主与工具验证](../dsh-plugin/19-m4-workflow-validation.md)。
+[M4 原生待决答复与语音确认](changes/2026-12-12-m4-interactions-review.md) 为差异与联审材料，尚未确认或注册。继续使用 V1.0.2，见 [M4 宿主与工具验证](../dsh-plugin/19-m4-workflow-validation.md)。 新增路径只在[隔离实验](../dsh-plugin/20-m4-voice-validation.md)中验证。
 
 ## 维护要求
 

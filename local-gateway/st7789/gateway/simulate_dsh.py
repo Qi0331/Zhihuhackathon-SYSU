@@ -15,8 +15,9 @@ from server import relay
 
 
 class ScriptedMoss(MockMoss):
-    def __init__(self):
+    def __init__(self, memory=False):
         super().__init__(auto_tone=False)
+        self.memory = memory
         self.outputs = asyncio.Queue()
         self.calls = set()
         self.continuations = set()
@@ -28,7 +29,7 @@ class ScriptedMoss(MockMoss):
         event = json.loads(message)
         if event['action'] == 'session.update':
             names = {tool['name'] for tool in event['session']['tools']}
-            assert names == set(TOOLS) | {'show_expression'}
+            assert names == set(TOOLS) | {'show_expression'} | ({'personal_memory'} if self.memory else set())
         if event['action'] == 'conversation.item.create':
             item = event['item']
             await self.emit('conversation.item.created', {'item': item})
@@ -42,7 +43,7 @@ class ScriptedMoss(MockMoss):
         self.calls.add(name)
         await self.emit('input.speech.started', {})
         await self.emit('input.speech.stopped', {})
-        await self.emit('input.transcript.done', {'text': '合成测试指令'})
+        await self.emit('input.transcript.done', {'text': '合成测试指令', 'turn': uuid4().hex})
         call = {'type': 'function_call', 'call_id': uuid4().hex, 'name': name, 'arguments': json.dumps(args)}
         await self.emit('response.function_call_arguments.done', call)
         await self.emit('response.done', {'response': {'output': [call]}})
@@ -76,7 +77,7 @@ async def scenario(moss, root, profile):
     cleared = await call('qi_unbind_session', expected_binding_version=made['binding_version'])
     bound = await call('qi_bind_session', session_id=sid, expected_binding_version=cleared['binding_version'])
     v = {'expected_binding_version': bound['binding_version']}
-    (root / 'm4-manual').touch()
+    (root / 'm4-manual').write_text(sid, encoding='utf-8')
     async with asyncio.timeout(8):
         while not (root / 'm4-manual-done').exists():
             await asyncio.sleep(.05)

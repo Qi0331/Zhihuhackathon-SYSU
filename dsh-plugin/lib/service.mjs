@@ -56,7 +56,7 @@ function acceptedView(task) {
 }
 
 export function createService({ store, controller, workspaceController = () => undefined, allowCwd = false,
-  onBindingChange, followerOptions, streamOptions }) {
+  onBindingChange, followerOptions, streamOptions, lab }) {
   const streams = eventStreams(store, streamOptions);
   let command = Promise.resolve();
   let searchProbe;
@@ -152,6 +152,7 @@ export function createService({ store, controller, workspaceController = () => u
     const canList = typeof host.list === 'function';
     return {
       api_version: '1.0',
+      ...(lab ? { interaction_lab: true } : {}),
       sessions: { list: canList, search: canList && await searchAvailable(), bind: canFollow,
         create: canFollow && typeof host.create === 'function', handover_summary: canFollow,
         workspaces: Boolean(await readWorkspaces().catch(() => undefined)) },
@@ -257,6 +258,7 @@ export function createService({ store, controller, workspaceController = () => u
   function setBinding(sessionId, previous) {
     if (previous.session_id === sessionId) return;
     store.setBinding({ session_id: sessionId, binding_version: previous.binding_version + 1, updated_at: now() });
+    lab?.stop();
     if (previous.session_id !== null) emit('session.unbound', previous.session_id, null, '已解除原 DSH 会话绑定。');
     if (sessionId !== null) emit('session.bound', sessionId, null, '已绑定 DSH 会话。');
   }
@@ -516,8 +518,19 @@ export function createService({ store, controller, workspaceController = () => u
         return followers.degraded() || maintenanceFailed ? 'degraded' : 'ok';
       } catch { return 'unavailable'; }
     },
-    async route({ method, path, sessionId, taskId, query, body, key }) {
+    async route({ method, path, sessionId, taskId, interactionId, query, body, key }) {
       const route = `${method} ${path}`;
+      if (lab && route === 'GET /interactions') return lab.list();
+      if (lab && route === 'POST /interactions/:id/response' && interactionId) {
+        fields(body, ['kind', 'expected_binding_version', 'answers', 'decision']);
+        requireInput(version(body.expected_binding_version));
+        return idempotent(key, `${route}/${interactionId}`, body, async (keyId, entry) => {
+          const data = await lab.respond(interactionId, body);
+          if (closed) throw new ApiError('INTERACTION_UNAVAILABLE');
+          store.transaction(() => store.saveRequest(keyId, { ...entry, response: { data } }));
+          return data;
+        });
+      }
       switch (route) {
         case 'GET /capabilities': return capabilities();
         case 'GET /sync': {
@@ -616,6 +629,7 @@ export function createService({ store, controller, workspaceController = () => u
     },
     close() {
       closed = true;
+      lab?.close();
       clearInterval(maintenance);
       followers.close();
       streams.close();

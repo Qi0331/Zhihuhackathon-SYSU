@@ -33,7 +33,7 @@ if (!(Test-Path -LiteralPath $venvPython)) {
 }
 if ($env:QI_MEM_PYTHON -and ($Memory -ne 'off' -or $Knowledge)) {
     # Existing, explicitly managed runtimes may be provisioned with uv and have no pip.
-    & $venvPython -c "import websockets, serial, numpy, openai, chromadb, sentence_transformers, rank_bm25"
+    & $venvPython -c "import websockets, serial, numpy, aiohttp, openai, chromadb, sentence_transformers, rank_bm25"
     if ($LASTEXITCODE -ne 0) { throw '自定义 QI_MEM_PYTHON 缺少网关或 Qi Mem 依赖。' }
     if ($Knowledge) {
         & $venvPython -c "import pypdf, docx"

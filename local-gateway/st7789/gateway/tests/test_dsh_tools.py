@@ -1,7 +1,7 @@
 import asyncio
 import json
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from bridge import Bridge, configure_moss
 from dsh_client import DshClient, DshError
@@ -76,6 +76,31 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             update = json.loads(capture.await_args_list[1].args[0])
             names = [tool['name'] for tool in update['session']['tools']]
             self.assertEqual(names, ['show_expression', MEMORY_TOOL['name']] + (list(TOOLS) if enabled else []))
+
+    async def test_personal_tools_and_dsh_share_configuration_and_acknowledgements(self):
+        mock = MockMoss()
+        mock.send = AsyncMock(wraps=mock.send)
+        await configure_moss(mock, 'test', memory=True, reminders=True, knowledge=True, dsh=True)
+        session = json.loads(mock.send.await_args_list[1].args[0])['session']
+        names = [tool['name'] for tool in session['tools']]
+        self.assertCountEqual(names, ['show_expression', MEMORY_TOOL['name'], 'personal_reminder',
+                                      'search_personal_documents', *TOOLS])
+        self.bridge.reminders = Mock()
+        self.bridge.reminders.handle.return_value = {'ok': True}
+        self.bridge.knowledge = Mock()
+        self.bridge.knowledge.search.return_value = []
+        for name in ('personal_reminder', 'search_personal_documents'):
+            await self.event('response.function_call_arguments.done', name=name, call_id=name,
+                             arguments='{"query":"test"}')
+            await asyncio.gather(*self.bridge.memory_tasks)
+            item = self.upstream[-1]['item']
+            self.assertEqual(item['call_id'], name)
+            for _ in range(2):
+                await self.event('conversation.item.created', item=item)
+        self.assertEqual([event['response']['call_ids'] for event in self.upstream
+                          if event['action'] == 'response.create'],
+                         [['personal_reminder'], ['search_personal_documents']])
+        self.assertFalse(self.bridge.dsh_seen)
 
     async def test_scope_capability_and_schema_before_effect(self):
         for args in [dict(SUBMIT, cwd='x'), dict(SUBMIT, expected_binding_version=True), {},

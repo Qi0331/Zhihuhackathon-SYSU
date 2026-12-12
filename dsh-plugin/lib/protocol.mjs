@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 
 const errors = {
+  INTERACTION_STALE: [409, '事项已失效，请重新核实'],
+  INTERACTION_UNAVAILABLE: [503, '无法确认原生待决状态，请在电脑核实', true],
   INVALID_ARGUMENT: [400, '请求参数无效'],
   AUTH_REQUIRED: [401, '小七接口需要有效的本机 Token'],
   LOCAL_ONLY: [403, '小七接口仅接受本机直连请求'],

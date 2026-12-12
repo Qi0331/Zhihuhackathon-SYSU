@@ -48,7 +48,7 @@ def local_addresses() -> list[str]:
 
 async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None,
                 echo_mode='auto', memory=None, reminders=None, scheduler=None, knowledge=None,
-                dsh=None) -> None:
+                dsh=None, reports=None, lab=False) -> None:
     hello = json.loads(await asyncio.wait_for(device.recv(), timeout=10))
     if (not isinstance(hello, dict) or hello.get('type') != 'hello' or hello.get('version') != 1 or
             hello.get('input_rate') != 16000 or hello.get('output_rate') != 24000):
@@ -96,6 +96,10 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
                 raise ProtocolError('Device playback receipts timed out; check speaker/I2S firmware')
 
     tasks = [asyncio.create_task(coro) for coro in (from_device(), from_moss(), bridge.sender(), watchdog())]
+    if reports:
+        from dsh_voice import SpeechOutput
+        bridge.output = SpeechOutput(bridge, reports.outbox, lab)
+        tasks.append(asyncio.create_task(reports.dispatch(bridge.output)))
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
@@ -104,6 +108,8 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
         if scheduler:
             scheduler.detach_bridge(bridge)
         bridge.listening = False
+        if bridge.output:
+            bridge.output.close()
         tasks.extend(bridge.dsh_calls.values())
         tasks.extend(bridge.memory_tasks - bridge.memory_writes)
         for task in tasks:
@@ -204,7 +210,7 @@ async def run(args) -> None:
                     async with connect(ENDPOINT, additional_headers={'Authorization': 'Bearer ' + key},
                                        max_size=2 * 1024 * 1024, max_queue=16, compression=None,
                                        open_timeout=15, ping_interval=20, ping_timeout=20) as moss:
-                        await relay(device, moss, args.instructions, memory=memory, dsh=dsh,
+                        await relay(device, moss, args.instructions, memory=memory, dsh=dsh, reports=reports,
                                     reminders=reminder_service, scheduler=reminder_scheduler,
                                     knowledge=knowledge, echo_mode=getattr(args, "echo_control", "auto"))
             except ConnectionClosed:
@@ -227,8 +233,11 @@ async def run(args) -> None:
         return None
 
     try:
+        if dsh:
+            from dsh_events import reporting
         with memory.owner if memory else contextlib.nullcontext():
-            async with (serve(handler, args.host, args.port, max_size=4096, max_queue=16,
+            async with (reporting(dsh) if dsh else contextlib.nullcontext() as reports,
+                        serve(handler, args.host, args.port, max_size=4096, max_queue=16,
                              compression=None, ping_interval=20, ping_timeout=20, process_request=process_request),
                         contextlib.nullcontext() if review else serve_q11(memory, token)):
                 LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')

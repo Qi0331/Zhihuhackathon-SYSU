@@ -7,7 +7,7 @@
 
 ## M4 软件集成
 
-[ST7789 工作流工具](st7789/README.md#dsh-工作流工具) 默认关闭，已通过真实宿主、固定模型替身和模拟设备测试。[复用与宿主矩阵](../docs/dsh-plugin/19-m4-workflow-validation.md) 记录了两条路径的结果和限制。后续按 [M4 计划](../docs/dsh-plugin/18-m4-software-integration-plan.md) 验证板端事件与语音。
+[ST7789 工作流工具](st7789/README.md#dsh-工作流工具) 默认关闭，启用时由 Python 网关接收事件并持久化待播队列。[复用与宿主矩阵](../docs/dsh-plugin/19-m4-workflow-validation.md) 和 [M4-4 至 M4-6 回归](../docs/dsh-plugin/20-m4-voice-validation.md) 记录两条路径、模拟语音和真实工作模型结果。真实语音与听感待验。
 
 ## 历史任务与开发交接
 
