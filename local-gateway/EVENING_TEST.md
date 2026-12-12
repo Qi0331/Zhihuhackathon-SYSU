@@ -1,5 +1,7 @@
 # 小七桌面网关联调入口
 
+本页用于现有桌面路径的对照测试。接板路径的软件集成、真实语音用例 S1–S8 和硬件交接见 [M4 任务计划](../docs/dsh-plugin/18-m4-software-integration-plan.md)。
+
 当前版本已用真实 DSH 0.2.1-rc.3 和 M2 插件验证 HTTP/SSE、任务控制、摘要和汇报筛选。009 还需在真实 MOSS 语音和设备链路上验收。在包含网关和 M2 插件的检出目录联调。 [插件安装](../dsh-plugin/README.md) · [M2 验收记录](../docs/dsh-plugin/11-m2-host-validation.md)
 
 ## 开始前两边对齐

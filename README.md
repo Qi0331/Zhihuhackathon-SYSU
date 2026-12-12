@@ -24,6 +24,8 @@
 | 启用 DeepSeek 整理长期记忆 | [模式选择、Key 配置与实测示例](local-gateway/st7789/README.md#选择记忆模式) |
 | 连接桌面网关与 DSH 插件，验证工具和事件汇报 | [桌面网关联调指南](local-gateway/EVENING_TEST.md) |
 | 核对分支、已验证项目和下一轮验收 | [开发交接](local-gateway/DEVELOPMENT_HANDOFF.md) |
+| 准备 DSH 与板端网关的软件集成、真实语音测试和上板交接 | [M4 任务与验收计划](docs/dsh-plugin/18-m4-software-integration-plan.md) |
+| 不接板复测 DSH 工作流工具 | [模拟设备与回退](local-gateway/st7789/README.md#dsh-工作流工具) · [M4-1 至 M4-3 宿主矩阵与结果](docs/dsh-plugin/19-m4-workflow-validation.md) |
 
 ## 产品设计中的核心体验
 

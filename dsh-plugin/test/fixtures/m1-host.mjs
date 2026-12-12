@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { adapter, textResponse, toolResponse } from './native-contract.mjs';
@@ -15,6 +15,19 @@ export function apply(ctx) {
   }
   const api = ctx.sessionController;
   const calls = new Set();
+  const m4 = process.env.QI_DSH_M4 === '1';
+  const artifact = join(root, 'workspace', 'remaining.txt');
+  if (m4) ctx.tools.register({
+    name: 'qi_m4_checklist', description: 'Extract unfinished entries from a synthetic checklist',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async () => {
+      const input = await readFile(join(root, 'workspace', 'checklist.txt'), 'utf8');
+      const result = input.split('\n').filter(line => line.startsWith('[ ] ')).map(line => line.slice(4)).join('、');
+      await appendFile(artifact, result + '\n');
+      return result;
+    },
+  });
   const signal = () => AbortSignal.timeout(6000);
   const wait = async (file, signal) => {
     const stop = signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000);
@@ -23,6 +36,15 @@ export function apply(ctx) {
   ctx.llm.registerAdapter(['qi-m0-fixture'], adapter(async function* ({ messages, signal }) {
     const instruction = messages.filter(({ role }) => role === 'user').flatMap(({ content }) => content)
       .filter(({ type, text }) => type === 'text' && text.startsWith('m1-fixture:')).at(-1)?.text;
+    if (m4 && instruction === 'm1-fixture: list unfinished items') {
+      if (messages.at(-1).role === 'user') {
+        yield* toolResponse([{ id: randomUUID(), name: 'qi_m4_checklist', arguments: '{}' }]);
+      } else {
+        const line = (await readFile(artifact, 'utf8')).trim().split('\n').at(-1);
+        yield* textResponse('stop', '下一步：' + line);
+      }
+      return;
+    }
     if (instruction === 'm1-fixture: hold') {
       await writeFile(join(root, 'held-model'), 'entered');
       await wait('finish-held', signal);
@@ -112,6 +134,7 @@ export function apply(ctx) {
       else {
         const work = join(root, 'workspace');
         await mkdir(work, { recursive: true });
+        if (m4) await writeFile(join(work, 'checklist.txt'), '[x] setup\n[ ] replay\n[ ] delivery\n');
         const { workspace: { workspaceId } } = await ctx.workspaceController.create({ path: work });
         const other = join(root, 'other-workspace');
         await mkdir(other, { recursive: true });
@@ -130,6 +153,15 @@ export function apply(ctx) {
         const temporary = `${ready}.tmp`;
         await writeFile(temporary, JSON.stringify(report));
         await rename(temporary, ready);
+      }
+      if (m4) {
+        await wait('m4-manual');
+        const requestId = randomUUID();
+        await api.prompt({ requestId, sessionId: report.a, mode: 'queue',
+          content: [{ type: 'text', text: 'm1-fixture: manual A' }] }, signal());
+        await awaitEnd(report.a, requestId);
+        await writeFile(join(root, 'm4-manual-done'), 'completed');
+        return;
       }
       const command = join(root, 'recovery-prompt.json');
       const done = join(root, 'recovery-prompt-done');

@@ -1,4 +1,4 @@
-﻿param([switch]$Mock, [ValidateSet('auto','off')][string]$EchoControl='auto', [ValidateSet('off','local','deepseek')][string]$Memory='off')
+﻿param([switch]$Mock, [ValidateSet('auto','off')][string]$EchoControl='auto', [ValidateSet('off','local','deepseek')][string]$Memory='off', [switch]$Dsh)
 $ErrorActionPreference='Stop'
 $venvPython = Join-Path $PSScriptRoot 'gateway/.venv/Scripts/python.exe'
 $memoryArgs = @()
@@ -43,6 +43,8 @@ try {
         $env:DEEPSEEK_API_KEY = [System.Net.NetworkCredential]::new('', $dsKey).Password
         $addedDsKey = $true
     }
+    if ($Dsh -and $Mock) { throw '离线音频模式不执行 DSH 工作。' }
+    if ($Dsh) { $memoryArgs += '--dsh' }
     if ($Mock) { & $venvPython (Join-Path $PSScriptRoot 'gateway/server.py') --mock --echo-control $EchoControl }
     else { & $venvPython (Join-Path $PSScriptRoot 'gateway/server.py') --echo-control $EchoControl @memoryArgs }
 } finally {

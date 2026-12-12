@@ -5,7 +5,11 @@
 
 状态：桌面网关已与真实 DSH 的 M2 插件完成 HTTP/SSE 回归，55 项网关离线回归通过。真实语音和设备按 009 验收。 [联调说明](EVENING_TEST.md) · [M2 验证记录](../docs/dsh-plugin/11-m2-host-validation.md)
 
-## 下一任务与开发交接
+## M4 软件集成
+
+[ST7789 工作流工具](st7789/README.md#dsh-工作流工具) 默认关闭，已通过真实宿主、固定模型替身和模拟设备测试。[复用与宿主矩阵](../docs/dsh-plugin/19-m4-workflow-validation.md) 记录了两条路径的结果和限制。后续按 [M4 计划](../docs/dsh-plugin/18-m4-software-integration-plan.md) 验证板端事件与语音。
+
+## 历史任务与开发交接
 
 当前任务005初版已提交 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)，尚未验收。本分支已开发 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)。先阅读 [开发交接与待办](DEVELOPMENT_HANDOFF.md)，007 工具适配已开发并隔离005重放风险，008 已开发，下一任务为009集中验收。
 

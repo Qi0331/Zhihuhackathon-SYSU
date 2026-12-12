@@ -1,0 +1,240 @@
+import asyncio
+import json
+import unittest
+from unittest.mock import AsyncMock
+
+from bridge import Bridge, configure_moss
+from dsh_client import DshClient, DshError
+from dsh_tools import DshTools, TOOLS, validate
+from mock_moss import MockMoss
+from personal_memory import MEMORY_TOOL
+
+SUBMIT = {'instruction': 'synthetic', 'expected_binding_version': 1}
+BOUND = {'bound': True, 'session_id': 'B', 'binding_version': 1}
+
+
+class Plugin:
+    def __init__(self):
+        self.binding = BOUND.copy()
+        self.allowed = 'public'
+        self.sent = []
+        self.caps = {'api_version': '1.0', 'sessions': {'list': True, 'workspaces': True,
+                     'bind': True, 'create': True}, 'tasks': {'submit': True, 'status': True}}
+        self.response = {'task_id': 't', 'session_id': 'B', 'status': 'accepted', 'binding_version': 1}
+
+    async def request(self, method, path, body=None, key=None):
+        self.sent.append((method, path, body, key))
+        if key:
+            if isinstance(self.response, Exception):
+                raise self.response
+            return self.response
+        if path == '/capabilities':
+            return self.caps
+        if path == '/binding':
+            return self.binding.copy()
+        if path == '/sessions/B':
+            return {'session_id': 'B', 'workspace_id': self.allowed, 'cwd': 'private'}
+        if path.startswith('/sessions?'):
+            return {'items': [await self.request('GET', '/sessions/B'),
+                              {'session_id': 'A', 'workspace_id': 'hidden', 'title': 'private'}]}
+        if path == '/tasks':
+            return {'items': []}
+        if path == '/tasks/t':
+            self.binding['binding_version'] += 2
+            return {'session_id': 'B', 'task_id': 't', 'status': 'completed', 'result_summary': 'private'}
+        raise AssertionError(path)
+
+
+class WorkflowTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.plugin = Plugin()
+        self.confirm = AsyncMock(return_value=True)
+        self.tools = DshTools(self.plugin, {'public'}, self.confirm)
+        self.upstream, self.device = [], []
+
+        async def up(raw):
+            self.upstream.append(json.loads(raw))
+
+        async def down(raw):
+            self.device.append(json.loads(raw))
+
+        self.bridge = Bridge(down, up, dsh=self.tools, voice_id='voice')
+        self.bridge.listening = True
+
+    async def event(self, action, **data):
+        await self.bridge.on_moss(json.dumps({'action': action, 'data': data}))
+
+    async def invoke(self, name='qi_submit_task', args=SUBMIT):
+        return await self.tools.invoke('voice', 'call', name, args, lambda: True)
+
+    async def test_opt_in_preserves_expression_and_memory(self):
+        for enabled in [False, True]:
+            mock = MockMoss()
+            capture = AsyncMock(wraps=mock.send)
+            mock.send = capture
+            await configure_moss(mock, 'test', memory=True, dsh=enabled)
+            update = json.loads(capture.await_args_list[1].args[0])
+            names = [tool['name'] for tool in update['session']['tools']]
+            self.assertEqual(names, ['show_expression', MEMORY_TOOL['name']] + (list(TOOLS) if enabled else []))
+
+    async def test_scope_capability_and_schema_before_effect(self):
+        for args in [dict(SUBMIT, cwd='x'), dict(SUBMIT, expected_binding_version=True), {},
+                     dict(SUBMIT, instruction='  '), dict(SUBMIT, instruction='x' * 16001)]:
+            with self.assertRaises(DshError):
+                validate('qi_submit_task', args)
+        result = await self.invoke('qi_list_sessions', {})
+        self.assertEqual(result['data']['items'], [{'workspace_id': 'public', 'session_id': 'B'}])
+        self.plugin.allowed = 'hidden'
+        self.assertEqual((await self.invoke())['code'], 'PERMISSION_DENIED')
+        self.assertNotIn('session_id', (await self.invoke('qi_get_binding', {}))['data'])
+        self.plugin.caps['sessions'].pop('workspaces')
+        self.assertEqual((await self.invoke('qi_list_workspaces', {}))['code'], 'CAPABILITY_UNAVAILABLE')
+        self.plugin.caps['api_version'] = '2.0'
+        self.assertEqual((await self.invoke())['code'], 'CAPABILITY_UNAVAILABLE')
+        self.confirm.assert_not_called()
+        self.assertFalse(any(entry[3] for entry in self.plugin.sent))
+
+    async def test_decline_or_switch_back_during_confirmation(self):
+        self.confirm.return_value = False
+        self.assertEqual((await self.invoke())['code'], 'PERMISSION_DENIED')
+
+        async def switch(*_):
+            self.plugin.binding['binding_version'] += 2
+            return True
+
+        self.confirm.side_effect = switch
+        self.assertEqual((await self.invoke())['code'], 'BINDING_VERSION_CONFLICT')
+        self.assertFalse(any(entry[3] for entry in self.plugin.sent))
+
+    async def test_late_task_result_removed_even_after_switch_back(self):
+        answer = await self.invoke('qi_get_task', {'task_id': 't'})
+        self.assertEqual(answer, {'ok': False, 'code': 'BINDING_VERSION_CONFLICT'})
+
+    async def test_uncertain_receipt_rechecks_tasks_without_resubmitting(self):
+        for problem in (DshError('OUTCOME_UNKNOWN'), {'status': 'accepted', 'session_id': 'other'}):
+            self.plugin.sent.clear()
+            self.plugin.response = problem
+            result = await self.invoke()
+            self.assertEqual(result['code'], 'OUTCOME_UNKNOWN')
+            self.assertEqual(result['observed']['visible_tasks'], 0)
+            writes = [entry for entry in self.plugin.sent if entry[3]]
+            self.assertEqual(len(writes), 1)
+            self.assertEqual(writes[0][:3], ('POST', '/tasks', SUBMIT))
+            self.assertEqual(len(writes[0][3]), 64)
+
+    async def test_partial_creation_not_promoted(self):
+        self.plugin.response = {'created': True, 'bound': False, 'session_id': 'new', 'private': 'hidden'}
+        answer = await self.invoke('qi_create_session', {'workspace_id': 'public', 'expected_binding_version': 1})
+        self.assertEqual(answer['data'], {'created': True, 'bound': False, 'session_id': 'new'})
+
+    async def test_no_effect_after_interruption_or_cancellation(self):
+        for action in ('input.speech.started', 'response.function_call.cancel_requested', 'listen-off'):
+            self.bridge.listening = True
+            await self.event('input.speech.started')
+            await self.event('input.speech.stopped')
+            await self.event('input.transcript.done', text='合成任务')
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            async def pending(*_):
+                entered.set()
+                await release.wait()
+                return True
+
+            self.confirm.side_effect = pending
+            await self.event('response.function_call_arguments.done', call_id=action,
+                             name='qi_submit_task', arguments=json.dumps(SUBMIT))
+            await asyncio.wait_for(entered.wait(), 1)
+            if action == 'listen-off':
+                await self.bridge.on_device('{"type":"listen","enabled":false}')
+            else:
+                await self.event(action, call_id=action)
+            release.set()
+            await asyncio.gather(*self.bridge.dsh_calls.values(), return_exceptions=True)
+        self.assertFalse(any(entry[3] for entry in self.plugin.sent))
+        self.assertFalse(any(item['action'] == 'conversation.item.create' for item in self.upstream))
+
+    async def test_disconnect_during_confirmation_never_dispatches(self):
+        started = asyncio.Event()
+
+        async def disconnect(*_):
+            started.set()
+            await asyncio.Future()
+
+        self.confirm.side_effect = disconnect
+        await self.event('input.speech.started')
+        await self.event('input.speech.stopped')
+        await self.event('input.transcript.done', text='合成任务')
+        await self.event('response.function_call_arguments.done', call_id='offline',
+                         name='qi_submit_task', arguments=SUBMIT)
+        await asyncio.wait_for(started.wait(), 1)
+        self.bridge.listening = False
+        self.bridge.invalidate_calls()
+        await asyncio.gather(*self.bridge.dsh_calls.values(), return_exceptions=True)
+        self.assertFalse(self.tools.lock.locked())
+        self.assertFalse(any(row[3] for row in self.plugin.sent))
+        self.assertEqual(self.upstream, [])
+
+    async def test_duplicate_and_ack_execute_and_continue_once(self):
+        await self.event('input.speech.started')
+        await self.event('input.speech.stopped')
+        call = dict(type='function_call', call_id='x', name='qi_submit_task', arguments=SUBMIT)
+        await self.event('response.done', response={'output': [call, call]})
+        await self.event('input.transcript.done', text='合成任务')
+        await asyncio.gather(*self.bridge.dsh_calls.values())
+        await self.event('response.function_call_arguments.done', **call)
+        self.assertEqual(len(self.upstream), 1)
+        self.assertEqual(len([row for row in self.plugin.sent if row[3]]), 1)
+        for _ in range(2):
+            await self.event('conversation.item.created', item=self.upstream[0]['item'])
+        self.assertEqual([row['action'] for row in self.upstream], ['conversation.item.create', 'response.create'])
+
+    async def test_offline_dsh_does_not_disable_chat(self):
+        async def disconnect(reader, writer):
+            writer.close()
+            await writer.wait_closed()
+
+        server = await asyncio.start_server(disconnect, '127.0.0.1', 0)
+        self.addCleanup(server.close)
+        self.tools.http = DshClient(f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}', 'synthetic').request
+        await self.event('response.function_call_arguments.done', call_id='x', name='qi_get_binding')
+        await asyncio.gather(*self.bridge.dsh_calls.values())
+        self.assertEqual(json.loads(self.upstream[0]['item']['output'])['code'], 'DSH_UNAVAILABLE')
+        await self.event('output.transcript.done', text='普通回答')
+        self.assertEqual(self.device[-1]['text'], '普通回答')
+        self.assertTrue(self.bridge.listening)
+
+
+class TransportTests(unittest.IsolatedAsyncioTestCase):
+    def test_loopback_and_credential_boundary(self):
+        for host in ['localhost', '192.168.1.1', 'example.org', '127.0.0.1@other', 'bad@127.0.0.1']:
+            with self.assertRaises(ValueError):
+                DshClient('http://' + host + ':8080', 'synthetic')
+        for suffix in ['/other', '?token=x', '#frag']:
+            with self.assertRaises(ValueError):
+                DshClient('http://127.0.0.1:8080' + suffix, 'synthetic')
+        with self.assertRaises(ValueError):
+            DshClient('http://[::1]:8080', 'synthetic', ['synthetic'])
+
+    async def test_never_follows_redirect_or_accepts_foreign_trace(self):
+        seen = []
+
+        async def handler(reader, writer):
+            seen.append(await reader.readuntil(b'\r\n\r\n'))
+            status = b'302 Found' if len(seen) == 1 else b'200 OK'
+            writer.write(b'HTTP/1.1 ' + status + b'\r\nLocation: /other\r\nConnection: close\r\n\r\n'
+                         b'{"request_id":"wrong","data":{"status":"accepted"}}')
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+
+        async with await asyncio.start_server(handler, '127.0.0.1', 0) as server:
+            client = DshClient(f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}', 'synthetic')
+            for _ in range(2):
+                with self.assertRaisesRegex(DshError, 'OUTCOME_UNKNOWN'):
+                    await client.request('POST', '/tasks', SUBMIT, 'original')
+        self.assertEqual(len(seen), 2)
+        for headers in seen:
+            self.assertIn(b'Authorization: Bearer synthetic', headers)
+            self.assertIn(b'Idempotency-Key: original', headers)
+            self.assertIn(b'POST /api/qi/v1/dsh/tasks ', headers)
+        self.assertNotEqual(*seen)

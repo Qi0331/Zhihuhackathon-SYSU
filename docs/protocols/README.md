@@ -17,6 +17,10 @@ V1.0.1 与 V1.0.2 已于 2026-12-06 确认并合订到规范正文。Q20 会话�
 - [V1.0.1：`/sync` 事件游标字段、`NO_BOUND_SESSION` 状态码、汇报模式默认值](changes/2026-12-06-gateway-dsh-api-v1.0.1.md)
 - [V1.0.2：引导返回结构、引导与任务结束、交接摘要 `goal`、过期 L1 播报、任务列表与设置模式返回结构、列出工作区、`WORKSPACE_NOT_FOUND`、按工作区查找会话](changes/2026-12-06-gateway-dsh-api-v1.0.2.md)
 
+## 待评审
+
+[M4 原生待决答复与语音确认](changes/2026-12-12-m4-interactions-review.md) 为差异与联审材料，尚未确认或注册。继续使用 V1.0.2，见 [M4 宿主与工具验证](../dsh-plugin/19-m4-workflow-validation.md)。
+
 ## 维护要求
 
 - 新接口先审查双方职责、字段、状态语义、错误处理和安全边界，再进入实现。

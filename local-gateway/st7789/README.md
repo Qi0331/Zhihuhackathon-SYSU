@@ -1,8 +1,45 @@
 # 小七 ST7789 语音网关
 
-用小七板载麦克风和喇叭测试 MOSS 对话、字幕、表情与播放打断。从团队的《小七-ST7789-网关交接包(1)》导入 Python 网关、配置脚本及原有 21 项测试。设备通过局域网 Qi PCM v1 连接本进程，本进程建立 MOSS 会话。本入口覆盖板端语音链路；DSH 工具与事件订阅见[业务网关](../README.md)，两条链路的统一会话接入仍待开发。
+用小七板载麦克风和喇叭测试 MOSS 对话、字幕、表情与播放打断。从团队的《小七-ST7789-网关交接包(1)》导入 Python 网关、配置脚本及原有 21 项测试。设备通过局域网 Qi PCM v1 连接本进程，本进程建立 MOSS 会话。可选的 DSH 工具已通过模拟设备验证，事件订阅目前仅在[桌面网关](../README.md)。
 
 固件由硬件组交付，电脑端网关通过局域网连接板子。[固件源码与板型配置](../../firmware/README.md)
+
+## DSH 工作流工具
+
+默认关闭。[M4-1 至 M4-3 验证记录](../../docs/dsh-plugin/19-m4-workflow-validation.md) 包含宿主矩阵、复用取舍、15 个工具和未验收项。仅使用隔离工作区与合成数据。
+
+### 不接板复跑
+
+在仓库根目录、装有桌面 DSH 0.2.2-rc.5 的 Windows 电脑运行。使用 Node 22.19+、已安装 [Python 网关依赖](gateway/requirements.txt) 的 Python 3.13。下例的桌面程序路径按本机安装位置调整。无需模型密钥、MOSS 账户、个人存档或日常 DSH 服务。测试自建隔离 profile、回环端口、凭证和合成工作区。
+
+```powershell
+$exe = 'D:/dsh/DeepSeek Harness.exe'
+$python = (Get-Command python).Source
+$bundle = 'dsh-plugin/.m0-work/qi-dsh-plugin-0.1.0.tgz'
+New-Item -ItemType Directory -Force dsh-plugin/.m0-work | Out-Null
+npm --prefix local-gateway install --no-package-lock
+npm --prefix local-gateway run build
+npm pack ./dsh-plugin --pack-destination dsh-plugin/.m0-work --ignore-scripts
+node dsh-plugin/test/run-m0.mjs --m4 --desktop-exe $exe --bundle $bundle --python $python
+```
+
+检查输出中的 `desktop.tasks=1`、`board.tools=15`、`board.checklist_tasks=1` 和两边的 `artifact=true`。运行目录的 `m4-report.json` 保存计数和断言结果。模拟器由脚本启动，测试确认回调仅供此隔离环境使用。不要将模拟器接到日常实例。复核原生、M2、M3 和 Q11 时沿用同一个包，见[插件回归验证](../../dsh-plugin/README.md#回归验证)。
+
+### 接板入口与停用
+
+实际 MOSS 和板端尚待验收，会使用账户额度。先按[插件安装说明](../../dsh-plugin/README.md#安装与自检)启动隔离宿主并运行 doctor。仅通过受控的网关启动环境提供下列配置，避免 DSH 的命令工具继承服务密钥。
+
+| 变量 | 用途 |
+|---|---|
+| `QI_DSH_ORIGIN` | 指定受信实例的 HTTP(S) 回环 IP 和实际端口，例如 `http://127.0.0.1:3080` |
+| `QI_DSH_API_TOKEN` | 与该插件的 api-token 对应，独立于设备、MOSS、DeepSeek 和 Q11 凭证 |
+| `QI_WORKSPACE_IDS` | 允许的工作区 ID，多个用英文逗号分隔。无明确工作区归属的会话不开放 |
+
+在仓库根目录运行 `.\local-gateway\st7789\start-gateway.ps1 -Dsh`。已有合成存档的测试环境可直接用 `python -B local-gateway/st7789/gateway/server.py --dsh --memory local --memory-store <隔离存档路径>`。不要与经历审核共用终端。离线音频 `-Mock` 不执行工作流，使用上面的 `--m4` 复跑。
+
+先询问当前绑定。创建、切换、解绑、提交、引导、取消和模式修改均需在交互终端核对目标、参数及绑定版本，30 秒内输入本次显示的随机码。非交互环境拒绝写入。结果未知先查询并核实电脑端状态，避免重复提交。活动任务取消需要到电脑处理。DSH 不可用时可继续普通对话。当前由用户主动查进展，板端 SSE 和口头审批尚未接入。
+
+停用时先结束网关，去掉 `-Dsh` 或 `--dsh` 再按原命令启动。无需修改 Q11 或插件数据库。停用不会取消 DSH 任务、恢复旧绑定或重置汇报模式。请勿同时为同一实例开启两条语音播报路径。
 
 ## 个人记忆
 
