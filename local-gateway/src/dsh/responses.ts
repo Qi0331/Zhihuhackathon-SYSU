@@ -8,9 +8,12 @@ const strings = (value: unknown) => Array.isArray(value) && value.every(item => 
 
 export const session = (v: unknown) => record(v) && id(v.session_id) && typeof v.updated_at === 'string' &&
   typeof v.running === 'boolean' && typeof v.agent_available === 'boolean' && typeof v.blank === 'boolean' &&
-  typeof v.is_bound === 'boolean' && (v.title === undefined || typeof v.title === 'string');
+  typeof v.is_bound === 'boolean' && (v.title === undefined || typeof v.title === 'string') &&
+  (v.workspace_id === undefined || id(v.workspace_id));
 export const sessions = (v: unknown) => record(v) && Array.isArray(v.items) && v.items.every(session) &&
   typeof v.has_more === 'boolean';
+export const workspaces = (v: unknown) => record(v) && Array.isArray(v.items) && v.items.every(item =>
+  record(item) && id(item.workspace_id) && typeof item.title === 'string' && id(item.updated_at));
 export const created = (v: unknown) => record(v) && id(v.session_id) && v.created === true &&
   typeof v.bound === 'boolean' && (v.bound ? version(v.binding_version) : v.binding_version === undefined || version(v.binding_version));
 export const binding = (v: unknown) => record(v) && version(v.binding_version) &&
@@ -24,6 +27,9 @@ export const accepted = (v: unknown) => record(v) && id(v.task_id) && id(v.sessi
 const states = new Set(['accepted', 'queued', 'running', 'waiting_user', 'completed', 'failed', 'cancel_requested', 'cancelled', 'unknown']);
 export const task = (v: unknown) => record(v) && id(v.task_id) && id(v.session_id) &&
   typeof v.status === 'string' && states.has(v.status) && id(v.created_at) && id(v.updated_at);
+export const tasks = (v: unknown) => record(v) && Array.isArray(v.items) && v.items.every(task);
+export const guidance = (v: unknown) => accepted(v) && record(v) && id(v.guidance_id) &&
+  (v.delivery === 'queue' || v.delivery === 'steer') && typeof v.task_status === 'string' && states.has(v.task_status);
 export const cancelRequested = (v: unknown) => record(v) && v.status === 'cancel_requested';
 export const mode = (v: unknown) => record(v) && (v.mode === 'brief' || v.mode === 'detailed') && version(v.revision);
 export const summary = (v: unknown) => record(v) && id(v.session_id) && id(v.generated_at) &&

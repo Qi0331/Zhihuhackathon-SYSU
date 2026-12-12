@@ -11,7 +11,6 @@ import { openStore } from './store.mjs';
 async function main(env) {
   mossConfig(env);
   const client = createDshClient(env);
-  if (!env.QI_SYNC_CURSOR_FIELD?.trim()) throw new Error('Set QI_SYNC_CURSOR_FIELD');
   const workspaces = new Set((env.QI_WORKSPACE_IDS || '').split(',').map(s => s.trim()).filter(Boolean));
   const store = openStore(env.QI_DSH_ORIGIN, env.QI_GATEWAY_PROFILE || 'local');
   const stop = new AbortController();
@@ -39,7 +38,7 @@ async function main(env) {
       ctx.signal.addEventListener('abort', abort, { once: true });
     });
   }
-  const tools = createDshTools(client, authorize);
+  const tools = createDshTools(client, authorize, workspaces);
   function clearAudio() {
     interactive = false;
     audio?.close();
@@ -131,7 +130,7 @@ async function main(env) {
   try {
     await Promise.all([deliver(), consumeDshEvents(client, {
       applySnapshot: async data => {
-        const cursor = store.applySnapshot(data, env.QI_SYNC_CURSOR_FIELD);
+        const cursor = store.applySnapshot(data, 'event_cursor');
         notice('DSH 快照已同步，正在订阅工作事件。');
         return cursor;
       },
