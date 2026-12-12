@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { goalFromMessage, proposal, deliver } from '../lib/experience.mjs';
+import { createQ11Client } from '../lib/q11.mjs';
 import { createKnowledgeMemoryClient, createKnowledgeMemoryTools } from '../lib/knowledge-memory.mjs';
 
 const knowledge = 'qi_knowledge_search';
@@ -18,10 +27,10 @@ function agent(id, parentSession) {
   };
 }
 
-function fixture(client = createKnowledgeMemoryClient('stub')) {
+function fixture(client = createKnowledgeMemoryClient('stub'), refreshMs) {
   let binding = { session_id: null, binding_version: 0 };
   const live = new Map();
-  const tools = createKnowledgeMemoryTools({ client, binding: () => binding, agents: () => ({ list: () => [...live.values()] }) });
+  const tools = createKnowledgeMemoryTools({ client, refreshMs, binding: () => binding, agents: () => ({ list: () => [...live.values()] }) });
   return {
     tools,
     bind(id, notify = true) {
@@ -114,4 +123,271 @@ test('a failed service call returns a bounded message without forwarding error d
   await assert.rejects(a.tools.get(memory).execute({ query: '偏好' }, { agent: a }),
     { message: '知识与记忆服务暂不可用。' });
   f.tools.close();
+});
+
+async function endpoint(t) {
+  const token = randomBytes(32).toString('hex');
+  const dir = await mkdtemp(join(tmpdir(), 'q11-'));
+  const file = join(dir, 'token');
+  await writeFile(file, token, { mode: 0o600 });
+  const state = {
+    capabilities: { version: '1.0', memory_search: true, knowledge_search: false, experience_submit: false },
+    respond: () => ({ matches: [] }), paths: [],
+  };
+  const server = createServer(async (req, res) => {
+    assert.ok(req.headers.authorization === 'Bearer ' + token);
+    const path = req.url.slice('/api/qi/v1/personal'.length);
+    assert.equal(req.url, '/api/qi/v1/personal' + path);
+    state.paths.push(path);
+    res.setHeader('Content-Type', 'application/json');
+    if (path === '/capabilities') {
+      assert.equal(req.method, 'GET');
+      res.end(JSON.stringify(state.capabilities));
+      return;
+    }
+    assert.equal(req.method, 'POST');
+    let raw = '';
+    req.setEncoding('utf8');
+    for await (const chunk of req) raw += chunk;
+    if (path === '/experience-candidates') {
+      res.end(JSON.stringify(await state.experience(JSON.parse(raw), req.headers['idempotency-key'], res)));
+      return;
+    }
+    assert.deepEqual(JSON.parse(raw), { query: '偏好' });
+    res.end(JSON.stringify(await state.respond(path, res)));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    server.close();
+    server.closeAllConnections();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const env = { QI_Q11_ORIGIN: 'http://127.0.0.1:' + server.address().port, QI_Q11_TOKEN_FILE: file };
+  return Object.assign(state, { env, token });
+}
+
+async function until(condition) {
+  const end = Date.now() + 3000;
+  while (!condition()) {
+    assert.ok(Date.now() < end, 'tool registration did not converge');
+    await delay(10);
+  }
+}
+
+test('Q11 rejects nonliteral origins, shared credentials and incomplete configuration', async (t) => {
+  const { env, token } = await endpoint(t);
+  for (const origin of ['', 'http://localhost:123', 'http://127.1:123', 'http://127.0.0.1:0',
+    'http://[::2]:80', 'http://192.168.1.2:123', 'http://user@127.0.0.1:123', 'http://127.0.0.1:123/?x']) {
+    assert.equal(createKnowledgeMemoryClient('q11', { env: { ...env, QI_Q11_ORIGIN: origin } }), undefined);
+  }
+  assert.equal(createKnowledgeMemoryClient('q11', { env, controlToken: token }), undefined);
+  assert.equal(createKnowledgeMemoryClient('q11', { env: {} }), undefined);
+  assert.ok(createKnowledgeMemoryClient('q11', { env: { ...env, QI_Q11_ORIGIN: 'http://[::1]:123' } }));
+});
+
+test('Q11 reconciles capabilities and current binding on recovery, only forwards allowed data', async (t) => {
+  const server = await endpoint(t);
+  const f = fixture(createKnowledgeMemoryClient('q11', { env: server.env }), 30);
+  t.after(() => f.tools.close());
+  const a = f.add(agent('a'));
+  const b = f.add(agent('b'));
+  f.bind('a');
+  await until(() => a.tools.has(memory));
+  const tool = a.tools.get(memory);
+  assert.equal(a.tools.size, 1);
+  const query = { query: ' 偏好 ' };
+  for (const bad of [{ ...query, session: 'b' }, { ...query, user: 'id' }, { query: 'x'.repeat(2001) }]) {
+    await assert.rejects(tool.execute(bad, { agent: a }), /查询内容无效/);
+  }
+  assert.match(await tool.execute(query, { agent: a }), /没有检索到/);
+  server.respond = () => ({ matches: [{ text: '测试偏好', source: '语音', time: '2026-12-12T08:00:00Z', private: 'hidden' }] });
+  const answer = await tool.execute(query, { agent: a });
+  assert.match(answer, /测试偏好.*语音.*2026/);
+  assert.doesNotMatch(answer, /hidden/);
+  server.capabilities.memory_search = false;
+  await until(() => !a.tools.size);
+  f.bind('b');
+  server.capabilities = { ...server.capabilities, knowledge_search: true, experience_submit: true };
+  await until(() => b.tools.has(knowledge));
+  assert.deepEqual([...b.tools.keys()], [knowledge]);
+  server.respond = (path) => {
+    assert.equal(path, '/knowledge/search');
+    return { matches: [{ text: '摘录', document_id: 'hidden', title: '测试手册', location: '第 3 页' }] };
+  };
+  const result = await b.tools.get(knowledge).execute(query, { agent: b });
+  assert.match(result, /摘录.*测试手册.*第 3 页/);
+  assert.doesNotMatch(result, /hidden/);
+  server.respond = () => ({ matches: [{ text: '不应披露', title: 'C:/private', document_id: 'id' }] });
+  await assert.rejects(b.tools.get(knowledge).execute(query, { agent: b }), { message: '知识与记忆服务暂不可用。' });
+  assert.equal(b.tools.size, 0);
+  f.bind('a');
+  await until(() => a.tools.has(knowledge));
+  assert.equal(b.tools.size, 0);
+});
+
+test('Q11 aborts a direct child request across A → B → A and discards its late result', async (t) => {
+  const server = await endpoint(t);
+  const f = fixture(createQ11Client(server.env), 1000);
+  t.after(() => f.tools.close());
+  f.add(agent('a'));
+  f.add(agent('b'));
+  const child = f.add(agent('child', 'a'));
+  f.bind('a');
+  await until(() => child.tools.has(memory));
+  const started = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  server.respond = async (_path, res) => {
+    res.on('close', () => finished.resolve({ matches: [{ text: '旧结果', source: '测试' }] }));
+    started.resolve();
+    return finished.promise;
+  };
+  const old = child.tools.get(memory);
+  const rejected = assert.rejects(old.execute({ query: '偏好' }, { agent: child }), /只允许/);
+  await started.promise;
+  f.bind('b');
+  f.bind('a');
+  await rejected;
+  await finished.promise;
+  assert.notEqual(child.tools.get(memory), old);
+});
+
+test('Q11 rejects redirects, malformed data and slow bodies, and pauses after authentication failure', async (t) => {
+  const server = await endpoint(t);
+  const client = createQ11Client(server.env, undefined, 150);
+  const signal = new AbortController().signal;
+  const query = () => client.searchMemory('偏好', { signal });
+  server.respond = (_, res) => { res.writeHead(302, { Location: '/other' }); };
+  await assert.rejects(query());
+  assert.deepEqual(server.paths, ['/memory/search']);
+  server.respond = () => ({ matches: [{ text: '无出处' }] });
+  await assert.rejects(query());
+  server.respond = (_, res) => { res.write('{'); return new Promise((resolve) => res.on('close', resolve)); };
+  await assert.rejects(query());
+  server.respond = (_, res) => { res.statusCode = 401; return { error: { message: 'hidden' } }; };
+  await assert.rejects(query());
+  assert.ok(client.paused);
+  await assert.rejects(client.capabilities(signal));
+  assert.equal(server.paths.length, 4);
+});
+
+test('pending discovery and late child results cannot resurrect a disposed Agent or an unloaded plugin', async () => {
+  const discovery = Promise.withResolvers();
+  const f = fixture({ capabilities: () => discovery.promise });
+  const root = f.add(agent('a'));
+  f.bind('a');
+  f.tools.close();
+  discovery.resolve({ memory_search: true });
+  await delay(0);
+  assert.equal(root.tools.size, 0);
+
+  for (const action of ['rebuild', 'unbind', 'unload']) {
+    let signal;
+    const pending = Promise.withResolvers();
+    const scope = fixture({ searchMemory(_query, options) { signal = options.signal; return pending.promise; } });
+    scope.add(agent('a'));
+    const child = scope.add(agent('c', 'a'));
+    scope.bind('a');
+    const result = child.tools.get(memory).execute({ query: '偏好' }, { agent: child });
+    if (action === 'rebuild') scope.add(agent('a'));
+    if (action === 'unbind') scope.bind(null);
+    if (action === 'unload') scope.tools.close();
+    assert.ok(signal.aborted);
+    pending.resolve('private');
+    await assert.rejects(result, /只允许/);
+    scope.tools.close();
+  }
+});
+
+const completed = { task_id: 'task-test', session_id: 'a', binding_version_at_submit: 1,
+  started_at: 'now', status: 'completed', turn_end: 7, last_outcome: { kind: 'completed', seq: 7, answered: true } };
+const instruction = '我决定整理星桥项目验收清单';
+const goal = goalFromMessage(instruction);
+const receipt = { candidate_id: 'candidate-test', status: 'pending_confirmation' };
+
+test('candidate uses only a bounded user goal and attributable terminal evidence', () => {
+  for (const text of ['你好', '整理密码项目验收清单', '整理测试计划\n工具日志', '整理测试计划，不要记住']) {
+    assert.equal(goalFromMessage(text), undefined);
+  }
+  assert.ok(goal.user_contribution);
+  assert.equal(goalFromMessage('请整理测试计划').user_contribution, null);
+  for (const change of [{ status: 'unknown' }, { status: 'cancel_requested' }, { experience_ambiguous: true },
+    { last_outcome: { kind: 'completed' } }, { last_outcome: { kind: 'unknown' } }, { turn_end: undefined },
+    ...['pending', 'running', 'removed', 'unsent'].map((phase) => ({ guidance: { g: { phase, bindingVersion: 1 } } })),
+    { guidance: { g: { phase: 'done', bindingVersion: 3 } } }]) {
+    assert.equal(proposal({ ...completed, ...change }, goal), undefined);
+  }
+  const finished = proposal({ ...completed, guidance: { g: { phase: 'done', bindingVersion: 1 } } }, goal);
+  assert.equal(finished.status, 'completed');
+  assert.ok(finished.agent_contribution);
+  for (const [kind, status] of [['error', 'failed'], ['aborted', 'cancelled'], ['blocked', 'failed']]) {
+    const row = proposal({ ...completed, status, last_outcome: { kind, seq: 8 } }, goal);
+    assert.equal(row.status, status);
+    assert.equal(row.agent_contribution, null);
+    assert.doesNotMatch(row.result, /完成/);
+  }
+});
+
+test('Q11 retries timeout with the same key and content, validates 202 and never retries 409', async (t) => {
+  const server = await endpoint(t);
+  const client = createQ11Client(server.env, undefined, 160);
+  const seen = [];
+  const item = proposal(completed, goal);
+  const send = () => deliver(client, { ...item, private: 'omit' }, new AbortController().signal, () => true);
+  server.experience = async (body, key, res) => {
+    seen.push({ body, key });
+    res.statusCode = 202;
+    if (seen.length === 1) await new Promise((resolve) => res.on('close', resolve));
+    return { ...receipt, detail: 'omit' };
+  };
+  assert.deepEqual(await send(), receipt);
+  assert.equal(seen.length, 2);
+  assert.ok(seen[0].key.startsWith('qi-experience-'));
+  assert.deepEqual(seen[0].body, item);
+  assert.deepEqual(seen[1], seen[0]);
+  for (const [code, value] of [[409, receipt], [200, receipt], [202, { ...receipt, status: 'saved' }], [202, {}]]) {
+    const start = server.paths.length;
+    server.experience = (_, key, res) => { res.statusCode = code; return value; };
+    await assert.rejects(send());
+    assert.equal(server.paths.length, start + 1);
+  }
+});
+
+test('no write tool, duplicate delivery, late receipt or retry across binding or agent changes', async (t) => {
+  const calls = [];
+  const client = {
+    capabilities: async () => ({ memory_search: true, experience_submit: true }),
+    submitExperience: (item, options) => {
+      const pending = Promise.withResolvers();
+      calls.push({ ...pending, item, ...options });
+      return pending.promise;
+    },
+  };
+  const f = fixture(client);
+  t.after(() => f.tools.close());
+  const a = f.add(agent('a'));
+  f.add(agent('b'));
+  f.bind('a');
+  await until(() => a.tools.has(memory));
+  assert.deepEqual([...a.tools.keys()], [memory]);
+  f.tools.observeGoal(completed, instruction);
+  const sent = f.tools.terminalTask(completed);
+  await f.tools.terminalTask(completed);
+  assert.equal(calls.length, 1);
+  f.bind('b');
+  f.bind('a');
+  calls[0].resolve(receipt);
+  assert.ok(calls[0].signal.aborted);
+  assert.equal(await sent, undefined);
+  f.tools.observeGoal(completed, instruction);
+  await f.tools.terminalTask(completed);
+  assert.equal(calls.length, 1);
+  const current = { ...completed, binding_version_at_submit: 3 };
+  f.tools.observeGoal(current, instruction);
+  const next = f.tools.terminalTask(current);
+  f.remove(a);
+  f.add(agent('a'));
+  calls[1].reject(new Error('timeout', { cause: { name: 'TimeoutError' } }));
+  assert.equal(await next, undefined);
+  assert.equal(calls.length, 2);
 });

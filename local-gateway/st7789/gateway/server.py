@@ -19,6 +19,7 @@ from websockets.exceptions import ConnectionClosed
 
 from bridge import Bridge, ProtocolError, configure_moss
 from mock_moss import MockMoss
+from q11 import serve_q11
 
 LOG = logging.getLogger('xiaoqi-moss')
 ENDPOINT = 'wss://api.mosi.cn/v1/realtime?model=moss-live-1.0'
@@ -105,6 +106,16 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
 
 
 async def run(args) -> None:
+    review = getattr(args, "review_experiences", False)
+    if review or getattr(args, "q11_only", False):
+        from experience_console import run_review
+    if getattr(args, "q11_only", False):
+        from experience_console import run_review
+        from personal_memory import PersonalMemory, memory_root
+        memory = PersonalMemory(memory_root(), args.memory_store)
+        with memory.owner:
+            await run_review(memory, os.environ.get("QIMOSS_DEVICE_TOKEN", "").strip())
+        return
     token = read_token(args.token_file)
     key = os.environ.get('MOSS_API_KEY', '').strip()
     if not args.mock and not key:
@@ -162,14 +173,20 @@ async def run(args) -> None:
         return None
 
     with memory.owner if memory else contextlib.nullcontext():
-        async with serve(handler, args.host, args.port, max_size=4096, max_queue=16,
-                         compression=None, ping_interval=20, ping_timeout=20, process_request=process_request):
+        async with (
+            serve(handler, args.host, args.port, max_size=4096, max_queue=16,
+                  compression=None, ping_interval=20, ping_timeout=20, process_request=process_request),
+            contextlib.nullcontext() if review else serve_q11(memory, token),
+        ):
             LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')
             for addr in local_addresses():
                 LOG.info('Gateway address: ws://%s:%d/device', addr, args.port)
             LOG.info('Device token file: %s (contents are not printed)', args.token_file)
             LOG.info('Keep this window open during conversations. Ctrl+C exits.')
-            await asyncio.Future()
+            if review:
+                await run_review(memory, token)
+            else:
+                await asyncio.Future()
 
 
 def main():
@@ -182,8 +199,16 @@ def main():
     parser.add_argument('--instructions', default='用简短自然的中文回答。用户修正问题时，按最新要求继续对话。')
     parser.add_argument('--record-mic', type=Path, help='With --mock, explicitly record up to 60 seconds of microphone PCM to WAV')
     parser.add_argument('--memory', choices=['local', 'deepseek'])
-    parser.add_argument('--memory-store', type=Path, default=Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "memory" / "board.json")
+    parser.add_argument('--memory-store', type=Path)
+    parser.add_argument('--review-experiences', action='store_true', help='Review DSH proposals in this terminal')
+    parser.add_argument('--q11-only', action='store_true', help='Review without device or MOSS connectivity')
     args = parser.parse_args()
+    if args.q11_only and not args.review_experiences:
+        parser.error('--q11-only requires --review-experiences')
+    if args.review_experiences and (args.memory != 'local' or args.memory_store is None):
+        parser.error('review requires --memory local and an explicit --memory-store')
+    if args.memory_store is None:
+        args.memory_store = Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "memory" / "board.json"
     if args.mock and args.memory:
         parser.error('--memory requires a voice session')
     if args.record_mic and not args.mock:

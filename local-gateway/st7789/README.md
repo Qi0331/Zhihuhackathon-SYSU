@@ -6,6 +6,8 @@
 
 ## 个人记忆
 
+如需让绑定的 DSH 会话查询同一份记忆，请按 [Q11 记忆查询](../../dsh-plugin/README.md#q11-记忆查询) 配置独立回环地址和专用凭证文件。未配置时不监听。Q11 的检索只在本地执行，设备 WebSocket 不提供该接口。可单独启用[工作经历候选审核](../../dsh-plugin/README.md#工作经历候选审核)，仅本机控制台可确认。[软件验收](../../docs/dsh-plugin/17-m3-experience-and-delivery.md)只用隔离合成存档，默认文件权限未通过。下文的 DeepSeek 查询增强仅适用于语音侧。
+
 在已经配置好本地环境的测试电脑上，运行 `.\start-gateway.ps1 -Memory local`（普通语音入口继续使用 MOSS Key）。看到 `Qi Mem ready (local)` 后，让小七依次听下面几句。每句等它答完再说。
 
 | 想做什么 | 对小七说 |

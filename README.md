@@ -55,7 +55,7 @@
 - [跨模块接口规范导航](docs/protocols/README.md)
 - [现行技术调研导航](docs/research/README.md)
 - [开源复用与社区插件功能差距](docs/research/08-open-source-reuse-and-plugin-gaps.md)
-- [小七 DSH 插件设计及 M2、M3 替身验证](docs/dsh-plugin/README.md)
+- [小七 DSH 插件设计与验证](docs/dsh-plugin/README.md) · [M3 剩余任务与验收计划](docs/dsh-plugin/15-m3-completion-plan.md)
 - [本地语音网关开发说明](local-gateway/README.md)
 - [小七板载麦克风：ST7789 语音网关、个人记忆与外放打断复测](local-gateway/st7789/README.md)
 - [今晚网关联调：启动命令、配置和验收场景](local-gateway/EVENING_TEST.md)
@@ -76,7 +76,7 @@
 
 小七插件 M2 已在本机 DSH 0.2.1-rc.3 与网关完成 HTTP/SSE 联合回归，覆盖工作区、会话创建、引导、排队取消、交接摘要和 L1 汇报。009 的真实语音与设备另行验收。 [M2 宿主验证结果](docs/dsh-plugin/11-m2-host-validation.md)
 
-M3 知识与记忆工具已用固定替身验证按会话授权、直接子代理、Agent 重建和插件热重载。真实服务接口待 Q11。 [M3 替身验证](docs/dsh-plugin/13-m3-stub-validation.md)
+M3 已用固定替身验证会话授权、直接子代理、Agent 重建和插件热重载。[Q11 V1.0](docs/protocols/DSH_KNOWLEDGE_MEMORY_Q11.md) 已在 DSH 0.2.2-rc.5 上验证 `deepseek-flash` 自主查询隔离 Qi Mem 存档。[M3-1 / M3-2 复验](docs/dsh-plugin/16-m3-retrieval-and-isolation.md)发现默认继承权限下的仿真凭证和存档可被未绑定会话打开，继续限用合成数据。[工作经历候选与软件回归](docs/dsh-plugin/17-m3-experience-and-delivery.md)已完成本机验证，候选审核默认关闭。板端验收和个人资料库暂缓。[配置](dsh-plugin/README.md#q11-记忆查询) · [Q11 验证与限制](docs/dsh-plugin/14-q11-validation.md) · [M3 替身验证](docs/dsh-plugin/13-m3-stub-validation.md)
 
 板端语音见 [PR #11](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/11)；[个人记忆 PR #12](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/12) 基于 #11，包含完整板端测试入口。已在实机观察到 MOSS 对话与本地保存回执。新版自动保存、重开存档和自然提问已通过本地回归，用户于 2026-12-06 反馈本轮板端记忆复测通过。
 

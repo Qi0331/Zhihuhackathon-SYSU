@@ -58,13 +58,16 @@ export function apply(ctx) {
   let knowledgeTools;
   try {
     prepareStorage(paths);
-    tokenDigest = digest(loadToken(paths.tokenFile, { create: true }).token);
+    const { token } = loadToken(paths.tokenFile, { create: true });
+    tokenDigest = digest(token);
     store = openStore(paths.dataDir);
-    knowledgeTools = createKnowledgeMemoryTools({ client: createKnowledgeMemoryClient(process.env.QI_DSH_KNOWLEDGE_MEMORY),
-      binding: store.binding, agents: () => ctx.get('agents'), warn: (message) => ctx.logger?.warn(message) });
+    const warn = (message) => ctx.logger?.warn(message);
+    const client = createKnowledgeMemoryClient(process.env.QI_DSH_KNOWLEDGE_MEMORY, { controlToken: token, warn });
+    knowledgeTools = createKnowledgeMemoryTools({ client, binding: store.binding, agents: () => ctx.get('agents'), warn });
     service = createService({ store, controller: () => ctx.get('sessionController'),
       workspaceController: () => ctx.get('workspaceController'), allowCwd: process.env.QI_DSH_ALLOW_CWD === '1',
-      onBindingChange: knowledgeTools?.reconcile });
+      onBindingChange: knowledgeTools?.reconcile,
+      followerOptions: { experience: knowledgeTools } });
   } catch {
     knowledgeTools?.close();
     knowledgeTools = undefined;

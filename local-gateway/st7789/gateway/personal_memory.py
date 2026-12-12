@@ -6,6 +6,9 @@ from pathlib import Path
 import re
 import threading
 
+from experiences import SOURCE
+
+
 def memory_root():
     """Resolve the runtime shipped with the board gateway, or a developer's explicit override."""
     return Path(os.environ.get("QI_MEM_ROOT") or Path(__file__).resolve().parents[1] / "qi-mem")
@@ -156,6 +159,10 @@ class IndependentFacts:
         return "IND"
 
 
+def note_source(identifier, fallback="小七语音保存"):
+    return SOURCE if str(identifier).startswith("experience-") else fallback
+
+
 class PersonalMemory:
     def __init__(self, root, store, deepseek=False):
         import sys
@@ -197,7 +204,26 @@ class PersonalMemory:
         with self.lock:
             return self._execute(request)
 
-    def _execute(self, request):
+    def save_experience_locked(self, identifier, text):
+        """Called only by local review, while holding the same lock as voice operations."""
+        if self.owner.closed or self.analysis or not identifier.startswith("experience-"):
+            raise ValueError("Local review unavailable")
+        updated = self.factory()
+        updated.load(self.store)
+        updated.add_note(text, id=identifier, analyze_metadata=False)
+        updated.save(self.store)
+        self.system = updated
+
+    def search_local(self, query):
+        """Q11 never sends DSH queries or candidate facts to the voice model."""
+        if not self.lock.acquire(blocking=False):
+            raise RuntimeError("Memory busy")
+        try:
+            return self._execute(("recall", query), local_only=True)
+        finally:
+            self.lock.release()
+
+    def _execute(self, request, *, local_only=False):
         op, arg, *rest = request
         system = self.system
         if self.analysis and (OPT_OUT.search(arg) or re.search(r"密码|密钥|验证码", " ".join((arg, *rest)))):
@@ -235,15 +261,17 @@ class PersonalMemory:
         if op == "recent":
             recent = [n for n in reversed(list(system.memories.values())) if n.role == "Primary"]
             return {"matches": [{"text": n.read_view[:512], "time": n.timestamp,
-                                 "source": "小七语音明确保存"} for n in recent[:3]]}
+                                 "source": note_source(n.id, "小七语音明确保存")} for n in recent[:3]]}
         if op == "recall":
             hits = {}
             for topic in recall_terms(arg):
+                if local_only and len(hits) >= 3:
+                    break
                 for row in system.retrieve_hybrid(topic, k=5):
                     if topic.casefold() in row["read_view"].casefold():
                         hits[row["id"]] = row
             rows = list(hits.values())[:3]
-            if self.analysis:
+            if self.analysis and not local_only:
                 # Include a small semantic fallback for utterances with no shared literal topic.
                 for row in system.retrieve_hybrid(arg, k=6):
                     hits.setdefault(row["id"], row)
@@ -254,12 +282,12 @@ class PersonalMemory:
                         hits.setdefault(note.id, {"read_view": note.read_view, "timestamp": note.timestamp})
                 rows = self.analysis.evidence(arg, list(hits.values())[:12])
             return {"matches": [{"text": row["read_view"][:512], "time": row["timestamp"],
-                                 "source": "小七语音保存"} for row in rows]}
+                                 "source": note_source(row.get("id"))} for row in rows]}
         if op == "find":
             rows = system.retrieve_hybrid(arg, k=3)
             rows = [row for row in rows if arg.casefold() in row["read_view"].casefold()]
             return {"matches": [{"text": row["read_view"][:512], "time": row["timestamp"],
-                                  "source": "小七语音明确保存"} for row in rows[:3]]}
+                                  "source": note_source(row.get("id"), "小七语音明确保存")} for row in rows[:3]]}
         notes = list(system.memories.values())
         target = next((note for note in notes if note.content == arg), None)
         if op not in {"forget", "correct"}:
