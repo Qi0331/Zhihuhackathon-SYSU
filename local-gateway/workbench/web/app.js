@@ -18,13 +18,14 @@ let mem = {status:"loading",notes:[]}, device = {}, dsh = {};
 let selected = null, graph, signature, busy = false;
 const effect = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 400;
 function route() {
-  const name = ["memory","sessions","devices"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "home";
+  const name = ["memory","sessions","space","devices"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "home";
   document.querySelectorAll("main section").forEach(s => s.hidden = s.id !== name);
   document.querySelectorAll("nav a").forEach(a => {
     if (a.hash === "#" + name) a.setAttribute("aria-current","page");
     else a.removeAttribute("aria-current");
   });
   if (name === "memory") drawGraph();
+  if (name === "space") { spaceStatus(); spaceDocuments(); spaceReminders(); spaceCandidates(); }
 }
 function choose(id, focus) {
   selected = id;
@@ -218,5 +219,22 @@ $("fit").onclick = () => graph?.zoomToFit(effect,35);
 $("search").oninput = showNotes; $("sessionSearch").oninput = showSessions;
 $("refresh").onclick = refresh; onhashchange = route;
 text("today",new Intl.DateTimeFormat("zh-CN",{month:"long",day:"numeric",weekday:"long"}).format(new Date()));
+const spaceApi = async (path, options = {}) => {
+  const response = await fetch("/api/space" + path, { ...options, headers: { "X-Qi-Workbench":"1", ...(options.headers || {}) } });
+  const result = await response.json();
+  if (!response.ok || result.error) throw Error(result.error || "个人空间请求失败");
+  return result;
+};
+const spaceNode = (tag, value, cls="") => element(tag, value, cls);
+const spaceFileBody = file => new Promise((resolve, reject) => { if (!file || file.size > 5*1024*1024) return reject(Error("请选择不超过 5 MB 的资料")); const reader=new FileReader(); reader.onload=()=>resolve({filename:file.name,title:$("space-title").value.trim()||undefined,data_base64:String(reader.result).split(",")[1]}); reader.onerror=()=>reject(Error("无法读取文件")); reader.readAsDataURL(file); });
+async function spaceStatus(){try{const s=await spaceApi("/api/status");text("spaceStatus",s.knowledge||s.reminders||s.candidates?"本机个人空间已连接":"个人空间服务未启用");}catch(e){text("spaceStatus",e.message);}}
+async function spaceDocuments(){const box=$("space-documents-list");if(!box)return;box.replaceChildren();try{const r=await spaceApi("/api/knowledge");if(!r.documents.length){box.append(spaceNode("p","还没有资料。上传后即可检索原文","muted"));return;}for(const d of r.documents){const card=spaceNode("article","","space-item"),head=spaceNode("div","","space-item-head");head.append(spaceNode("strong",d.title),spaceNode("span",`v${d.version} · ${d.media_type}`,"muted"));const actions=spaceNode("div","","space-actions"),view=spaceNode("button","查看原文"),remove=spaceNode("button","删除");view.onclick=async()=>{const detail=await spaceApi(`/api/knowledge/${encodeURIComponent(d.document_id)}`);card.append(spaceNode("p",detail.content,"space-content"));};remove.onclick=async()=>{if(confirm(`删除“${d.title}”？`)){await spaceApi(`/api/knowledge/${encodeURIComponent(d.document_id)}`,{method:"DELETE"});spaceDocuments();}};actions.append(view,remove);card.append(head,actions);box.append(card);}}catch(e){box.append(spaceNode("p",e.message,"muted"));}}
+$("space-upload").onsubmit=async e=>{e.preventDefault();try{await spaceApi("/api/knowledge",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(await spaceFileBody($("space-file").files[0]))});e.target.reset();spaceDocuments();}catch(err){text("spaceStatus",err.message);}};
+$("space-search").onsubmit=async e=>{e.preventDefault();const box=$("space-results");box.replaceChildren();try{const r=await spaceApi(`/api/knowledge/search?q=${encodeURIComponent($("space-query").value.trim())}`);for(const row of r.results){const item=spaceNode("div",`${row.content}\n${row.title} · ${row.chunk_id}`,"space-result");box.append(item);}if(!r.results.length)box.append(spaceNode("p","没有找到足够的原文证据","muted"));}catch(err){box.append(spaceNode("p",err.message,"muted"));}};
+async function spaceReminders(){const box=$("space-reminders-list");if(!box)return;box.replaceChildren();try{const r=await spaceApi("/api/reminders");for(const item of r.reminders){const card=spaceNode("article","","space-item"),head=spaceNode("div","","space-item-head");head.append(spaceNode("strong",item.text),spaceNode("span",item.status,"muted"));card.append(head,spaceNode("p",item.display,"muted"));if(item.status==="pending_confirmation"){const b=spaceNode("button","确认并启用");b.onclick=async()=>{await spaceApi(`/api/reminders/${item.id}/confirm`,{method:"POST"});spaceReminders();};card.append(b);}box.append(card);}if(!r.reminders.length)box.append(spaceNode("p","当前没有活动提醒。","muted"));}catch(e){box.append(spaceNode("p",e.message,"muted"));}}
+$("space-reminder").onsubmit=async e=>{e.preventDefault();const local=$("space-reminder-time").value;const d=new Date(local),m=-d.getTimezoneOffset(),sign=m>=0?"+":"-",a=Math.abs(m),due=`${local}:00${sign}${String(Math.floor(a/60)).padStart(2,"0")}:${String(a%60).padStart(2,"0")}`;try{await spaceApi("/api/reminders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:$("space-reminder-text").value.trim(),due_at:due})});e.target.reset();spaceReminders();}catch(err){text("spaceStatus",err.message);}};
+async function spaceCandidates(){const box=$("space-candidates-list");if(!box)return;box.replaceChildren();try{const r=await spaceApi("/api/candidates");if(!r.enabled){box.append(spaceNode("p","新版记忆治理尚未启用。","muted"));return;}for(const item of r.candidates){const card=spaceNode("article","","space-item");card.append(spaceNode("strong",item.content),spaceNode("p",item.reason||"未提供提取理由","muted"));const yes=spaceNode("button","确认记住"),no=spaceNode("button","不要记住");yes.onclick=async()=>{await spaceApi(`/api/candidates/${item.id}/confirm`,{method:"POST"});spaceCandidates();};no.onclick=async()=>{await spaceApi(`/api/candidates/${item.id}/reject`,{method:"POST"});spaceCandidates();};card.append(yes,no);box.append(card);}}catch(e){box.append(spaceNode("p",e.message,"muted"));}}
+document.querySelectorAll(".spaceTab").forEach(tab=>tab.onclick=()=>{document.querySelectorAll(".spaceTab").forEach(t=>t.classList.toggle("active",t===tab));document.querySelectorAll(".spacePanel").forEach(p=>p.classList.toggle("active",p.id==="space-"+tab.dataset.spaceTab));});
+$("space-refresh-docs").onclick=spaceDocuments;$("space-refresh-reminders").onclick=spaceReminders;
 route(); refresh();setInterval(() => {if (!document.hidden) refresh();},6000);
 

@@ -19,6 +19,7 @@
 | --- | --- |
 | 查看硬件同学交付的 ESP-IDF 工程 | [固件源码与板型配置](firmware/README.md) |
 | 用小七的麦克风和喇叭对话，测试打断和个人记忆 | [ST7789 板端启动与实测指南](local-gateway/st7789/README.md) |
+| 在电脑上管理资料、提醒与待确认记忆 | [本机个人空间与启动方式](local-gateway/st7789/README.md#本机启动) |
 | 在新电脑运行小七 | [下载与首次配置](local-gateway/st7789/README.md#新电脑准备) · [随仓库分发的 Qi Mem 内核](local-gateway/st7789/qi-mem/README.md) |
 | 启用 DeepSeek 整理长期记忆 | [模式选择、Key 配置与实测示例](local-gateway/st7789/README.md#选择记忆模式) |
 | 连接桌面网关与 DSH 插件，验证工具和事件汇报 | [桌面网关联调指南](local-gateway/EVENING_TEST.md) |
@@ -68,6 +69,8 @@
 
 ## 项目状态及边界
 
+2026-12-12 新增板端本机个人空间：资料支持 TXT、Markdown、文本型 PDF、DOCX 上传、检索、原文位置引用、替换和删除；提醒支持本机确认、调度及模拟播放回执；新版 Qi Mem 治理模式可在页面展示对话产生的待确认记忆及理由。板端 MOSS 工具可只读检索个人资料。上述本机接口已通过离线测试；真实 MOSS 主动提醒、实体设备播放及 DSH 会话级资料授权仍待联调。[使用和边界](local-gateway/st7789/README.md#本机启动)。
+
 产品层架构已确认；MOSS/DSH 联调、会话接管、关键事件汇报、全双工及 AEC、知乎实际调用、会话级知识权限等仍待验证。现有仓库文档及候选设计不是交付完成证明。
 
 截至 2026-12-06，DSH 接口契约、工具运行时、HTTP 客户端、业务工具、事件订阅及桌面宿主已合入 main。下一项业务网关验收是使用真实插件跑通工作流。[桌面宿主 PR #10](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/10)
@@ -78,4 +81,4 @@
 
 现行文档与历史归档分离；默认只阅读现行目录。旧版完整快照及 V1.0 架构位于 `docs/archive/`，与当前架构冲突时以 V1.1 为准。
 
-本地网页入口见[小七工作台](local-gateway/workbench/README.md)，可查看设备连接、个人记忆图谱和已配置的 DSH 工作会话。
+本地网页入口见[小七工作台](local-gateway/workbench/README.md)，可查看设备连接、个人记忆图谱、个人资料、主动提醒、待确认记忆和已配置的 DSH 工作会话。

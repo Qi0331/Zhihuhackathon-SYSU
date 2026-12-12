@@ -10,6 +10,25 @@ from .ingestion_service import (
     PreparedEpisode,
     SemanticCoverageReviewer,
 )
+from .qi_memory_governance import (
+    CandidateProposal,
+    CandidateStatus,
+    MemoryCandidate,
+    MemoryEvent,
+    MemoryEventType,
+    MemoryKind,
+    MemoryOrigin,
+    MemoryPolicy,
+    PersonalMemory,
+    PersonalMemoryStatus,
+    ProactivityLevel,
+    QiMemoryService,
+)
+from .candidate_detection import (
+    DetectedCandidate,
+    DetectionApplication,
+    LLMCandidateDetector,
+)
 
 __all__ = [
     "AgenticMemorySystem",
@@ -18,4 +37,19 @@ __all__ = [
     "Role",
     "ROAMMemoryNote",
     "ROAMMemorySystem",
+    "CandidateProposal",
+    "CandidateStatus",
+    "MemoryCandidate",
+    "MemoryEvent",
+    "MemoryEventType",
+    "MemoryKind",
+    "MemoryOrigin",
+    "MemoryPolicy",
+    "PersonalMemory",
+    "PersonalMemoryStatus",
+    "ProactivityLevel",
+    "QiMemoryService",
+    "DetectedCandidate",
+    "DetectionApplication",
+    "LLMCandidateDetector",
 ]

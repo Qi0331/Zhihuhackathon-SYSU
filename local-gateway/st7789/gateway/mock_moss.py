@@ -16,6 +16,7 @@ class MockMoss:
         self.run = 0
         self.generator = None
         self.receipts = []
+        self.commentary_receipts = []
         self.auto_tone = auto_tone
 
     async def send(self, message):
@@ -36,6 +37,13 @@ class MockMoss:
                 self.receipts.append(event)
                 if action in ('playback.completed', 'playback.stopped'):
                     self.talking = False
+            elif action == 'session.commentary.append':
+                # Simulate MOSS accepting a proactive commentary and rendering it
+                # as a short audio reply (no user speech required).
+                self.commentary_receipts.append(event)
+                await self.emit('session.commentary.appended', {'client_event_id': event.get('event_id')})
+                if self.generator is None:
+                    self.generator = asyncio.create_task(self.answer(chunks=1))
             return
         if not self.listening:
             return
@@ -64,20 +72,24 @@ class MockMoss:
     async def emit(self, action, data):
         await self.queue.put(json.dumps({'action': action, 'data': data}, ensure_ascii=False))
 
-    async def answer(self):
+    async def answer(self, chunks=30):
         self.run += 1
         self.talking = True
         ids = {'run_id': str(self.run), 'turn_id': str(self.run)}
-        await self.emit('response.audio.started', ids)
-        await self.emit('output.transcript.updated', {**ids, 'text': '本地测试音；现在说话可测试打断。此模式没有语音识别。'})
-        for chunk in range(30):
-            tone = array.array('h', (int(3500 * math.sin(2 * math.pi * 660 * n / 24000)) for n in range(4800)))
-            if sys.byteorder != 'little':
-                tone.byteswap()
-            await self.emit('response.audio.context', {**ids, 'chunk_id': str(chunk)})
-            await self.queue.put(tone.tobytes())
-            await asyncio.sleep(0.2)
-        await self.emit('response.audio.done', ids)
+        try:
+            await self.emit('response.audio.started', ids)
+            await self.emit('output.transcript.updated', {**ids, 'text': '本地测试音；现在说话可测试打断。此模式没有语音识别。'})
+            for chunk in range(chunks):
+                tone = array.array('h', (int(3500 * math.sin(2 * math.pi * 660 * n / 24000)) for n in range(4800)))
+                if sys.byteorder != 'little':
+                    tone.byteswap()
+                await self.emit('response.audio.context', {**ids, 'chunk_id': str(chunk)})
+                await self.queue.put(tone.tobytes())
+                await asyncio.sleep(0.05 if chunks == 1 else 0.2)
+            await self.emit('response.audio.done', ids)
+        finally:
+            self.talking = False
+            self.generator = None
 
     def __aiter__(self):
         return self
