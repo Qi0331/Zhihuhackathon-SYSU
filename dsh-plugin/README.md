@@ -116,9 +116,11 @@ python -B dsh-plugin/test/run-q11.py --desktop-exe 'D:/dsh/DeepSeek Harness.exe'
 python -B dsh-plugin/test/run-q11.py --desktop-exe 'D:/dsh/DeepSeek Harness.exe' --bundle dsh-plugin/.m0-work/qi-dsh-plugin-0.1.0.tgz --check-permissions
 ```
 
-查看 `m3-report.json` 的 `initial.permissions`。默认继承组 `inherited` 和受限组 `restricted` 任一可读或证据不足时返回非零。必须分别核对两组及阳性对照，脚本不会修改日常目录。
+查看 `m3-report.json` 的 `initial.permissions`。两组均检查仿真令牌、存档、审核队列、临时副本和备份。默认继承组 `inherited` 和受限组 `restricted` 任一可读或证据不足时返回非零。必须分别核对两组及阳性对照，脚本不会修改日常目录。
 
 ### M4 工作流与语音测试
+
+[M4 自检和上板交接](../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含干净检出、故障注入、权限复验、停用与回退步骤。
 
 [模拟设备复跑](../local-gateway/st7789/README.md#不接板复跑) 使用同一安装包验证桌面与 Python 网关。`--m4 --voice` 运行合成语音场景，另加 `--work-model` 时单独运行需账户额度的工作模型测试。[M4-4 至 M4-6 验证记录](../docs/dsh-plugin/20-m4-voice-validation.md) 区分了真实宿主、真实工作模型和模拟语音的证据。原生待决交互只在运行器的独立测试环境启用，常规安装继续使用 V1.0.2。
 

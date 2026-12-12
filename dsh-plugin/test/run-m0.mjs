@@ -73,7 +73,7 @@ function start(command, args, onLine = () => {}, childEnv = env) {
 
 async function execute(command, args, label, childEnv) {
   const proc = start(command, args, undefined, childEnv);
-  const timer = setTimeout(() => proc.child.kill(), live ? 150000 : 90000);
+  const timer = setTimeout(() => proc.child.kill(), values.voice ? 150000 : 90000);
   try {
     const { code, error } = await proc.closed;
     if (error) throw error;
