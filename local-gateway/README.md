@@ -7,6 +7,8 @@
 
 ## M4 软件集成
 
+[M4-7 至 M4-9 启动、自检、故障回归与上板交接](../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含同包复测和停用步骤。默认文件隔离未通过，继续仅使用合成数据。
+
 [ST7789 工作流工具](st7789/README.md#dsh-工作流工具) 默认关闭，启用时由 Python 网关接收事件并持久化待播队列。[复用与宿主矩阵](../docs/dsh-plugin/19-m4-workflow-validation.md) 和 [M4-4 至 M4-6 回归](../docs/dsh-plugin/20-m4-voice-validation.md) 记录两条路径、模拟语音和真实工作模型结果。真实语音与听感待验。
 
 ## 历史任务与开发交接

@@ -2,6 +2,8 @@
 
 ## 当前交接（2026-12-12）
 
+[M4-7 至 M4-9 交接报告](../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 记录 171 项自动测试及独立宿主回归。默认文件隔离失败，真实 MOSS 握手返回 HTTP 429，先进行设备连接和离线音频联调。
+
 [M4 软件集成计划](../docs/dsh-plugin/18-m4-software-integration-plan.md) 的 [M4-1 至 M4-3](../docs/dsh-plugin/19-m4-workflow-validation.md) 已完成本机回归。ST7789 网关使用可选的 Python 直连适配。[模拟设备入口](st7789/README.md#dsh-工作流工具) 已验证 15 个工具。[M4-4 至 M4-6 回归](../docs/dsh-plugin/20-m4-voice-validation.md) 覆盖 SSE、待播、隔离问答与确认、模拟 S1–S8 和真实工作模型的合成清单。真实 MOSS 与听感待验。新增待决接口仍待联审。
 
 | 测试对象 | 代码位置 | 已有记录 | 下一步 |
