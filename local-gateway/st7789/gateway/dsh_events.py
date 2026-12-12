@@ -61,7 +61,8 @@ def decode(frame):
     return event
 
 
-async def events(client, after):
+@asynccontextmanager
+async def event_stream(client, after):
     origin = client.url.geturl().rstrip('/')
     headers = {'Accept': 'text/event-stream', 'Authorization': 'Bearer ' + client.token,
                'X-Request-ID': str(uuid4()), 'Last-Event-ID': cursor(after)}
@@ -70,18 +71,23 @@ async def events(client, after):
         async with session.get(origin + '/api/qi/v1/dsh/events', headers=headers, allow_redirects=False) as response:
             if response.status != 200 or response.content_type != 'text/event-stream':
                 raise DshError('DSH_UNAVAILABLE')
-            frame, size = [], 0
-            async for raw in response.content:
-                size += len(raw)
-                if size > 65536:
-                    raise Resync()
-                if raw in (b'\n', b'\r\n'):
-                    event = decode(frame)
-                    if event:
-                        yield event
-                    frame, size = [], 0
-                elif not raw.startswith(b':'):
-                    frame.append(raw.decode('utf-8').rstrip('\r\n'))
+            yield response.content
+
+
+async def events(client, after):
+    async with event_stream(client, after) as stream:
+        frame, size = [], 0
+        async for raw in stream:
+            size += len(raw)
+            if size > 65536:
+                raise Resync()
+            if raw in (b'\n', b'\r\n'):
+                event = decode(frame)
+                if event:
+                    yield event
+                frame, size = [], 0
+            elif not raw.startswith(b':'):
+                frame.append(raw.decode('utf-8').rstrip('\r\n'))
 
 
 def eligible(event):
@@ -94,6 +100,13 @@ class Outbox:
     def __init__(self, file):
         self.db = sqlite3.connect(file, timeout=0.5)
         self.db.row_factory = sqlite3.Row
+        try:
+            self._initialize()
+        except sqlite3.Error:
+            self.close()
+            raise
+
+    def _initialize(self):
         self.db.executescript("""
             PRAGMA locking_mode=EXCLUSIVE;
             PRAGMA synchronous=FULL;

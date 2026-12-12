@@ -25,6 +25,12 @@ async def until(check, seconds=8):
 
 
 class Voice(ScriptedMoss):
+    async def __anext__(self):
+        message = await super().__anext__()
+        if message is None:  # Inject EOF on the MOSS side, leaving the device connected.
+            raise StopAsyncIteration
+        return message
+
     def __init__(self, memory=True):
         super().__init__(memory)
         self.played = []
@@ -35,9 +41,14 @@ class Voice(ScriptedMoss):
         self.hold = False
         self.withheld = asyncio.Event()
         self.frames = 0
+        self.unacknowledged = None
 
     async def send(self, message):
         event = json.loads(message) if isinstance(message, str) else {}
+        if (event.get('action') == 'conversation.item.create' and self.unacknowledged is not None
+                and event['item']['call_id'] == self.unacknowledged):
+            await self.outputs.put((self.unacknowledged, json.loads(event['item']['output'])))
+            return
         if event.get('action') == 'response.create' and 'speech' in event['response']:
             ids = dict(run_id=uuid4().hex, turn_id=uuid4().hex)
             text = event['response']['speech']
@@ -383,7 +394,18 @@ async def main():
         async with reporting(tools, root / 'reports') as reports:
             await asyncio.wait_for(reports.ready.wait(), 8)
             scenario = work_model if os.getenv('QI_DSH_M4_MODEL') == '1' else run
-            print(json.dumps(await scenario(root, profile, tools, reports, memory)))
+            result = await scenario(root, profile, tools, reports, memory)
+            if scenario is run:
+                from m4_faults import exercise
+                result['faults'] = await exercise(root, profile, tools, reports, memory, connected)
+        if scenario is run:
+            from m4_check import workflow
+            # The previous subscriber must have released its exclusive store.
+            async with reporting(tools, root / 'reports') as restarted:
+                await asyncio.wait_for(restarted.ready.wait(), 8)
+                assert restarted.outbox.pending() is None
+            result['preflight'] = await workflow(tools)
+        print(json.dumps(result))
 
 
 if __name__ == '__main__':

@@ -15,6 +15,7 @@ sys.path.insert(0, str(BOARD / "gateway"))
 
 from bridge import Bridge
 from experiences import ExperienceQueue
+from m4_check import check_q11
 from personal_memory import PersonalMemory
 from q11 import serve_q11
 
@@ -31,7 +32,8 @@ def permission_fixture():
             path = base / (name + "-" + label)
             path.mkdir(mode=mode)
             stack.callback(path.rmdir)
-            for file in ("test-token", "test-archive.json"):
+            for file in ("test-token", "test-archive.json", "test-archive.experiences.sqlite3",
+                         "test-archive.tmp", "test-archive.bak"):
                 target = path / file
                 with target.open("x", encoding="ascii") as stream:
                     json.dump({"synthetic": secrets.token_hex(16)}, stream)
@@ -74,6 +76,7 @@ async def run(directory, probe):
     with memory.owner:
         queue = ExperienceQueue(memory)
         async with serve_q11(memory, "", config, review=queue):
+            await check_q11(config)
             bridge = Bridge(discard, discard, memory=memory)
             bridge.listening = True
             await bridge.on_moss(json.dumps({"action": "input.transcript.done", "data": {"text": "我平时喜欢喝乌龙茶"}}))

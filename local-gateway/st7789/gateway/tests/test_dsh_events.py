@@ -2,6 +2,8 @@ import asyncio
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -61,6 +63,42 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.box.enqueue(sample('one')))
         self.assertEqual(self.box.cursor(), 'two')
         self.assertEqual(self.box.counts(), {'pending': 1, 'filtered': 1})
+
+    def test_process_exit_either_side_of_enqueue_commit(self):
+        self.box.sync(snapshot('start'))
+        self.box.close()
+        script = """
+import json, os, sys
+from dsh_events import Outbox
+box = Outbox(sys.argv[1])
+if sys.argv[2] == 'before':
+    box.db.create_function('crash', 0, lambda: os._exit(41))
+    box.db.execute('CREATE TEMP TRIGGER crash BEFORE INSERT ON checkpoint BEGIN SELECT crash(); END')
+box.enqueue(json.loads(sys.argv[3]))
+os._exit(42)
+"""
+        for phase, code, cursor in [('before', 41, 'start'), ('after', 42, 'one')]:
+            child = subprocess.run([sys.executable, '-B', '-c', script, str(self.path), phase,
+                                    json.dumps(sample('one'))], cwd=Path(__file__).resolve().parents[1], timeout=10)
+            self.assertEqual(child.returncode, code)
+            self.box = Outbox(self.path)
+            self.assertEqual(self.box.cursor(), cursor)
+            self.assertEqual(self.box.counts(), {} if phase == 'before' else {'pending': 1})
+            if phase == 'after':
+                self.assertFalse(self.box.enqueue(sample('one')))
+                self.assertEqual(self.box.counts(), {'pending': 1})
+            self.box.close()
+
+    async def test_duplicate_subscriber_and_clean_restart(self):
+        tools = SimpleNamespace(client=DshClient('http://127.0.0.1:1', 'test'), allowed={'public'},
+                                http=AsyncMock(return_value=snapshot('start')))
+        async with reporting(tools, self.path.parent) as first:
+            self.assertIsNotNone(first)
+            with self.assertLogs('xiaoqi-moss', level='WARNING'):
+                async with reporting(tools, self.path.parent) as second:
+                    self.assertIsNone(second)
+        async with reporting(tools, self.path.parent) as reopened:
+            self.assertIsNotNone(reopened)
 
     async def test_crash_after_remote_accept_before_local_commit(self):
         self.box.enqueue(sample('one'))
