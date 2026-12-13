@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' file: data:">
+<title>小七 · 语音汇报盲听</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2fa;color:#102951;font:16px/1.65 "Microsoft YaHei",sans-serif}
+main{max-width:740px;margin:5vh auto;padding:0 22px}header,.player,footer{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{font-weight:bold;color:#204993;letter-spacing:.05em}h1{font-size:clamp(26px,5vw,38px);margin:30px 0 4px}p{margin:0 0 22px}
+#meter{display:flex;gap:5px;height:5px;margin-top:15px}#meter i{flex:1;background:#d1dcee}#meter .on{background:#2259d8}
+.player{padding:24px;background:#102951;color:white;border-radius:22px}#wave{flex:1;display:flex;gap:2px;height:98px;align-items:center}
+#wave i{flex:1;background:#7194cd;border-radius:3px}#wave .on{background:#ffcb74}
+button{font:inherit;font-weight:bold;color:white;border:none;padding:12px 24px;border-radius:14px;background:#2053c8;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}button:focus-visible,textarea:focus-visible{outline:3px solid #e3911e;outline-offset:3px}
+#play{background:#ffcb74;color:#132d54;height:76px;width:76px;flex-shrink:0;padding:0;border-radius:50%}
+#ratings{border:0;padding:0;margin:18px 0 0;min-width:0}
+#ratings div{display:grid;grid-template-columns:3em repeat(3,1fr);gap:8px;align-items:center;margin-top:10px}
+#ratings button{border:1px solid #b7c8e7;color:#204993;background:white;padding:9px 2px;font-weight:500}
+#ratings button[aria-pressed=true]{border-color:#2053c8;background:#2053c8;color:white}
+label{display:block;font-weight:bold;margin:25px 0 8px}textarea{font:inherit;padding:16px;width:100%;border:1px solid #acbfde;border-radius:14px;resize:vertical}
+footer{margin:12px 0;flex-wrap:wrap}small{color:#475f84}article{padding:18px 20px;background:white;margin:14px 0;border-radius:16px;overflow-wrap:anywhere;white-space:pre-wrap}
+@media(max-width:520px){#wave{gap:1px}.player{padding:14px}main{margin:22px auto}}
+</style>
+<main>
+<header><span>小七　/　语音汇报盲听</span><span id="count"></span></header>
+<div id="meter"></div>
+<section id="test">
+<h1 id="title">听一遍，说说发生了什么</h1>
+<p id="guide">页面尚未启动。若一直显示此提示，请用 Edge 或 Chrome 直接打开生成的 listen.html，避免使用静态预览。</p>
+<div class="player"><button id="play" disabled>加载中</button><div id="wave" aria-hidden="true"></div></div>
+<fieldset id="ratings" hidden disabled>
+<div role="group" aria-label="措辞"><b>措辞</b><button data-key="wording">生硬</button><button data-key="wording">一般</button><button data-key="wording">顺口</button></div>
+<div role="group" aria-label="语气"><b>语气</b><button data-key="tone">平淡</button><button data-key="tone">合适</button><button data-key="tone">夸张</button></div>
+</fieldset>
+<label id="question" for="reply">在做什么？有什么变化？哪些还不确定？需要你决定什么？</label>
+<textarea id="reply" disabled rows="4" placeholder="用自己的话复述。没有听清可以直接写“没听清”。"></textarea>
+<footer><small id="hint" role="status">全程不开麦，回答只保留在当前页面。</small><button id="next" disabled>下一段</button></footer>
+</section>
+<section id="result" hidden><h1 id="resultTitle">复述记录</h1><p id="resultHint">逐条对照关键事实，留意有没有说反或漏掉条件。这些题目都无需你做决定。</p>
+<button id="save">保存本地记录</button><div id="answers"></div></section>
+</main>
+<script>
+const clips=/*CLIPS*/null;
+const el=id=>document.getElementById(id);
+if(!clips){
+  el('guide').textContent='这是空白模板。请打开听辨目录中的 listen.html。';
+  el('play').textContent='无题目';
+}else{
+function shuffle(items){
+  for(let i=items.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[items[i],items[j]]=[items[j],items[i]]}
+  return items;
+}
+const flash=!!clips[0].path;
+const natural=clips[0].version==='V2.2';
+const options=natural?Array.from(el('ratings').querySelectorAll('button')):[];
+let ratings={};
+if(natural){
+  el('title').textContent='听听小七说得自然吗？';
+  el('ratings').hidden=false;
+  el('question').textContent='哪儿让你印象最深？（选填）';
+  el('reply').rows=2;
+  el('reply').placeholder='可以写听到的重点、别扭的用词或停顿。';
+  el('resultTitle').textContent='听感记录';
+  el('resultHint').textContent='已完成全部评价。点击下方按钮，保存到本机。';
+  for(const option of options)option.onclick=()=>{
+    if(el('ratings').disabled)return;
+    const key=option.dataset.key;
+    ratings[key]=option.textContent;
+    options.filter(b=>b.dataset.key===key).forEach(b=>b.setAttribute('aria-pressed',String(b===option)));
+    el('next').disabled=!(ratings.wording && ratings.tone);
+  };
+}
+function assign(){
+  if(flash){
+    const ids=shuffle(Object.keys(clips[0].clips)), paths=shuffle([...clips]);
+    const result=[];
+    for(let start=0;start<ids.length;start+=6){
+      const batch=ids.slice(start,start+6).map((id,i)=>paths[i%paths.length].clips[id]);
+      result.push(...shuffle(batch));
+    }
+    return result;
+  }
+  const pool=shuffle(clips.flatMap(({clips:group,kinds})=>kinds.map(kind=>({group,kind}))));
+  return shuffle([...'ABCDEF']).map((letter,i)=>{
+    const {group,kind}=pool[i%pool.length];return group[letter+'-'+kind]
+  });
+}
+const order=assign();
+const responses=[];
+let sound, timer;
+function failed(player){
+  if(player!==sound || !el('reply').disabled)return;
+  clearTimeout(timer);
+  player.pause();
+  sound=null;
+  el('hint').textContent='音频未能播放。请确认 audio 文件夹和 listen.html 在一起，并用浏览器打开。';
+  el('play').textContent='重试';
+  el('play').disabled=false;
+}
+function watch(player){
+  clearTimeout(timer);
+  timer=setTimeout(()=>failed(player),10000);
+}
+function present(){
+  const n=responses.length, item=order[n];
+  el('count').textContent=String(n+1).padStart(2,'0')+' / '+String(order.length).padStart(2,'0');
+  el('guide').textContent='每段只播一次，全部答完再看参考。请勿刷新页面。';
+  el('hint').textContent='点击播放，听完即可填写复述。全程不开麦。';
+  if(natural){
+    ratings={};
+    el('ratings').disabled=true;
+    options.forEach(b=>b.setAttribute('aria-pressed','false'));
+    el('guide').textContent='每段只播一次。听完后，分别评价用词是否顺口、声音起伏是否合适。';
+    el('hint').textContent='点击播放，听完即可评分。请勿刷新页面。';
+  }else if(flash){
+    el('guide').textContent='第 '+(Math.floor(n/6)+1)+' 组，共 '+Math.ceil(order.length/6)+' 组。每段只播一次，全部答完再看参考。请勿刷新页面。';
+    if(n && n%6===0)el('hint').textContent='上一组已完成，可以休息一下再播放。';
+  }
+  el('meter').innerHTML=order.map((_,i)=>'<i class="'+(i<=n?'on':'')+'"></i>').join('');
+  el('wave').innerHTML=item.bars.map(h=>'<i style="height:'+h+'%"></i>').join('');
+  el('play').disabled=false;el('play').textContent='播放';
+  el('reply').value='';el('reply').disabled=true;el('next').disabled=true;
+  el('next').textContent=n===order.length-1?'查看记录':(n%6===5?'下一组':'下一段');
+}
+el('play').onclick=async()=>{
+  if(el('play').disabled)return;
+  const player=sound=new Audio();
+  el('play').disabled=true;el('play').textContent='加载中';el('hint').textContent='正在读取本地音频。';
+  player.onerror=()=>failed(player);
+  player.onplaying=()=>{if(player===sound){el('play').textContent='播放中';el('hint').textContent='请听完这一段。'}};
+  player.ontimeupdate=()=>{
+    if(player!==sound)return;
+    watch(player);
+    Array.from(el('wave').children).forEach((b,i)=>b.classList.toggle('on',i<96*player.currentTime/player.duration));
+  };
+  player.onended=()=>{
+    if(player!==sound)return;
+    clearTimeout(timer);
+    sound=null;
+    el('play').textContent='已播';el('reply').disabled=false;
+    if(natural){
+      el('ratings').disabled=false;el('hint').textContent='两行各选一项即可继续。';
+    }else{
+      el('reply').focus();el('hint').textContent='按听到的内容填写。';
+    }
+  };
+  watch(player);
+  try{player.src=order[responses.length].src;await player.play()}catch{failed(player)}
+};
+if(!natural)el('reply').oninput=()=>{el('next').disabled=!el('reply').value.trim()};
+el('next').onclick=()=>{
+  if(el('next').disabled || el('reply').disabled)return;
+  const {src,bars,...entry}=order[responses.length];
+  responses.push({...entry,...(natural?{version:'V2.2',...ratings}:{}),reply:el('reply').value.trim()});
+  if(responses.length<order.length){present();el('play').focus();return}
+  el('test').hidden=true;el('result').hidden=false;
+  responses.forEach((r,i)=>{
+    const line=document.createElement('article');
+    line.textContent=[(i+1)+'　'+r.name+'　'+(flash?(r.version||'V2')+' '+r.id:r.id.endsWith('old')?'原模板':'安全稿'),
+      natural?'措辞　'+r.wording+'　语气　'+r.tone+(r.reply?'\n备注　'+r.reply:''):'你的复述　'+r.reply,
+      '关键事实　'+r.facts.join(' · '),'发出文案　'+r.sent,'服务转写　'+(r.transcript||'未取得')].join('\n');
+    el('answers').append(line)
+  });
+};
+el('save').onclick=()=>{
+  const a=document.createElement('a');a.download=natural?'qi-listening-v2.2.json':flash?'qi-listening-v2.json':'qi-listening.json';
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(responses,null,2)],{type:'application/json'}));a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+};
+present();
+}
+</script></html>

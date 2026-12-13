@@ -15,7 +15,7 @@ import sys
 import threading
 import wave
 
-from websockets.asyncio.client import connect
+from moss_connection import MossConnector, MossRejected
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
@@ -24,7 +24,6 @@ from mock_moss import MockMoss
 from q11 import serve_q11
 
 LOG = logging.getLogger('xiaoqi-moss')
-ENDPOINT = 'wss://api.mosi.cn/v1/realtime?model=moss-live-1.0'
 HERE = Path(__file__).resolve().parent
 
 
@@ -46,19 +45,22 @@ def local_addresses() -> list[str]:
     return sorted(values)
 
 
-async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None, echo_mode='auto', memory=None, reminders=None, scheduler=None, knowledge=None) -> None:
+async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None,
+                echo_mode='auto', memory=None, reminders=None, scheduler=None, knowledge=None,
+                dsh=None, reports=None, lab=False) -> None:
     hello = json.loads(await asyncio.wait_for(device.recv(), timeout=10))
     if (not isinstance(hello, dict) or hello.get('type') != 'hello' or hello.get('version') != 1 or
             hello.get('input_rate') != 16000 or hello.get('output_rate') != 24000):
         raise ProtocolError('Firmware must use Qi PCM protocol v1, input 16 kHz, output 24 kHz')
     session_id = await configure_moss(moss, instructions, memory=memory is not None,
-                                      reminders=reminders is not None, knowledge=knowledge is not None)
+                                      reminders=reminders is not None, knowledge=knowledge is not None, dsh=dsh is not None)
     echo = None
     if echo_mode == 'auto' and hello.get('aec') is False:
         from echo_control import PlaybackEchoControl
         echo = PlaybackEchoControl()
     LOG.info('Gateway playback echo control: %s', 'active' if echo else 'bypass')
-    bridge = Bridge(device.send, moss.send, echo_control=echo, memory=memory, reminders=reminders, knowledge=knowledge)
+    bridge = Bridge(device.send, moss.send, echo_control=echo, memory=memory, reminders=reminders,
+                    knowledge=knowledge, dsh=dsh, voice_id=session_id)
     if scheduler:
         scheduler.attach_bridge(bridge)
     await bridge.device_json({'type': 'hello', 'version': 1, 'session_id': session_id})
@@ -93,6 +95,10 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
                 raise ProtocolError('Device playback receipts timed out; check speaker/I2S firmware')
 
     tasks = [asyncio.create_task(coro) for coro in (from_device(), from_moss(), bridge.sender(), watchdog())]
+    if reports:
+        from dsh_voice import SpeechOutput
+        bridge.output = SpeechOutput(bridge, reports.outbox, lab)
+        tasks.append(asyncio.create_task(reports.dispatch(bridge.output)))
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
@@ -101,6 +107,9 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
         if scheduler:
             scheduler.detach_bridge(bridge)
         bridge.listening = False
+        if bridge.output:
+            bridge.output.close()
+        tasks.extend(bridge.dsh_calls.values())
         tasks.extend(bridge.memory_tasks - bridge.memory_writes)
         for task in tasks:
             task.cancel()
@@ -122,6 +131,13 @@ async def run(args) -> None:
             await run_review(memory, os.environ.get("QIMOSS_DEVICE_TOKEN", "").strip())
         return
     token = read_token(args.token_file)
+    dsh = None
+    if getattr(args, 'dsh', False):
+        from dsh_tools import configured_tools
+        try:
+            dsh = configured_tools(token)
+        except ValueError:
+            LOG.warning('DSH disabled: check loopback origin, independent token and workspace allowlist')
     key = os.environ.get('MOSS_API_KEY', '').strip()
     if not args.mock and not key:
         raise SystemExit('未设置 MOSS_API_KEY。请运行 start-gateway.ps1，或先使用 --mock 测试本地音频。')
@@ -165,6 +181,7 @@ async def run(args) -> None:
         threading.Thread(target=local_api.serve_forever, daemon=True, name="qi-local-page").start()
         LOG.info("Local page: http://127.0.0.1:%d/", local_api.server_port)
     semaphore = asyncio.Semaphore(1)
+    connector = MossConnector()
 
     async def handler(device):
         auth = device.request.headers.get('Authorization', '')
@@ -190,11 +207,15 @@ async def run(args) -> None:
                     finally:
                         await mock.close()
                 else:
-                    async with connect(ENDPOINT, additional_headers={'Authorization': 'Bearer ' + key},
-                                       max_size=2 * 1024 * 1024, max_queue=16, compression=None,
-                                       open_timeout=15, ping_interval=20, ping_timeout=20) as moss:
-                        await relay(device, moss, args.instructions, memory=memory, echo_mode=getattr(args, "echo_control", "auto"),
-                                    reminders=reminder_service, scheduler=reminder_scheduler, knowledge=knowledge)
+                    async with connector.session(key, device=device, max_size=2 * 1024 * 1024,
+                                                 max_queue=16, ping_interval=20, ping_timeout=20) as moss:
+                        await relay(device, moss, args.instructions, memory=memory, dsh=dsh, reports=reports,
+                                    reminders=reminder_service, scheduler=reminder_scheduler,
+                                    knowledge=knowledge, echo_mode=getattr(args, "echo_control", "auto"))
+            except MossRejected as exc:
+                LOG.warning('MOSS unavailable %s', exc.info)
+                with contextlib.suppress(ConnectionClosed):
+                    await device.send(json.dumps({'type': 'error', 'message': exc.hint}, ensure_ascii=False))
             except ConnectionClosed:
                 LOG.info('Conversation closed')
             except Exception as exc:
@@ -215,8 +236,11 @@ async def run(args) -> None:
         return None
 
     try:
+        if dsh:
+            from dsh_events import reporting
         with memory.owner if memory else contextlib.nullcontext():
-            async with (serve(handler, args.host, args.port, max_size=4096, max_queue=16,
+            async with (reporting(dsh) if dsh else contextlib.nullcontext() as reports,
+                        serve(handler, args.host, args.port, max_size=4096, max_queue=16,
                              compression=None, ping_interval=20, ping_timeout=20, process_request=process_request),
                         contextlib.nullcontext() if review else serve_q11(memory, token)):
                 LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')
@@ -254,7 +278,7 @@ def main():
     parser.add_argument('--instructions', default='用简短自然的中文回答。用户修正问题时，按最新要求继续对话。')
     parser.add_argument('--record-mic', type=Path, help='With --mock, explicitly record up to 60 seconds of microphone PCM to WAV')
     parser.add_argument('--memory', choices=['local', 'deepseek', 'governed'])
-    parser.add_argument('--memory-store', type=Path, default=Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "memory" / "board.json")
+    parser.add_argument('--memory-store', type=Path)
     parser.add_argument('--governed-memory-store', type=Path,
                         default=Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "governed-memory")
     parser.add_argument('--reminders', action='store_true',
@@ -265,9 +289,18 @@ def main():
     parser.add_argument('--knowledge-store', type=Path,
                         default=Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "knowledge")
     parser.add_argument('--local-api-port', type=int, default=8766)
-    parser.add_argument('--review-experiences', action='store_true')
-    parser.add_argument('--q11-only', action='store_true')
+    parser.add_argument('--dsh', action='store_true', help='Enable local DSH workflow tools with terminal confirmation')
+    parser.add_argument('--review-experiences', action='store_true', help='Review DSH proposals in this terminal')
+    parser.add_argument('--q11-only', action='store_true', help='Review without device or MOSS connectivity')
     args = parser.parse_args()
+    if args.dsh and (args.mock or args.review_experiences):
+        parser.error('--dsh requires voice mode and exclusive use of the confirmation terminal')
+    if args.q11_only and not args.review_experiences:
+        parser.error('--q11-only requires --review-experiences')
+    if args.review_experiences and (args.memory != 'local' or args.memory_store is None):
+        parser.error('review requires --memory local and an explicit --memory-store')
+    if args.memory_store is None:
+        args.memory_store = Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "memory" / "board.json"
     if args.mock and args.memory and args.memory != 'governed':
         parser.error('legacy memory modes require a voice session')
     if args.record_mic and not args.mock:

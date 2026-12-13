@@ -42,6 +42,30 @@ function gateway({ origin, token }) {
   return createDshClient({ QI_DSH_ORIGIN: origin, QI_DSH_API_TOKEN: token });
 }
 
+export async function verifyDesktop({ root, origin, token }) {
+  const file = join(root, 'm1-ready.json');
+  await eventual(() => existsSync(file), Boolean, 'M4 fixture ready');
+  const { a, workspaceId } = JSON.parse(await readFile(file, 'utf8'));
+  const { handlers } = createDshTools(gateway({ origin, token }), () => true, new Set([workspaceId])).registry.snapshot();
+  async function call(name, args = {}, callId = randomUUID()) {
+    const result = await handlers.get(name).handler(args, { callId, signal: timeout() });
+    assert.equal(result.ok, true, result.code);
+    return result.data;
+  }
+  const binding = await call('qi_get_binding');
+  const target = await call('qi_bind_session', { session_id: a, expected_binding_version: binding.binding_version });
+  const args = { instruction: 'm1-fixture: list unfinished items', expected_binding_version: target.binding_version };
+  const submitted = await call('qi_submit_task', args, 'duplicate');
+  assert.deepEqual(await call('qi_submit_task', args, 'duplicate'), submitted);
+  const task = await eventual(() => call('qi_get_task', { task_id: submitted.task_id }),
+    item => item.status === 'completed', 'desktop checklist');
+  assert.ok(task.result_summary);
+  assert.equal((await call('qi_list_tasks')).items.length, 1);
+  assert.deepEqual((await call('qi_handover_summary', { session_id: a })).remaining, ['replay、delivery']);
+  assert.equal(await readFile(join(root, 'workspace', 'remaining.txt'), 'utf8'), 'replay、delivery\n');
+  return { tasks: 1, status: task.status, artifact: true };
+}
+
 export async function verifyM1({ root, origin, token, restart }) {
   let client = gateway({ origin, token });
   const file = join(root, 'm1-ready.json');
@@ -91,10 +115,16 @@ export async function verifyM1({ root, origin, token, restart }) {
   let heartbeat;
   try {
     assert.deepEqual(await success(client.getBinding()), { session_id: null, binding_version: 0, bound: false });
-    assert.equal((await success(client.sync())).event_cursor, startCursor);
+    const initial = await success(client.sync());
+    assert.equal(initial.event_cursor, startCursor);
+    assert.equal(Object.hasOwn(initial, 'latest_event_id'), false);
+    assert.equal(initial.binding_version, initial.binding.binding_version);
+    assert.equal((await success(client.health())).api_version, '1.0');
     await reject(client.submitTask({ instruction: 'unused', expected_binding_version: 7 }), 409, 'BINDING_VERSION_CONFLICT');
     await reject(client.submitTask({ instruction: 'unused', expected_binding_version: 0 }), 409, 'NO_BOUND_SESSION');
     const caps = await success(client.capabilities());
+    assert.equal(caps.api_version, '1.0');
+    assert.deepEqual(initial.capabilities, caps);
     assert.equal(caps.sessions.search, true);
     assert.equal(caps.sessions.handover_summary, true);
     assert.equal(caps.sessions.workspaces, true);
@@ -181,6 +211,8 @@ export async function verifyM1({ root, origin, token, restart }) {
       assert.equal(received.event.binding_version_at_event, 2);
       assert.equal(received.event.is_current_binding_at_event, false);
       assert.equal(received.speak, false);
+      const view = await getTask(task.task_id);
+      assert.ok(received.event.summary === (type === 'task.failed' ? view.error_summary : view.result_summary));
     }
 
     const approval = await success(client.submitTask({ instruction: 'm1-fixture: approval', expected_binding_version: 2 }));
@@ -324,23 +356,35 @@ export async function verifyM1({ root, origin, token, restart }) {
     const queue = client.guideTask(active.task_id, { ...v, delivery: 'queue', instruction: 'm1-fixture: gate m2-guidance' });
     const guided = await success(queue);
     assert.equal(guided.delivery, 'queue');
+    for (const reply of [steered, guided]) {
+      assert.equal(reply.task_id, active.task_id);
+      assert.equal(reply.session_id, made.session_id);
+      assert.equal(reply.binding_version, made.binding_version);
+      assert.equal(reply.status, 'accepted');
+      assert.equal(reply.task_status, 'running');
+      assert.ok(reply.guidance_id);
+    }
+    assert.notEqual(steered.guidance_id, guided.guidance_id);
     assert.deepEqual(await success(queue), guided);
     await reject(client.guideTask(active.task_id, { ...v, delivery: 'steer', instruction: 'must not steer past a queue' }), 409, 'STEER_UNSAFE');
     const removable = await success(client.submitTask({ ...v, instruction: 'm1-fixture: gate m2-cancelled' }));
     await taskState(removable.task_id, 'queued');
     const cancellation = client.cancelTask(removable.task_id, v);
     assert.equal((await success(cancellation)).status, 'cancel_requested');
-    await taskState(removable.task_id, 'cancelled');
+    const cancelled = await taskState(removable.task_id, 'cancelled');
     assert.equal((await success(cancellation)).status, 'cancel_requested');
     await eventSeen(removable.task_id, 'task.cancel_requested');
-    await eventSeen(removable.task_id, 'task.cancelled');
+    const stopped = await eventSeen(removable.task_id, 'task.cancelled');
+    assert.ok(stopped.speak && stopped.event.summary === cancelled.result_summary);
     await signalFor('m2-primary-release');
     await eventual(() => existsSync(join(root, 'm2-guidance-entered')), Boolean, 'M2 guidance round entered');
     await taskState(active.task_id, 'running');
     assert.equal(seen.filter(({ event }) => event.task_id === active.task_id && event.type === 'task.completed').length, 0);
     await signalFor('m2-guidance-release');
-    await taskState(active.task_id, 'completed');
-    await eventSeen(active.task_id, 'task.completed');
+    const completed = await taskState(active.task_id, 'completed');
+    const finished = await eventSeen(active.task_id, 'task.completed');
+    assert.ok(finished.speak && finished.event.summary === completed.result_summary);
+    assert.ok(completed.result_summary === '已按引导复查登录，刷新测试未执行。');
     assert.equal(seen.filter(({ event }) => event.task_id === active.task_id && event.type === 'task.completed').length, 1);
     assert.equal(existsSync(join(root, 'm2-cancelled-entered')), false);
     assert.deepEqual(await success(creation), made);
@@ -370,6 +414,7 @@ export async function verifyM1({ root, origin, token, restart }) {
       assert.equal(progress.event.notify, notify);
       assert.equal(progress.speak, notify);
       if (kind === 'm2-high') assert.match(progress.event.summary, /连续三次失败/);
+      else assert.equal(progress.event.summary, '登录仅在测试环境失败，初步怀疑配置差异。');
       await signalFor(`${kind}-release`);
       await taskState(reported.task_id, 'completed');
     }

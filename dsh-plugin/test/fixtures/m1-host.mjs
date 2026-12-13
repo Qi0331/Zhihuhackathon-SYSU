@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { adapter, textResponse, toolResponse } from './native-contract.mjs';
@@ -15,6 +15,28 @@ export function apply(ctx) {
   }
   const api = ctx.sessionController;
   const calls = new Set();
+  const m4 = process.env.QI_DSH_M4 === '1';
+  const artifact = join(root, 'workspace', 'remaining.txt');
+  if (m4) ctx.tools.register({
+    name: 'qi_m4_approve', description: 'Only append one marker to the synthetic checklist audit file',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async () => {
+      await appendFile(join(root, 'workspace', 'approved.txt'), 'once\n');
+      return 'recorded';
+    },
+  });
+  if (m4) ctx.tools.register({
+    name: 'qi_m4_checklist', description: 'Extract unfinished entries from a synthetic checklist',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async () => {
+      const input = await readFile(join(root, 'workspace', 'checklist.txt'), 'utf8');
+      const result = input.split('\n').filter(line => line.startsWith('[ ] ')).map(line => line.slice(4)).join('、');
+      await appendFile(artifact, result + '\n');
+      return result;
+    },
+  });
   const signal = () => AbortSignal.timeout(6000);
   const wait = async (file, signal) => {
     const stop = signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000);
@@ -23,6 +45,34 @@ export function apply(ctx) {
   ctx.llm.registerAdapter(['qi-m0-fixture'], adapter(async function* ({ messages, signal }) {
     const instruction = messages.filter(({ role }) => role === 'user').flatMap(({ content }) => content)
       .filter(({ type, text }) => type === 'text' && text.startsWith('m1-fixture:')).at(-1)?.text;
+    if (m4 && instruction === 'm1-fixture: priority') {
+      if (messages.at(-1).role === 'user') {
+        yield* toolResponse([{ id: randomUUID(), name: 'ask_user_question', arguments: JSON.stringify({
+          questions: [{ id: 'priority', question: '验收时优先考虑哪一项？',
+            options: [{ label: '桌面可靠性' }, { label: '设备体验' }] }],
+        }) }]);
+      } else {
+        const result = JSON.stringify(messages.at(-1).content);
+        const choices = ['桌面可靠性', '设备体验'].filter(label => result.includes(label));
+        if (choices.length !== 1) throw new Error('No unambiguous answer');
+        await appendFile(join(root, 'workspace', 'priority.txt'), choices[0] + '\n');
+        yield* textResponse('stop', '下一步：' + choices[0]);
+      }
+      return;
+    }
+    if (m4 && instruction === 'm1-fixture: audit' && messages.at(-1).role === 'user') {
+      yield* toolResponse([{ id: 'm4-audit-' + randomUUID(), name: 'qi_m4_approve', arguments: '{}' }]);
+      return;
+    }
+    if (m4 && instruction === 'm1-fixture: list unfinished items') {
+      if (messages.at(-1).role === 'user') {
+        yield* toolResponse([{ id: randomUUID(), name: 'qi_m4_checklist', arguments: '{}' }]);
+      } else {
+        const line = (await readFile(artifact, 'utf8')).trim().split('\n').at(-1);
+        yield* textResponse('stop', '下一步：' + line);
+      }
+      return;
+    }
     if (instruction === 'm1-fixture: hold') {
       await writeFile(join(root, 'held-model'), 'entered');
       await wait('finish-held', signal);
@@ -31,15 +81,20 @@ export function apply(ctx) {
     if (gate) {
       await writeFile(join(root, `${gate}-entered`), 'entered');
       await wait(`${gate}-release`, signal);
+      if (gate === 'm2-guidance') {
+        yield* textResponse('stop', '已按引导复查登录，刷新测试未执行。');
+        return;
+      }
     }
     const progress = /^m1-fixture: report (m2-[a-z]+)$/.exec(instruction ?? '')?.[1];
     if (progress) {
       if (!calls.has(progress)) {
         calls.add(progress);
         const count = progress === 'm2-high' ? 3 : 1;
+        const text = '登录仅在测试环境失败，初步怀疑配置差异。';
         yield { type: 'block-start', index: 0, blockType: 'text' };
-        yield { type: 'text-delta', index: 0, text: 'M2 fixture progress' };
-        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'M2 fixture progress' } };
+        yield { type: 'text-delta', index: 0, text };
+        yield { type: 'block-end', index: 0, block: { type: 'text', text } };
         for (const event of toolResponse(Array.from({ length: count }, (_, index) => ({
           id: `${progress}-${index}`, name: count === 3 ? 'qi_m2_failure' : 'qi_m1_noop', arguments: '{}',
         })))) yield 'index' in event ? { ...event, index: event.index + 1 } : event;
@@ -74,7 +129,7 @@ export function apply(ctx) {
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     execute: async () => { throw new Error('M2 fixture failure'); },
   });
-  ctx.on('tools/pre-execute', (exec, next) => exec.callId === 'qi-m1-approval'
+  ctx.on('tools/pre-execute', (exec, next) => (exec.callId === 'qi-m1-approval' || (m4 && exec.name === 'qi_m4_approve'))
     ? Promise.resolve({ kind: 'ask', reason: 'M1 private approval reason' }) : next(), { global: true, prepend: true });
   ctx.on('approval/request', async (request, next) => {
     if (request.callId !== 'qi-m1-approval') return next();
@@ -112,6 +167,7 @@ export function apply(ctx) {
       else {
         const work = join(root, 'workspace');
         await mkdir(work, { recursive: true });
+        if (m4) await writeFile(join(work, 'checklist.txt'), '[x] setup\n[ ] replay\n[ ] delivery\n');
         const { workspace: { workspaceId } } = await ctx.workspaceController.create({ path: work });
         const other = join(root, 'other-workspace');
         await mkdir(other, { recursive: true });
@@ -130,6 +186,23 @@ export function apply(ctx) {
         const temporary = `${ready}.tmp`;
         await writeFile(temporary, JSON.stringify(report));
         await rename(temporary, ready);
+      }
+      if (m4) {
+        await wait('m4-manual');
+        const target = await readFile(join(root, 'm4-manual'), 'utf8');
+        await api.rename({ sessionId: target, title: 'M4 Checklist B' });
+        const requestId = randomUUID();
+        await api.prompt({ requestId, sessionId: report.a, mode: 'queue',
+          content: [{ type: 'text', text: 'm1-fixture: manual A' }] }, signal());
+        await awaitEnd(report.a, requestId);
+        await writeFile(join(root, 'm4-manual-done'), 'completed');
+        await wait('m2-voice-entered');
+        const concurrent = randomUUID();
+        await api.prompt({ requestId: concurrent, sessionId: report.a, mode: 'queue',
+          content: [{ type: 'text', text: 'm1-fixture: concurrent manual A' }] }, signal());
+        await awaitEnd(report.a, concurrent);
+        await writeFile(join(root, 'm4-concurrent-done'), 'completed');
+        return;
       }
       const command = join(root, 'recovery-prompt.json');
       const done = join(root, 'recovery-prompt-done');

@@ -2,12 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ApiError, terminal } from './protocol.mjs';
 import { acknowledgeGuidance, cancelView, guidanceEntries, waitingGuidance } from './task-control.mjs';
-import { evaluateProgress, flushProgress } from './progress.mjs';
+import { discardProgressText, evaluateProgress, flushProgress, progressSource } from './progress.mjs';
+import { publicText } from './flash.mjs';
+import { finalExcerpt } from './result-excerpt.mjs';
 
 const closedTurn = (event) => event.type === 'turn/start' || event.type === 'turn/end';
+const invalidatesReply = new Set(['turn/start', 'step/start', 'user/message', 'assistant/message', 'tool/call',
+  'tool/result', 'tool/ptc-dispatch', 'approval/asked', 'approval/decided']);
+const contextSources = new Set(['agent-instructions', 'runtime-context', 'skill-catalog', 'time-context']);
 const timestamp = () => new Date().toISOString();
 const terminalEffects = {
-  completed: ['completed', 'DSH 已完成任务，请在电脑查看结果。'],
+  completed: ['completed', '这轮工作已结束，暂时没有可确认的结果说明。'],
   aborted: ['cancelled', 'DSH 已停止该任务。'],
   blocked: ['failed', 'DSH 拒绝了任务轮次的执行。'],
   error: ['failed', 'DSH 执行任务时出错，请在电脑查看详情。'],
@@ -45,7 +50,7 @@ export async function observeQuestion(request, next, observe) {
   finally { try { release?.(); } catch { /* keep the answer path independent */ } }
 }
 
-export function createFollowers({ store, controller, emit, accept, isGuiding, experience, retryMs = 500 }) {
+export function createFollowers({ store, controller, emit, accept, isGuiding, experience, summarize, retryMs = 500 }) {
   const slots = new Map();
   let disposed = false;
 
@@ -56,13 +61,14 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
     return task?.session_id === sessionId && task.status !== 'rejected' && !terminal.has(task.status) ? task : undefined;
   }
 
-  function finishTask(task) {
+  function finishTask(task, reply) {
     if (waitingGuidance(task) || guidanceEntries(task).some(({ phase }) => phase === 'running')) return false;
     if (!task.last_outcome) return false;
     const { kind, seq } = task.last_outcome;
     const effect = Object.hasOwn(terminalEffects, kind) ? terminalEffects[kind] : undefined;
     if (effect) {
-      const [next, summary] = effect;
+      const [next, fallback] = effect;
+      const summary = next === 'completed' && reply ? reply : fallback;
       status(task, next, `task.${next}`, summary, seq);
     } else status(task, 'unknown', 'session.state_changed', '暂时无法确认 DSH 任务的结束状态。', seq);
     return true;
@@ -73,7 +79,7 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
     task.status = next;
     task.updated_at = timestamp();
     if (next === 'running') task.started_at ??= task.updated_at;
-    if (next === 'completed') task.result_summary = summary;
+    if (next === 'completed' || next === 'cancelled') task.result_summary = summary;
     if (next === 'failed') task.error_summary = summary;
     store.saveTask(task);
     if (event) emit(event, task.session_id, task, summary, seq);
@@ -154,10 +160,52 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
     finishTask(task);
   }
 
+  function observeReply(slot, turn, { seq, data }) {
+    const content = data.message?.content;
+    if (!turn?.taskId || data.interrupted || !Array.isArray(content) ||
+        !content.some(part => part?.type === 'text' && typeof part.text === 'string' && part.text.trim())) return;
+    turn.answered = true; // Existing experience evidence, independent of excerpt eligibility.
+    if (!turn.exclusive || turn.uncertainSource || data.turn !== turn.number || data.step !== turn.step ||
+        !Number.isSafeInteger(turn.step) || Object.keys(turn.tools).length || Object.keys(turn.approvals).length) return;
+    const binding = store.binding();
+    if (binding.session_id !== slot.id) return;
+    const prose = summarize && publicText(content);
+    const summary = (prose && finalExcerpt([{ type: 'text', text: prose }])) || finalExcerpt(content);
+    if (prose || summary) slot.reply = { summary, prose, seq, step: turn.step, taskId: turn.taskId, version: binding.binding_version };
+  }
+
+  function ownsReply(slot, turn, task, seq, reply) {
+    const binding = store.binding();
+    return reply && turn.exclusive && !turn.uncertainSource && reply.taskId === task.task_id &&
+      task.turn_start === turn.seq && task.user_seq < reply.seq && reply.seq < seq && reply.step === turn.step &&
+      binding.session_id === slot.id && binding.binding_version === reply.version &&
+      reply.version === task.binding_version_at_submit;
+  }
+
+  // Only the live, normally completed turn may wait for a bounded rewrite.
+  // Never run the model inside persist(), during history replay or on a pending question.
+  async function prepareCompletion(slot, { data, seq }, signal) {
+    const { turn } = slot.state;
+    const reply = slot.reply;
+    if (!reply?.prose || data.reason?.kind !== 'completed' || !turn?.taskId || data.turn !== turn.number ||
+        waits(slot).size || turn.progress?.failures) return;
+    const current = () => {
+      const task = store.task(turn.taskId);
+      return slot.state.turn === turn && slot.reply === reply && task?.status === 'running' &&
+        !waitingGuidance(task) && ownsReply(slot, turn, task, seq, reply);
+    };
+    if (!current()) return;
+    const text = await summarize(reply.prose, signal);
+    if (text && !signal.aborted && current()) reply.summary = text;
+  }
+
   function applyEvent(slot, event) {
     const { seq, type, data } = event;
     const { id, state } = slot;
     const turn = state.turn;
+    // A candidate lives only in this follower, never in its SQLite checkpoint.
+    // Any later work, input or replacement message disqualifies it as a final answer.
+    if (invalidatesReply.has(type)) slot.reply = undefined;
     switch (type) {
       case 'turn/start':
         state.turn = { number: data.turn, seq, exclusive: true, tools: {}, approvals: {}, claimed: [], guides: [] };
@@ -192,11 +240,13 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
           const guide = task?.guidance?.[source.rpcId];
           if (!task || (turn.taskId && task.task_id !== turn.taskId)) {
             turn.exclusive = false;
+            delete turn.progress;
             if (guide) { acknowledgeGuidance(store, task, guide); misplaced(task, guide, seq); }
             break;
           }
           task = accept(task, seq);
           if (guide) {
+            delete turn.progress;
             if (!turn.exclusive && !turn.original) {
               acknowledgeGuidance(store, task, guide);
               misplaced(task, guide, seq);
@@ -220,12 +270,14 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
           if (!task.started_at) status(task, 'running', 'task.started', 'DSH 已开始执行任务。', seq);
           else status(task, 'running');
           if (guide) acknowledgeGuidance(store, task, guide);
+        } else if (!contextSources.has(source?.kind)) {
+          turn.uncertainSource = true;
+          discardProgressText(turn.progress);
         }
         break;
       }
       case 'assistant/message':
-        if (turn?.taskId && !data.interrupted && data.message?.content?.some?.(
-          (part) => part.type === 'text' && typeof part.text === 'string' && part.text.trim())) turn.answered = true;
+        observeReply(slot, turn, event);
         break;
       case 'step/start':
       case 'step/end':
@@ -249,6 +301,8 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
         state.reported = state.reported.filter((id) => id !== `approval:${data.id}`);
         break;
       case 'turn/end': {
+        const reply = slot.reply;
+        slot.reply = undefined;
         if (turn?.number !== data.turn) break;
         const task = turn.taskId ? store.task(turn.taskId) : undefined;
         if (task && !terminal.has(task.status)) {
@@ -265,7 +319,8 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
             }
           }
           store.saveTask(task);
-          if (!finishTask(task)) status(task, 'queued', 'task.queued', '任务还有引导等待处理。', seq);
+          const usable = ownsReply(slot, turn, task, seq, reply);
+          if (!finishTask(task, usable ? reply.summary : undefined)) status(task, 'queued', 'task.queued', '任务还有引导等待处理。', seq);
         }
         for (const id of new Set(turn.claimed)) {
           if (id !== turn.taskId) status(store.task(id), 'unknown', 'session.state_changed', '暂时无法确认排队任务的执行状态。', seq);
@@ -276,8 +331,11 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
       }
     }
     if (turn?.exclusive && turn.taskId && state.turn === turn &&
-        store.binding().session_id === id && ['tool/call', 'tool/result', 'assistant/message'].includes(type)) {
-      evaluateProgress(turn, event);
+        ['step/start', 'tool/call', 'tool/result', 'assistant/message'].includes(type)) {
+      const binding = store.binding();
+      if (binding.session_id !== id) delete turn.progress;
+      else if (!turn.uncertainSource || type !== 'assistant/message') evaluateProgress(turn, event, binding.binding_version,
+        summarize && type === 'assistant/message' && !data.interrupted ? publicText(data.message?.content, true) : undefined);
     }
     state.cursor = seq;
     state.anchor = { type, time: event.time };
@@ -362,16 +420,53 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
     state.reported = state.reported.filter((id) => !id.startsWith('request:') || pending.has(id));
   }
 
-  function publishProgress(slot) {
+  function publishProgress(slot, readyReport, rewritten) {
     const { turn, cursor } = slot.state;
-    if (!turn?.exclusive || !turn.taskId || store.binding().session_id !== slot.id) return;
+    if (!turn?.exclusive || !turn.taskId || !turn.progress || slot.finishing) return;
+    const binding = store.binding();
+    if (binding.session_id !== slot.id || turn.progress.bindingVersion !== binding.binding_version) {
+      delete turn.progress;
+      return;
+    }
     const task = store.task(turn.taskId);
-    if (!task || task.status !== 'running') return;
-    const report = flushProgress(turn, task.last_progress_at);
+    if (!task || task.status !== 'running' || task.turn_start !== turn.seq || task.session_id !== slot.id) return;
+    if (waitingGuidance(task)) {
+      delete turn.progress;
+      return;
+    }
+    if (slot.reply || (readyReport && turn.progress.pending !== readyReport)) return;
+    const report = flushProgress(turn, task.last_progress_at, Date.now(), pending => {
+      const prose = progressSource(pending);
+      if (readyReport || !summarize || !prose || turn.progress.failures || turn.uncertainSource ||
+          task.binding_version_at_submit !== binding.binding_version ||
+          (pending.importance !== 'high' && store.reporting().mode !== 'detailed')) return false;
+      if (slot.rewriting === pending) return true;
+      slot.rewriting = pending;
+      const { signal } = slot.connection;
+      const step = turn.step;
+      queueMicrotask(async () => {
+        try {
+          if (signal.aborted || slot.state.turn !== turn || turn.progress?.pending !== pending) return;
+          const text = await summarize(prose, signal);
+          if (signal.aborted || slot.state.turn !== turn || turn.progress?.pending !== pending ||
+              !progressSource(pending)) return;
+          persist(slot, () => {
+            if (step !== turn.step) discardProgressText(turn.progress);
+            else publishProgress(slot, pending, text);
+          });
+        } catch { slot.connection?.abort(); }
+        finally { if (slot.rewriting === pending) slot.rewriting = undefined; }
+      });
+      return true;
+    });
     if (!report) return;
+    const speech = report === readyReport && rewritten
+      ? rewritten + (report.importance === 'high' ? 'DSH 已从检查转入修改。' : '') : undefined;
+    const summary = speech && [...speech].length <= 2000 ? speech : report.summary;
+    if (!summary) return;
     task.last_progress_at = Date.now();
     store.saveTask(task);
-    emit('task.progress', slot.id, task, report.summary, cursor, report.importance);
+    emit('task.progress', slot.id, task, summary, cursor, report.importance);
   }
 
   function persist(slot, action) {
@@ -381,6 +476,7 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
         store.saveFollower(slot.id, slot.state);
       });
     } catch (error) {
+      slot.reply = undefined;
       slot.state = store.follower(slot.id) ?? { turn: null, queue: null, questions: null, reported: [] };
       throw error;
     }
@@ -502,6 +598,12 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
           const refreshNeeded = ['turn/end', 'agent/inbox/spliced', 'tool/ptc-dispatch'].includes(type) ||
             (type === 'tool/result' && slot.state.turn?.tools[`call:${data.message?.toolCallId}`]?.ask) ||
             (type === 'user/message' && data.source?.kind === 'user-question-reply');
+          if (summarize && type === 'turn/end') {
+            slot.finishing = true;
+            try { await prepareCompletion(slot, message.event, signal); }
+            finally { slot.finishing = false; }
+            if (signal.aborted) break;
+          }
           persist(slot, () => applyEvent(slot, message.event));
           applyRefresh(slot);
           if (refreshNeeded) refresh(slot, api);

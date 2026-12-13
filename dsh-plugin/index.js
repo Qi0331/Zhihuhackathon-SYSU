@@ -9,7 +9,9 @@ import {
 import { ApiError, requireInput } from './lib/protocol.mjs';
 import { openStore } from './lib/store.mjs';
 import { createService } from './lib/service.mjs';
+import { interactionLab } from './lib/interaction-lab.mjs';
 import { observeQuestion } from './lib/followers.mjs';
+import { flashSummary } from './lib/flash.mjs';
 import { createKnowledgeMemoryClient, createKnowledgeMemoryTools } from './lib/knowledge-memory.mjs';
 
 export const name = metadata.name;
@@ -18,13 +20,15 @@ export const inject = ['webServer'];
 const forwarded = ['forwarded', 'x-forwarded-for', 'x-real-ip'];
 const digest = (value) => createHash('sha256').update(value).digest();
 const bodyRoutes = new Set(['PUT /binding', 'POST /binding/unbind', 'POST /sessions', 'POST /tasks',
-  'POST /tasks/:id/guidance', 'POST /tasks/:id/cancel', 'PUT /reporting-mode']);
+  'POST /tasks/:id/guidance', 'POST /tasks/:id/cancel', 'PUT /reporting-mode', 'POST /interactions/:id/response']);
 
 function requestRoute(raw) {
   requireInput(typeof raw === 'string' && (raw === basePath || raw.startsWith(`${basePath}/`)));
   const url = new URL(raw, 'http://127.0.0.1');
   requireInput(url.pathname.startsWith(`${basePath}/`));
   const relative = url.pathname.slice(basePath.length);
+  const interaction = /^\/interactions\/([a-f0-9-]{36})\/response$/.exec(relative);
+  if (interaction) return { path: '/interactions/:id/response', interactionId: interaction[1] };
   const match = /^\/(sessions|tasks)\/([^/]+)(\/(?:handover-summary|guidance|cancel))?$/.exec(relative);
   if (!match) return { path: relative, query: url.searchParams };
   let id;
@@ -64,10 +68,17 @@ export function apply(ctx) {
     const warn = (message) => ctx.logger?.warn(message);
     const client = createKnowledgeMemoryClient(process.env.QI_DSH_KNOWLEDGE_MEMORY, { controlToken: token, warn });
     knowledgeTools = createKnowledgeMemoryTools({ client, binding: store.binding, agents: () => ctx.get('agents'), warn });
+    const summarize = process.env.QI_DSH_FLASH_SUMMARY === '1'
+      ? flashSummary(request => ctx.get('llm').stream(request), {
+        observe: ({ decision, ms }) => {
+          if (process.env.QI_DSH_FLASH_DIAGNOSTICS === '1') console.info('Qi Flash ' + decision + ' ' + ms + 'ms');
+        },
+      }) : undefined;
     service = createService({ store, controller: () => ctx.get('sessionController'),
+      lab: interactionLab(ctx, store),
       workspaceController: () => ctx.get('workspaceController'), allowCwd: process.env.QI_DSH_ALLOW_CWD === '1',
       onBindingChange: knowledgeTools?.reconcile,
-      followerOptions: { experience: knowledgeTools } });
+      followerOptions: { experience: knowledgeTools, summarize } });
   } catch {
     knowledgeTools?.close();
     knowledgeTools = undefined;

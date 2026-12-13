@@ -76,7 +76,14 @@ class Frame:
 
 class Bridge:
     def __init__(self, send_device: Send, send_moss: Send, *, credits: int = 8,
-                 max_pending_frames: int = 500, echo_control=None, memory=None, reminders=None, knowledge=None):
+                 max_pending_frames: int = 500, echo_control=None, memory=None, reminders=None,
+                 knowledge=None, dsh=None, voice_id=None):
+        self.dsh = dsh
+        self.output = None
+        self.voice_id = voice_id
+        self.dsh_seen = set()
+        self.submitted_turn = None
+        self.dsh_calls = {}
         self.dialogue = MemoryDialogue()
         self.final_text = ""
         self.memory = memory
@@ -92,8 +99,6 @@ class Bridge:
         self.reminder_callback = None
         self._reminder_waiting = None
         self._reminder_epochs = {}
-        self.pending_reminder_results = {}
-        self.pending_knowledge_results = {}
         self._send_device = send_device
         self._send_moss = send_moss
         self._device_lock = asyncio.Lock()
@@ -114,7 +119,7 @@ class Bridge:
         self.scene_icon = None
         self.speech_turn = 0
         self.face_calls = OrderedDict()
-        self.pending_face_results = {}
+        self.pending_results = {}
 
     def set_reminder_callback(self, callback):
         self.reminder_callback = callback
@@ -134,7 +139,7 @@ class Bridge:
             return NotifierResult(False, "offline")
         if self.user_speaking:
             return NotifierResult(False, "busy")
-        if self.inflight or self._reminder_waiting:
+        if self.inflight or self._reminder_waiting or (self.output and not self.output.idle()):
             return NotifierResult(False, "busy")
         self._reminder_waiting = event_id
         try:
@@ -182,7 +187,7 @@ class Bridge:
             logging.getLogger(__name__).warning('Personal document search failed')
             result = {'error': '本机资料检索暂不可用'}
         if self.listening and self.speech_turn == turn:
-            self.pending_knowledge_results[call_id] = turn
+            self.pending_results[call_id] = turn
             await self.moss_json({'action': 'conversation.item.create', 'item': {
                 'type': 'function_call_output', 'call_id': call_id,
                 'output': json.dumps(result, ensure_ascii=False)}})
@@ -196,7 +201,7 @@ class Bridge:
             args = {}
         result = self.reminders.handle(args, now=local_now())
         if self.listening and self.speech_turn == turn:
-            self.pending_reminder_results[call_id] = turn
+            self.pending_results[call_id] = turn
             await self.moss_json({"action": "conversation.item.create", "item": {
                 "type": "function_call_output", "call_id": call_id,
                 "output": json.dumps(result, ensure_ascii=False)}})
@@ -227,6 +232,9 @@ class Bridge:
         if self.transcribed.is_set():
             return
         self.final_text = text.strip()[:513]
+        if not self.memory:
+            self.transcribed.set()
+            return
         request = self.dialogue.interpret(text, self.speech_turn)
         if not request and getattr(self.memory, "governed", False) and self.final_text and not OPT_OUT.search(text):
             request = ("observe", self.final_text)
@@ -268,7 +276,7 @@ class Bridge:
             logging.getLogger(__name__).warning("Memory operation failed (%s)", type(exc).__name__)
             result = {"status": "记忆操作失败，请检查本机网关"}
         if self.listening and self.speech_turn == turn:
-            self.pending_face_results[call_id] = turn
+            self.pending_results[call_id] = turn
             await self.moss_json({"action": "conversation.item.create", "item": {
                 "type": "function_call_output", "call_id": call_id,
                 "output": json.dumps(result, ensure_ascii=False)}})
@@ -298,7 +306,7 @@ class Bridge:
         self.face_calls[call_id] = True
         if len(self.face_calls) > 256:
             oldest, _ = self.face_calls.popitem(last=False)
-            self.pending_face_results.pop(oldest, None)
+            self.pending_results.pop(oldest, None)
         try:
             args = json.loads(data.get('arguments'))
         except (TypeError, ValueError):
@@ -309,18 +317,87 @@ class Bridge:
         if applied:
             self.scene_icon = icon
             await self.show_icon(icon)
-        self.pending_face_results[call_id] = self.speech_turn
+        self.pending_results[call_id] = self.speech_turn
         await self.moss_json({'action': 'conversation.item.create', 'item': {
             'type': 'function_call_output', 'call_id': call_id,
             'output': json.dumps({'applied': applied})}})
+
+    def invalidate_calls(self):
+        self.pending_results.clear()
+        for task in self.dsh_calls.values():
+            task.cancel()
+
+    def start_dsh(self, data):
+        from dsh_client import DshError
+        from dsh_tools import TOOLS
+        call_id, name = data.get('call_id'), data.get('name')
+        if (not self.listening or not self.voice_id or not isinstance(name, str) or name not in TOOLS
+                or not isinstance(call_id, str) or not 0 < len(call_id) <= 256 or call_id in self.dsh_seen
+                or len(self.dsh_seen) >= 4096):
+            return
+        self.dsh_seen.add(call_id)
+        turn, ready = self.speech_turn, self.transcribed
+
+        def current():
+            return self.listening and turn == self.speech_turn and call_id in self.dsh_calls
+
+        async def run():
+            continue_reply = True
+            try:
+                raw = data.get('arguments', {})
+                args = json.loads(raw) if isinstance(raw, str) else raw
+                if len(self.dsh_calls) > 8:
+                    result = {'ok': False, 'code': 'TOOL_BUSY'}
+                elif self.submitted_turn == turn and name in ('qi_get_task', 'qi_list_tasks'):
+                    result = {'skipped': True, 'reason': '任务已受理，等待主动汇报。'}
+                    continue_reply = False
+                else:
+                    if not TOOLS[name]['read_only']:
+                        await asyncio.wait_for(ready.wait(), 3)
+                        if not turn or not self.final_text or self.user_speaking or not current():
+                            raise TimeoutError()
+                    control = self.output.control if self.output else None
+                    if control and name == 'qi_cancel_task':
+                        result = await control.cancel_prompt(args, call_id, current)
+                    else:
+                        result = await self.dsh.invoke(self.voice_id, call_id, name, args, current)
+                        if (name == 'qi_submit_task' and current() and result.get('ok') is True
+                                and result.get('data', {}).get('status') == 'accepted'):
+                            self.submitted_turn = turn
+            except DshError as exc:
+                result = {'ok': False, 'code': exc.code}
+            except TimeoutError:
+                result = {'ok': False, 'code': 'USER_INPUT_REQUIRED'}
+            except (ValueError, RecursionError):
+                result = {'ok': False, 'code': 'INVALID_ARGUMENT'}
+            if current():
+                output = json.dumps(result, ensure_ascii=False)
+                if len(output) > 32768:
+                    output = json.dumps({'ok': False, 'code': 'RESULT_TOO_LARGE'})
+                async with self._moss_lock:
+                    if current():
+                        if continue_reply:
+                            self.pending_results[call_id] = turn
+                        await self._send_moss(json.dumps({'action': 'conversation.item.create', 'item': {
+                            'type': 'function_call_output', 'call_id': call_id, 'output': output}}))
+
+        def done(task):
+            self.dsh_calls.pop(call_id, None)
+            if not task.cancelled() and task.exception():
+                logging.getLogger(__name__).warning('DSH tool delivery failed')
+
+        task = asyncio.create_task(run())
+        self.dsh_calls[call_id] = task
+        task.add_done_callback(done)
 
     async def device_json(self, value: dict) -> None:
         async with self._device_lock:
             await self._send_device(json.dumps(value, ensure_ascii=False))
 
-    async def moss_json(self, value: dict) -> None:
+    async def moss_json(self, value: dict, *, current=None) -> None:
         async with self._moss_lock:
-            await self._send_moss(json.dumps(value, ensure_ascii=False))
+            if current is None or current():
+                await self._send_moss(json.dumps(value, ensure_ascii=False))
 
     @staticmethod
     def _identity(data: dict) -> tuple[str, str]:
@@ -336,9 +413,11 @@ class Bridge:
         key = self._identity(data)
         if key in self.replies:
             return self.replies[key]
-        for previous in list(self.replies.values()):
-            if not previous.completed and not previous.stop_requested:
-                await self._stop(previous)
+        blocked = self.output and key in self.output.blocked
+        if not blocked:
+            for previous in list(self.replies.values()):
+                if not previous.completed and not previous.stop_requested:
+                    await self._stop(previous)
         # Bound retained tombstones while retaining recent stopped identities so
         # late audio contexts cannot resurrect an interrupted reply.
         while len(self.replies) >= 256:
@@ -347,12 +426,15 @@ class Bridge:
                 raise ProtocolError('Too many unfinished replies')
             self.replies.pop(old_key)
             self._epochs.pop(old.epoch, None)
-        if self.echo_control:
+        if self.echo_control and not blocked:
             self.echo_control.reset()
         self._epoch += 1
         reply = Reply(*key, self._epoch)
         self.replies[key] = reply
         self._epochs[reply.epoch] = reply
+        if blocked:
+            reply.stop_requested = reply.stopped = True
+            return reply
         if self._reminder_waiting:
             self._reminder_epochs[reply.epoch] = self._reminder_waiting
             self._reminder_waiting = None
@@ -373,6 +455,8 @@ class Bridge:
                 raise ProtocolError('Audio received for an unknown reply')
             if reply.stop_requested or reply.completed:
                 return
+            if self.output and message:
+                self.output.audio((run_id, turn_id))
             if len(message) % 2:
                 raise ProtocolError('PCM16 must contain whole samples')
             if any(chunk.chunk_id == chunk_id for chunk in reply.chunks):
@@ -395,31 +479,52 @@ class Bridge:
         data = event.get('data') or {}
         if not isinstance(data, dict):
             raise ProtocolError('MOSS event data must be an object')
-        if action == 'response.function_call_arguments.done':
+        if self.output and action == 'response.created':
+            self.output.created(data)
+        elif action == 'response.function_call_arguments.done':
             if self.reminders and data.get('name') == REMINDER_TOOL['name']:
                 self.start_reminder_call(data)
             elif self.knowledge and data.get('name') == KNOWLEDGE_TOOL['name']:
                 self.start_knowledge_call(data)
             elif self.memory and data.get('name') == MEMORY_TOOL['name']:
                 self.start_memory_call(data)
+            elif self.dsh and data.get('name') != FACE_TOOL['name']:
+                self.start_dsh(data)
             else:
                 await self.choose_face(data)
+        elif self.dsh and action == 'response.done':
+            response = data.get('response')
+            if isinstance(response, dict) and isinstance(response.get('output'), list):
+                for item in response['output']:
+                    if isinstance(item, dict) and item.get('type') == 'function_call':
+                        self.start_dsh(item)
+        elif self.dsh and action == 'response.function_call.cancel_requested':
+            call_id = data.get('call_id')
+            if isinstance(call_id, str) and 0 < len(call_id) <= 256:
+                if len(self.dsh_seen) < 4096:
+                    self.dsh_seen.add(call_id)
+                self.pending_results.pop(call_id, None)
+                if self.output and self.output.control:
+                    await self.output.cancel_call(call_id)
+                if call_id in self.dsh_calls:
+                    self.dsh_calls[call_id].cancel()
         elif action == 'conversation.item.created':
             item = data.get('item')
             if isinstance(item, dict) and item.get('type') == 'function_call_output':
                 call_id = item.get('call_id')
-                if isinstance(call_id, str):
-                    face = self.pending_face_results.pop(call_id, None)
-                    reminder = self.pending_reminder_results.pop(call_id, None)
-                    knowledge = self.pending_knowledge_results.pop(call_id, None)
-                    if (face == self.speech_turn) or (reminder == self.speech_turn) or (knowledge == self.speech_turn):
-                        if not self.user_speaking:
-                            await self.moss_json({'action': 'response.create', 'response': {'call_ids': [call_id]}})
+                if isinstance(call_id, str) and self.pending_results.pop(call_id, None) == self.speech_turn:
+                    if not self.user_speaking:
+                        await self.moss_json({'action': 'response.create', 'response': {'call_ids': [call_id]}})
         elif action == 'input.speech.started' and self.listening:
+            self.invalidate_calls()
             self.speech_turn += 1
             self.transcribed = asyncio.Event()
             self.memory_result = None
             self.user_speaking = True
+            if self.output:
+                await self.output.interrupt()
+            if self.output and self.output.control:
+                self.output.control.input(action, data)
             self.waiting_for_reply = False
             self.scene_icon = None
             await self.show_icon('microphone')
@@ -452,10 +557,12 @@ class Bridge:
             reply = self._reply(data)
             if reply and data.get('status') != 'completed':
                 await self._stop(reply)
-        elif action in ('input.transcript.updated', 'input.transcript.done'):
+        elif action in ('input.transcript.updated', 'input.transcript.done', 'input.transcript.revised'):
+            if self.output and self.output.control and self.listening:
+                self.output.control.input(action, data)
             text = data.get('text')
             if isinstance(text, str):
-                if self.memory and action == 'input.transcript.done' and self.listening:
+                if (self.memory or self.dsh) and action == 'input.transcript.done' and self.listening:
                     self.on_final_transcript(text)
                 await self.device_json({'type': 'stt', 'text': text[-480:]})
         elif action in ('output.transcript.updated', 'output.transcript.done'):
@@ -471,6 +578,8 @@ class Bridge:
         if reply.stop_requested or reply.completed:
             return
         reply.stop_requested = True
+        if self.output:
+            self.output.finish(reply, False)
         if self.echo_control:
             self.echo_control.reset()
         self.pending = deque(f for f in self.pending if f.reply is not reply)
@@ -486,6 +595,8 @@ class Bridge:
         if (reply.done and not reply.stop_requested and not reply.completed and
                 all(c.acknowledged for c in reply.chunks)):
             reply.completed = True
+            if self.output:
+                self.output.finish(reply, True)
             await self.moss_json({'action': 'playback.completed', 'run_id': reply.run_id, 'turn_id': reply.turn_id})
             await self.device_json({'type': 'audio.end', 'epoch': reply.epoch})
             event = self._reminder_epochs.pop(reply.epoch, None)
@@ -532,7 +643,14 @@ class Bridge:
                 raise ProtocolError('listen.enabled must be boolean')
             if enabled != self.listening:
                 self.listening = enabled
-                if self.memory and not enabled:
+                if (self.memory or self.dsh) and not enabled:
+                    self.invalidate_calls()
+                    self.user_speaking = False
+                    if self.output and self.output.control:
+                        self.output.control.reset()
+                        self.output.control.speaking = False
+                        if self.output.active and self.output.active.prompt:
+                            await self.output.interrupt()
                     self.dialogue.previous = None
                     self.speech_turn += 1
                     self.memory_result = None
@@ -581,7 +699,7 @@ class Bridge:
             self._changed.set()
 
 
-async def configure_moss(ws, instructions: str, memory=False, reminders=False, knowledge=False) -> str:
+async def configure_moss(ws, instructions: str, memory=False, reminders=False, knowledge=False, dsh=False) -> str:
     """Wait for each configuration acknowledgement before the device can upload."""
     async def exchange(message: dict, expected: str) -> dict:
         await ws.send(json.dumps(message, ensure_ascii=False))
@@ -600,6 +718,15 @@ async def configure_moss(ws, instructions: str, memory=False, reminders=False, k
         raise ProtocolError('MOSS disconnected during session setup')
 
     attached = await exchange({'action': 'attach_session', 'session_id': None}, 'session_attached')
+    tools = [FACE_TOOL, MEMORY_TOOL] if memory else [FACE_TOOL]
+    if reminders:
+        tools.append(REMINDER_TOOL)
+    if knowledge:
+        tools.append(KNOWLEDGE_TOOL)
+    if dsh:
+        from dsh_tools import DEFINITIONS, INSTRUCTIONS as workflow
+        instructions += workflow
+        tools.extend(DEFINITIONS)
     await exchange({'action': 'session.update', 'session': {'persona': {'name': '小七',
                     'prompt': '你叫小七，是一个友善、简洁的中文语音助手。'},
                     'instructions': instructions
@@ -611,10 +738,7 @@ async def configure_moss(ws, instructions: str, memory=False, reminders=False, k
                        '若 has_evidence 为 false，不要编造资料来源。' if knowledge else '')
                     + '\n遇到难题或日常逗乐，先调用一次 show_expression 再自然回答。'
                     '与个人资料无关的普通问答直接回答。表情仅供屏幕显示，勿念出标签、解释选图或重复调用。',
-                    'tools': [FACE_TOOL]
-                    + ([MEMORY_TOOL] if memory else [])
-                    + ([REMINDER_TOOL] if reminders else [])
-                    + ([KNOWLEDGE_TOOL] if knowledge else [])}}, 'session.updated')
+                    'tools': tools}}, 'session.updated')
     media = await exchange({'action': 'media.configure', 'input_audio': {'format': 'pcm16'},
                             'output_audio': {'format': 'pcm16', 'sample_rate': RATE},
                             'playback': 'client'}, 'media.configured')

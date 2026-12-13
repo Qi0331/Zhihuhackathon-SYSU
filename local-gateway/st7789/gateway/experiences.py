@@ -8,6 +8,8 @@ import sqlite3
 import unicodedata
 from uuid import uuid4
 
+from private_storage import private_file
+
 STATES = {"completed": "完成", "failed": "失败", "cancelled": "取消"}
 FIELDS = {"task_id", "status", "goal", "result", "user_contribution", "agent_contribution"}
 SOURCE = "用户确认的工作经历"
@@ -58,8 +60,7 @@ class ExperienceQueue:
             raise ValueError("Local memory required")
         self.memory = memory
         self.path = memory.store.with_name(memory.store.name + ".experiences.sqlite3")
-        if self.path.is_symlink():
-            raise ValueError("Unsafe queue")
+        private_file(self.path, required=False)
         os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))
         with closing(self.connect()) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS proposals (
@@ -73,6 +74,7 @@ class ExperienceQueue:
                     self.finish(db, identifier, "confirmed")
 
     def connect(self):
+        private_file(self.path)
         return sqlite3.connect(self.path, timeout=1)
 
     def submit(self, key, item):

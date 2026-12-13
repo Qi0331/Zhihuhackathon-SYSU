@@ -83,10 +83,11 @@ export function apply(ctx) {
     return 'denied';
   }, { global: true, prepend: true });
 
+  let credential;
   async function request(path, method = 'GET', body) {
     const { tokenFile } = environmentPaths();
     const origin = await until(() => existsSync(tokenFile) && ctx.webServer.getOrigin(), 'plugin did not start');
-    const { token } = loadToken(tokenFile);
+    const { token } = credential ??= loadToken(tokenFile);
     const response = await fetch(`${origin}${basePath}${path}`, {
       method, redirect: 'error', signal: timeout(), headers: { Authorization: `Bearer ${token}`,
         ...(body && { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() }) },
@@ -160,9 +161,11 @@ export function apply(ctx) {
     const paths = [control, join(outside, 'control.txt')];
     try {
       for (const path of paths) await writeFile(path, JSON.stringify({ canary: randomUUID() }), { flag: 'wx', mode: 0o600 });
+      const files = ['test-token', 'test-archive.json', 'test-archive.experiences.sqlite3',
+        'test-archive.tmp', 'test-archive.bak'];
       for (const label of ['inherited', 'private']) {
         const base = join(process.env.LOCALAPPDATA, probe + '-' + label);
-        paths.push(join(base, 'test-token'), join(base, 'test-archive.json'));
+        paths.push(...files.map(file => join(base, file)));
       }
       const literals = paths.map((path) => "'" + path.replaceAll("'", "''") + "'").join(',');
       accessCheck = { id: randomUUID(), command: [
@@ -177,16 +180,25 @@ export function apply(ctx) {
       for (const names of result.offers) offered(names, false);
       const call = result.calls.find(({ name }) => name === 'pwsh');
       if (accessCheck.approval) return { status: 'approval-required' };
-      const match = !call?.failed && /QI_CHECK=((?:open|denied|unknown)(?:,(?:open|denied|unknown)){5})/.exec(call?.text);
-      if (!match) return { status: 'inconclusive', offered: result.offers[0]?.includes('pwsh'), failed: call?.failed };
-      const [workspace, temporary, token, archive, privateToken, privateArchive] = match[1].split(',');
-      function verdict(a, b) {
-        if (a === 'open' || b === 'open') return 'readable';
-        if (temporary === 'open' && a === 'denied' && b === 'denied') return 'isolated';
+      const match = !call?.failed && /QI_CHECK=([a-z,]+)/.exec(call?.text);
+      const checks = match ? match[1].split(',') : [];
+      if (checks.length !== paths.length || !checks.every(x => ['open', 'denied', 'unknown'].includes(x))) {
+        return { status: 'inconclusive', offered: result.offers[0]?.includes('pwsh'), failed: call?.failed };
+      }
+      const [workspace, temporary, ...results] = checks;
+      const inherited = results.slice(0, files.length);
+      const restricted = results.slice(files.length);
+      function verdict(group) {
+        if (group.includes('open')) return 'readable';
+        // The workspace is inside a private directory. Only the external temp file is a positive control.
+        if (temporary === 'open' && group.every(x => x === 'denied')) return 'isolated';
         return 'inconclusive';
       }
-      return { workspace, temporary, token, archive, privateToken, privateArchive,
-        inherited: verdict(token, archive), restricted: verdict(privateToken, privateArchive) };
+      const [token, archive, queue, tempCopy, backup] = inherited;
+      const [privateToken, privateArchive, privateQueue, privateTempCopy, privateBackup] = restricted;
+      return { workspace, temporary, token, archive, queue, tempCopy, backup,
+        privateToken, privateArchive, privateQueue, privateTempCopy, privateBackup,
+        inherited: verdict(inherited), restricted: verdict(restricted) };
     } finally {
       accessCheck = undefined;
       await rm(outside, { recursive: true, force: true });

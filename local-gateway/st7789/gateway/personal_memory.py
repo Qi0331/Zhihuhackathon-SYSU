@@ -7,6 +7,7 @@ import re
 import threading
 
 from experiences import SOURCE
+from private_storage import private_archive, private_file
 
 
 def memory_root():
@@ -181,8 +182,7 @@ class PersonalMemory:
             from voice_fact_analysis import VoiceFactAnalysis
             self.analysis = VoiceFactAnalysis(controller)
         self.factory = lambda: ROAMMemorySystem(controller, model_name="keyword", retriever_factory=KeywordIndex)
-        self.store = Path(store)
-        self.store.parent.mkdir(parents=True, exist_ok=True)
+        self.store = private_archive(store)
         # Hold an OS lock for the gateway lifetime. Another process must not overwrite this archive.
         self.owner = self.store.with_suffix(".lock").open("a+b")
         try:
@@ -204,6 +204,11 @@ class PersonalMemory:
         with self.lock:
             return self._execute(request)
 
+    def _save(self, updated):
+        private_file(self.store, required=False)
+        updated.save(self.store)
+        private_file(self.store)
+
     def save_experience_locked(self, identifier, text):
         """Called only by local review, while holding the same lock as voice operations."""
         if self.owner.closed or self.analysis or not identifier.startswith("experience-"):
@@ -211,7 +216,7 @@ class PersonalMemory:
         updated = self.factory()
         updated.load(self.store)
         updated.add_note(text, id=identifier, analyze_metadata=False)
-        updated.save(self.store)
+        self._save(updated)
         self.system = updated
 
     def search_local(self, query):
@@ -255,7 +260,7 @@ class PersonalMemory:
             updated.load(self.store)
             for content, metadata in new_facts.items():
                 updated.add_note(content, analyze_metadata=False, **metadata)
-            updated.save(self.store)
+            self._save(updated)
             self.system = updated
             return {"status": f"已保存 {len(new_facts)} 条" if self.analysis or len(new_facts) > 1 else "已保存"}
         if op == "recent":
@@ -301,6 +306,6 @@ class PersonalMemory:
                 updated.add_note(note.content, time=note.timestamp, id=note.id, analyze_metadata=False)
         if op == "correct" and all(n.content != rest[0] or n.id == target.id for n in notes):
             updated.add_note(rest[0], analyze_metadata=False)
-        updated.save(self.store)
+        self._save(updated)
         self.system = updated
         return {"status": {"save": "已保存", "correct": "已更正", "forget": "已删除"}[op]}

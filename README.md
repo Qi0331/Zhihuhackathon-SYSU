@@ -15,6 +15,8 @@
 
 ## 网关联调入口
 
+[Windows 私有目录配置与 MOSS 429 复测](docs/dsh-plugin/34-storage-and-moss-handshake.md)（合成数据及本地握手验证通过，真实云端待验）
+
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
 | 查看硬件同学交付的 ESP-IDF 工程 | [固件源码与板型配置](firmware/README.md) |
@@ -24,6 +26,13 @@
 | 启用 DeepSeek 整理长期记忆 | [模式选择、Key 配置与实测示例](local-gateway/st7789/README.md#选择记忆模式) |
 | 连接桌面网关与 DSH 插件，验证工具和事件汇报 | [桌面网关联调指南](local-gateway/EVENING_TEST.md) |
 | 核对分支、已验证项目和下一轮验收 | [开发交接](local-gateway/DEVELOPMENT_HANDOFF.md) |
+| 准备 DSH 与板端网关的软件集成、真实语音测试和上板交接 | [M4 任务与验收计划](docs/dsh-plugin/18-m4-software-integration-plan.md) |
+| 不接板复测 DSH 工作流工具 | [模拟设备与回退](local-gateway/st7789/README.md#dsh-工作流工具) · [M4-1 至 M4-3 宿主矩阵与结果](docs/dsh-plugin/19-m4-workflow-validation.md) |
+| 复测主动汇报、原生单选与操作确认 | [M4-4 至 M4-6 模拟语音与真实工作模型记录](docs/dsh-plugin/20-m4-voice-validation.md) |
+| 用模拟设备跑一轮真实语音写码任务 | [首次实测](docs/dsh-plugin/32-software-dialogue.md) · [Flash 摘要与 MOSS 提交回复](docs/dsh-plugin/33-flash-integration.md)（已移除网关固定回执，未上板） |
+| 从干净检出复现 S1，检查权限、回退和上板条件 | [M4-7 至 M4-9 故障回归、自检与上板交接](docs/dsh-plugin/21-m4-recovery-and-handoff.md) |
+| 了解小七如何把 DSH 的工作说明转成语音汇报 | [业务汇报设计](docs/dsh-plugin/22-native-progress-voice-design.md) · [实施与验收计划](docs/dsh-plugin/23-native-progress-voice-plan.md) · [阶段 1 原生说明观察](docs/dsh-plugin/24-native-progress-observation.md) · [阶段 2 终态摘录与查询验收](docs/dsh-plugin/25-terminal-result-validation.md) · [阶段 3 运行中进展与双模式验收](docs/dsh-plugin/26-running-progress-validation.md) · [阶段 4 真实语音对照与听辨](docs/dsh-plugin/27-voice-comparison.md)（听感有缺口，实体板待验） |
+| 查看 4B 语音摘要方案 | [DeepSeek Flash V2 提示词设计](docs/dsh-plugin/28-flash-voice-summary-design.md) · [实施与验收计划](docs/dsh-plugin/29-flash-voice-summary-plan.md) · [首轮实测](docs/dsh-plugin/30-flash-voice-summary-validation.md) · [自然口语六题复测](docs/dsh-plugin/31-natural-voice-retest.md)（已收集听感反馈，待复核开头节奏与话题过渡） |
 
 ## 产品设计中的核心体验
 

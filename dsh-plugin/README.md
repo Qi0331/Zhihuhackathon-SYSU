@@ -12,13 +12,13 @@ M2 bundle 在 DSH 宿主的 WebServer 提供工作区、会话创建与绑定、
 
 ```powershell
 $env:QI_Q11_ORIGIN = 'http://127.0.0.1:18765'
-$env:QI_Q11_TOKEN_FILE = Join-Path $env:LOCALAPPDATA 'XiaoQi\q11-token'
+$env:QI_Q11_TOKEN_FILE = Join-Path $env:LOCALAPPDATA 'XiaoQi\q11-private\q11-token'
 ```
 
-首次配置可运行下列命令，仅在文件不存在时创建。Windows 文件继承目录 ACL，Unix 文件仅允许所有者读写。**如果其他 DSH 会话的命令工具能读取该文件，须先隔离文件访问，再启用个人数据。** 已交付的片段可能进入会话模型和宿主历史，撤权无法抹除。
+首次配置在仓库根目录使用 Python 3.13 运行以下命令，核对目录后仅在文件不存在时创建。Windows 文件继承目录 ACL，Unix 文件仅允许所有者读写。**如果其他 DSH 会话的命令工具能读取该文件，须先隔离文件访问，再启用个人数据。** 已交付的片段可能进入会话模型和宿主历史，撤权无法抹除。
 
 ```powershell
-python -c "import os,pathlib,secrets; p=pathlib.Path(os.environ['QI_Q11_TOKEN_FILE']); p.parent.mkdir(mode=0o700,parents=True,exist_ok=True); os.fdopen(os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w').write(secrets.token_urlsafe(32))"
+python -c "import os,sys,secrets; sys.path.insert(0,'local-gateway/st7789/gateway'); from private_storage import private_file; p=private_file(os.environ['QI_Q11_TOKEN_FILE'], required=False); os.fdopen(os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w').write(secrets.token_urlsafe(32))"
 ```
 
 1. 确认隔离后再启动网关。日常启动命令为 `.\local-gateway\st7789\start-gateway.ps1 -Memory local`。看到 `Q11 loopback listener ready` 表示监听已启动。记忆关闭时能力为不可用。网关本身仍按原流程配置 MOSS Key。
@@ -110,13 +110,33 @@ python -B dsh-plugin/test/run-q11.py --desktop-exe 'D:/dsh/DeepSeek Harness.exe'
 
 ### 未绑定会话文件权限复验
 
+验证新建私有目录和已有受限目录时，将下方命令的 `--check-permissions` 替换为 `--check-protected`。两者分别验证不同的目录创建方式，见[复验结果及旧目录处理](../docs/dsh-plugin/34-storage-and-moss-handshake.md)。插件在 Windows 上依赖系统 Windows PowerShell 检查数据目录、控制凭证与 Q11 令牌的 ACL。
+
 在 Windows 上使用 Python 3.13+ 和上面的 bundle。该命令会在临时目录和 `LocalAppData` 新建并清理仿真文件，用离线模型替身请求真实 DSH 的 `pwsh` 打开只读句柄。不会检查现有用户文件。若出现审批请求，测试拒绝并记录，不能据此判定文件已隔离。
 
 ```powershell
 python -B dsh-plugin/test/run-q11.py --desktop-exe 'D:/dsh/DeepSeek Harness.exe' --bundle dsh-plugin/.m0-work/qi-dsh-plugin-0.1.0.tgz --check-permissions
 ```
 
-查看 `m3-report.json` 的 `initial.permissions`。默认继承组 `inherited` 和受限组 `restricted` 任一可读或证据不足时返回非零。必须分别核对两组及阳性对照，脚本不会修改日常目录。
+查看 `m3-report.json` 的 `initial.permissions`。两组均检查仿真令牌、存档、审核队列、临时副本和备份。默认继承组 `inherited` 和受限组 `restricted` 任一可读或证据不足时返回非零。必须分别核对两组及阳性对照，脚本不会修改日常目录。
+
+### M4 工作流与语音测试
+
+在启动 DSH 宿主前设置 `$env:QI_DSH_FLASH_SUMMARY = '1'` 可启用[运行时 Flash 语音摘要](../docs/dsh-plugin/33-flash-integration.md)。需要已登录的 DSH，会把局部遮蔽后的本条公开正文发给模型并消耗额度。运行时不做关键词筛选或生成后的事实比对。请先用合成材料，避免私人会话。取消设置或设为 `0` 后重启 DSH 可恢复本地摘录。隔离的 `--dialogue` 默认启用，附加 `--scripted-moss` 可用模拟语音验证两个不同主题的任务。
+
+[阶段 1 原生说明观察与复跑](../docs/dsh-plugin/24-native-progress-observation.md)使用独立的 `--progress`，默认固定替身，另加 `--work-model` 才调用真实工作模型。两种运行均不连接 MOSS。离线双模式回放已纳入 `npm test`。
+
+[阶段 2 终态安全摘录与任务查询验收](../docs/dsh-plugin/25-terminal-result-validation.md)记录本机复跑和回退方法。当前 `--progress` 固定替身会逐条核对最终结果。正常结束且有可靠正文时可返回中文结果摘录，无法核对时只提示本轮结束。
+
+[阶段 3 运行中进展与双模式验收](../docs/dsh-plugin/26-running-progress-validation.md)记录同一步修改说明、普通进展去重和过期回放。`--progress` 另核对固定任务 C 的实际进展摘要，`--m2` 核对简要和详细模式的事件内容及通知筛选。仅用隔离合成数据。
+
+[阶段 4 语音对照与听辨](../docs/dsh-plugin/27-voice-comparison.md)记录真实 MOSS 和听者复述。先构建桌面网关，再使用 `test/compare-voice.mjs` 运行固定合成材料。默认离线，`--live` 会调用真实服务，可能计费。用 `test/voice-listening.mjs` 生成只在本地运行的随机听辨页。
+
+[4B 语音摘要设计](../docs/dsh-plugin/28-flash-voice-summary-design.md)和[实施与验收计划](../docs/dsh-plugin/29-flash-voice-summary-plan.md)规定首轮只试 V2。使用隔离的 `--flash --work-model`，[首轮实测](../docs/dsh-plugin/30-flash-voice-summary-validation.md)已记录 30 份候选和两路各 27 条真实直读，已收集听感反馈。现在默认按[自然口语复测](../docs/dsh-plugin/31-natural-voice-retest.md)只跑六条，措辞与语气分开评价。现有 `--rewrite` 使用工作 Agent，`--review` 采用人工修订稿，均不能代替 V2 验收。
+
+[M4 自检和上板交接](../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含干净检出、故障注入、权限复验、停用与回退步骤。
+
+[模拟设备复跑](../local-gateway/st7789/README.md#不接板复跑) 使用同一安装包验证桌面与 Python 网关。`--m4 --voice` 运行合成语音场景，另加 `--work-model` 时单独运行需账户额度的工作模型测试。[M4-4 至 M4-6 验证记录](../docs/dsh-plugin/20-m4-voice-validation.md) 区分了真实宿主、真实工作模型和模拟语音的证据。原生待决交互只在运行器的独立测试环境启用，常规安装继续使用 V1.0.2。
 
 ### 真实模型自主检索
 

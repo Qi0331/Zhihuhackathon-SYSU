@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
+import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -8,11 +9,23 @@ from experience_console import review_loop
 from experiences import ExperienceQueue
 from personal_memory import PersonalMemory, memory_root
 from q11 import serve_q11
-from server import run
+from server import main, run
 import test_q11
 
 ITEM = dict(task_id="task-demo", status="completed", goal="整理星桥项目验收清单",
             result="已给出答复", user_contribution=None, agent_contribution="整理清单")
+
+
+class ReviewArgumentsTests(unittest.TestCase):
+    def test_review_requires_explicit_local_store_and_exclusive_terminal(self):
+        review = ['--review-experiences', '--memory', 'local']
+        for args in (['--q11-only'], review, ['--review-experiences', '--memory', 'governed',
+                     '--memory-store', 'test.json'], [*review, '--memory-store', 'test.json', '--dsh']):
+            with (self.subTest(args=args), patch('sys.argv', ['server.py', *args]),
+                  patch('sys.stderr'), patch('server.run') as start, self.assertRaises(SystemExit) as error):
+                main()
+            self.assertEqual(error.exception.code, 2)
+            start.assert_not_called()
 
 
 class ExperienceTests(test_q11.Q11Fixture):

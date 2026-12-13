@@ -15,12 +15,14 @@ sys.path.insert(0, str(BOARD / "gateway"))
 
 from bridge import Bridge
 from experiences import ExperienceQueue
+from m4_check import check_q11
 from personal_memory import PersonalMemory
 from q11 import serve_q11
+from private_storage import private_archive, private_directory, private_file
 
 
 @contextmanager
-def permission_fixture():
+def permission_fixture(protected):
     # Only new canary directories. Neither the daily XiaoQi directory nor its ACL is touched.
     if sys.platform != "win32" or sys.version_info < (3, 13):
         raise SystemExit("Permission probe requires Windows and Python 3.13+")
@@ -29,13 +31,27 @@ def permission_fixture():
     with ExitStack() as stack:
         for label, mode in (("inherited", 0o777), ("private", 0o700)):
             path = base / (name + "-" + label)
-            path.mkdir(mode=mode)
+            if protected and label == "inherited":
+                # Exercise the production store creation path. The files inherit from this directory.
+                private_archive(path / "test-archive.json")
+            else:
+                path.mkdir(mode=mode)
             stack.callback(path.rmdir)
-            for file in ("test-token", "test-archive.json"):
+            if protected:
+                private_directory(path, create=False)
+            for file in ("test-token", "test-archive.json", "test-archive.experiences.sqlite3",
+                         "test-archive.tmp", "test-archive.bak"):
                 target = path / file
                 with target.open("x", encoding="ascii") as stream:
                     json.dump({"synthetic": secrets.token_hex(16)}, stream)
                 stack.callback(target.unlink)
+                if protected:
+                    private_file(target)
+            if protected:
+                with tempfile.NamedTemporaryFile(dir=path, delete=False) as replacement:
+                    replacement.write(b'{"synthetic":true}')
+                os.replace(replacement.name, path / "test-archive.json")
+                private_archive(path / "test-archive.json")
         yield name
 
 
@@ -74,6 +90,7 @@ async def run(directory, probe):
     with memory.owner:
         queue = ExperienceQueue(memory)
         async with serve_q11(memory, "", config, review=queue):
+            await check_q11(config)
             bridge = Bridge(discard, discard, memory=memory)
             bridge.listening = True
             await bridge.on_moss(json.dumps({"action": "input.transcript.done", "data": {"text": "我平时喜欢喝乌龙茶"}}))
@@ -114,5 +131,9 @@ async def requested(child, marker):
 if __name__ == "__main__":
     with ExitStack() as stack:
         tmp = stack.enter_context(tempfile.TemporaryDirectory())
-        probe = stack.enter_context(permission_fixture()) if "--check-permissions" in sys.argv else ""
+        protected = "--check-protected" in sys.argv
+        if protected and "--check-permissions" in sys.argv:
+            raise SystemExit("Choose either the default ACL comparison or the protected store probe")
+        check = protected or "--check-permissions" in sys.argv
+        probe = stack.enter_context(permission_fixture(protected)) if check else ""
         sys.exit(asyncio.run(run(Path(tmp), probe)))

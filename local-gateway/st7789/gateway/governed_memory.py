@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from personal_memory import KeywordIndex
+from private_storage import private_directory
 
 
 class GovernedVoiceMemory:
@@ -20,7 +21,7 @@ class GovernedVoiceMemory:
     def __init__(self, root: Path, storage_dir: Path, *, runtime=None):
         self.lock = threading.RLock()
         self.owner = contextlib.nullcontext()
-        self.storage_dir = Path(storage_dir)
+        self.storage_dir = private_directory(storage_dir)
         self.controller = None
         if runtime is None:
             sys.path.insert(0, str(Path(root).resolve()))

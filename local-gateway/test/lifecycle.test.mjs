@@ -28,6 +28,35 @@ async function start(s, options = {}) {
   await p; return socket;
 }
 async function end(s) { const p = s.manager.end(); s.sockets.at(-1)?.finish(); await p; }
+test('speech reports correlate creation with this attempt, including retries of the same event', async () => {
+  const s = setup({ reportMode: 'speech' });
+  const socket = await start(s);
+  const text = '47 项单测通过，集成测试未运行，未部署。';
+  const send = signal => s.manager.report(text, 'same', 'completed', s.manager.epoch, signal);
+  const stop = new AbortController();
+  const first = send(stop.signal);
+  const request = socket.sent.at(-1);
+  assert.equal(request.action, 'response.create');
+  assert.deepEqual(request.response, { speech: text, interrupt: false });
+  stop.abort();
+  await assert.rejects(first);
+  let accepted = false;
+  const retry = send(new AbortController().signal).then(() => { accepted = true; });
+  const id = socket.sent.at(-1).event_id;
+  assert.notEqual(id, request.event_id);
+  const context = { run_id: 'r', turn_id: 't' };
+  socket.message('response.created', { ...context, client_event_id: request.event_id });
+  socket.message('session.commentary.appended', { client_event_id: id });
+  await tick();
+  assert.equal(accepted, false);
+  socket.message('response.created', { ...context, client_event_id: id });
+  await retry;
+  assert.equal(accepted, true);
+  const invalid = send(new AbortController().signal);
+  socket.message('response.created', { client_event_id: socket.sent.at(-1).event_id });
+  await assert.rejects(invalid);
+  await end(s);
+});
 test('start and explicit end clear voice identity, reject concurrent start', async () => {
   const s = setup(); const a = await start(s);
   assert.equal(s.manager.state, 'active'); assert.equal(s.manager.sessionId, 's1');

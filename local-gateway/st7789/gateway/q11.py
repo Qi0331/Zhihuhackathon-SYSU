@@ -17,6 +17,7 @@ import threading
 from urllib.parse import urlsplit
 
 from experiences import Conflict, SOURCE, validate_candidate
+from private_storage import private_file
 
 BASE = "/api/qi/v1/personal"
 LOG = logging.getLogger("xiaoqi-moss")
@@ -40,6 +41,7 @@ def configuration(origin, file, reserved):
         raise ValueError("Invalid Q11 token file")
     if os.name != "nt" and path.stat().st_mode & 0o077:
         raise ValueError("Insecure Q11 token file")
+    private_file(path)
     token = path.read_text(encoding="ascii").strip()
     if not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token) or token in reserved:
         raise ValueError("Invalid or reused Q11 token")
@@ -182,7 +184,7 @@ async def serve_q11(memory, device_token, env=os.environ, *, review=None):
     except (OSError, ValueError):
         if review is not None:
             raise ValueError("Review requires an available Q11 listener") from None
-        LOG.warning("Q11 disabled: check loopback address, port and independent token file")
+        LOG.warning("Q11 disabled: check loopback address, port and the private directory and ACL of the independent token file")
         yield
         return
     with listener:

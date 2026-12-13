@@ -56,7 +56,7 @@ function acceptedView(task) {
 }
 
 export function createService({ store, controller, workspaceController = () => undefined, allowCwd = false,
-  onBindingChange, followerOptions, streamOptions }) {
+  onBindingChange, followerOptions, streamOptions, lab }) {
   const streams = eventStreams(store, streamOptions);
   let command = Promise.resolve();
   let searchProbe;
@@ -138,17 +138,26 @@ export function createService({ store, controller, workspaceController = () => u
     return searchProbe.result;
   }
 
+  function canTrack(host) {
+    return ['list', 'follow', 'page', 'projections'].every((name) => typeof host[name] === 'function');
+  }
+
+  function requireTracking(host, method) {
+    if (!canTrack(host) || (method && typeof host[method] !== 'function')) throw new ApiError('CAPABILITY_UNAVAILABLE');
+  }
+
   async function capabilities() {
     const host = api();
-    const canFollow = ['follow', 'page', 'projections'].every((name) => typeof host[name] === 'function');
+    const canFollow = canTrack(host);
     const canList = typeof host.list === 'function';
     return {
       api_version: '1.0',
-      sessions: { list: canList, search: canList && await searchAvailable(), bind: canList && canFollow,
-        create: canList && canFollow && typeof host.create === 'function', handover_summary: canList && canFollow,
+      ...(lab ? { interaction_lab: true } : {}),
+      sessions: { list: canList, search: canList && await searchAvailable(), bind: canFollow,
+        create: canFollow && typeof host.create === 'function', handover_summary: canFollow,
         workspaces: Boolean(await readWorkspaces().catch(() => undefined)) },
-      tasks: { submit: canList && canFollow && typeof host.prompt === 'function', status: canList,
-        guidance: canList && canFollow && typeof host.prompt === 'function', exact_cancel: false },
+      tasks: { submit: canFollow && typeof host.prompt === 'function', status: canList,
+        guidance: canFollow && typeof host.prompt === 'function', exact_cancel: false },
       events: { sse: true, replay: true, levels: canFollow },
       reporting_mode: true,
     };
@@ -229,6 +238,7 @@ export function createService({ store, controller, workspaceController = () => u
   async function changeBinding(sessionId, expected, key, entry) {
     const previous = checkBinding(expected);
     if (sessionId !== null) {
+      requireTracking(api());
       const target = await session(sessionId);
       // The ordinary-session address is the supported host path in M1.
       if (target.parentSessionId && target.origin === 'subagent') throw new ApiError('CAPABILITY_UNAVAILABLE');
@@ -248,13 +258,14 @@ export function createService({ store, controller, workspaceController = () => u
   function setBinding(sessionId, previous) {
     if (previous.session_id === sessionId) return;
     store.setBinding({ session_id: sessionId, binding_version: previous.binding_version + 1, updated_at: now() });
+    lab?.stop();
     if (previous.session_id !== null) emit('session.unbound', previous.session_id, null, '已解除原 DSH 会话绑定。');
     if (sessionId !== null) emit('session.bound', sessionId, null, '已绑定 DSH 会话。');
   }
 
   async function createSession(body, key, entry) {
     const host = api();
-    if (typeof host.create !== 'function') throw new ApiError('CAPABILITY_UNAVAILABLE');
+    requireTracking(host, 'create');
     const sessionId = entry.sessionId ?? randomUUID();
     const existing = entry.sessionId && (await list()).some((item) => item.sessionId === sessionId);
     const bind = body.bind_after_create ?? true;
@@ -300,6 +311,7 @@ export function createService({ store, controller, workspaceController = () => u
     const host = api();
     let task = entry.taskId ? store.task(entry.taskId) : undefined;
     if (task && task.status !== 'submitting') return acceptedView(task);
+    requireTracking(host, 'prompt');
     if (task) {
       // Recover the original session before comparing the current binding. An
       // accepted request still owes its replay even if the user has switched.
@@ -376,6 +388,7 @@ export function createService({ store, controller, workspaceController = () => u
 
   async function guideTask(taskId, body, key, entry) {
     const host = api();
+    requireTracking(host, 'prompt');
     let task = await controlledTask(taskId, body.expected_binding_version);
     let guide = task.guidance?.[entry.guidanceId];
     if (task.cancellation) throw new ApiError('DSH_UNAVAILABLE');
@@ -498,14 +511,26 @@ export function createService({ store, controller, workspaceController = () => u
     observeQuestion: (request) => followers.observe(request),
     async status() {
       try {
-        if (!['list', 'prompt', 'follow', 'page', 'projections'].every((method) => typeof api()[method] === 'function')) return 'unavailable';
+        const host = api();
+        if (!canTrack(host) || typeof host.prompt !== 'function') return 'unavailable';
         await list(AbortSignal.timeout(2000));
         store.binding();
         return followers.degraded() || maintenanceFailed ? 'degraded' : 'ok';
       } catch { return 'unavailable'; }
     },
-    async route({ method, path, sessionId, taskId, query, body, key }) {
+    async route({ method, path, sessionId, taskId, interactionId, query, body, key }) {
       const route = `${method} ${path}`;
+      if (lab && route === 'GET /interactions') return lab.list();
+      if (lab && route === 'POST /interactions/:id/response' && interactionId) {
+        fields(body, ['kind', 'expected_binding_version', 'answers', 'decision']);
+        requireInput(version(body.expected_binding_version));
+        return idempotent(key, `${route}/${interactionId}`, body, async (keyId, entry) => {
+          const data = await lab.respond(interactionId, body);
+          if (closed) throw new ApiError('INTERACTION_UNAVAILABLE');
+          store.transaction(() => store.saveRequest(keyId, { ...entry, response: { data } }));
+          return data;
+        });
+      }
       switch (route) {
         case 'GET /capabilities': return capabilities();
         case 'GET /sync': {
@@ -552,6 +577,7 @@ export function createService({ store, controller, workspaceController = () => u
           return { ...sessionView(item, store.binding().session_id, membership.get(sessionId)), pending_input: followers.pending(sessionId) };
         }
         case 'POST /sessions/:id/handover-summary': {
+          requireTracking(api());
           await session(sessionId);
           return summarize({ host: api(), sessionId, store, pending: followers.pending(sessionId) });
         }
@@ -603,6 +629,7 @@ export function createService({ store, controller, workspaceController = () => u
     },
     close() {
       closed = true;
+      lab?.close();
       clearInterval(maintenance);
       followers.close();
       streams.close();

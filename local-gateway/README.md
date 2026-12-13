@@ -3,9 +3,15 @@
 板载麦克风与扬声器联调请从 [ST7789 设备语音网关](st7789/README.md) 开始，含回声控制、启动方式和 40 厘米复测步骤。
 
 
-状态：桌面网关已与真实 DSH 的 M2 插件完成 HTTP/SSE 回归，55 项网关离线回归通过。真实语音和设备按 009 验收。 [联调说明](EVENING_TEST.md) · [M2 验证记录](../docs/dsh-plugin/11-m2-host-validation.md)
+状态：桌面网关已与真实 DSH 的 M2 插件完成 HTTP/SSE 回归，58 项桌面网关回归通过。完整语音和设备按 009 验收。 [联调说明](EVENING_TEST.md) · [M2 验证记录](../docs/dsh-plugin/11-m2-host-validation.md)
 
-## 下一任务与开发交接
+## M4 软件集成
+
+[M4-7 至 M4-9 启动、自检、故障回归与上板交接](../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含同包复测和停用步骤。默认文件隔离未通过，继续仅使用合成数据。
+
+[ST7789 工作流工具](st7789/README.md#dsh-工作流工具) 默认关闭，启用时由 Python 网关接收事件并持久化待播队列。[复用与宿主矩阵](../docs/dsh-plugin/19-m4-workflow-validation.md) 和 [M4-4 至 M4-6 回归](../docs/dsh-plugin/20-m4-voice-validation.md) 记录两条路径、模拟语音和真实工作模型结果。[阶段 4 真实语音对照](../docs/dsh-plugin/27-voice-comparison.md)记录报告入口、服务转写及听辨结果。实体设备待验。
+
+## 历史任务与开发交接
 
 当前任务005初版已提交 [PR #5](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/5)，尚未验收。本分支已开发 [006 DSH HTTP 客户端](https://github.com/Qi0331/Zhihuhackathon-SYSU/issues/6)。先阅读 [开发交接与待办](DEVELOPMENT_HANDOFF.md)，007 工具适配已开发并隔离005重放风险，008 已开发，下一任务为009集中验收。
 
@@ -95,14 +101,16 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 
 ## DSH 事件与主动汇报（任务 008）
 
+桌面和 ST7789 网关将提交结果返回给 MOSS，由 MOSS 自行简短回应。网关不追加固定语音。明确受理后，同一轮不再自动查任务，用户下一轮仍可主动询问。提交失败和结果未知沿用原处理。摘要开关设在 DSH 宿主侧，见[接入与软件复测](../docs/dsh-plugin/33-flash-integration.md)。
+
 每个本地插件和受信语音会话运行一个 `consumeDshEvents(client, host, signal, resumeAfter?)`，结束该会话时中止 signal 并等待退出。桌面宿主通过 enqueueEvent 先持久化事件与待播状态，再推进接收游标。独立播报循环在 MOSS 确认后更新送达状态。自定义宿主也可使用以下同步投递接口：
 
 - `applySnapshot` 接收启动或游标失效后的 `/sync` 快照，读 `event_cursor`。空日志返回起点游标。进程恢复优先采用此前持久化的 `resumeAfter`。
 - `recordEvent` 将各级事件按 event_id 幂等写入受控本地存储。仅将符合策略的摘要交给 MOSS。插件决定 L1 的 notify，L2、需用户介入及终态事件按契约主动汇报。
-- `voiceEpoch: () => manager.epoch` 和 `report: manager.report.bind(manager)` 连接现有语音生命周期。汇报前读取当前绑定，核实会话、绑定版本和语音连接代次。MOSS 确认对应 commentary 后，`checkpoint` 保存已处理游标；实际播放由现有播放回执链路确认。
+- `voiceEpoch: () => manager.epoch` 和 `report: manager.report.bind(manager)` 连接现有语音生命周期。汇报前读取当前绑定，核实会话、绑定版本和语音连接代次。桌面宿主对 DSH 汇报显式选择 `reportMode: 'speech'`，按本次请求对应的 `response.created` 确认服务接受。客户端默认 `commentary` 仍按 `session.commentary.appended` 处理。`checkpoint` 保存已处理游标，实际播放由播放回执链路确认。
 - 普通掉线以 Last-Event-ID 重连。协议损坏或 stream.resync_required 触发快照同步；快照无法补回已经过期的历史播报。45 秒无数据断流、0.5–15 秒重连等待及最近 10,000 个事件的进程内去重均为本地实现参数。确认或落盘途中断线存在重复投递窗口，需以真实服务验收。
 
-离线用例覆盖跨块 UTF-8/CRLF、心跳、重复投递、旧会话、必报事件与过期游标。本轮仅核对源码，真实插件字段、重放窗口、MOSS 确认及设备播报待 009 验收。[MOSS 汇报事件文档](https://platform.moss.cn/docs/reference/moss-live/)
+离线用例覆盖跨块 UTF-8/CRLF、心跳、重复投递、旧会话、必报事件与过期游标。报告入口的后续实测见[语音对照](../docs/dsh-plugin/27-voice-comparison.md)，完整设备播报待 009 验收。[MOSS 汇报事件文档](https://platform.moss.cn/docs/reference/moss-live/)
 
 ## 未实现与验证边界
 

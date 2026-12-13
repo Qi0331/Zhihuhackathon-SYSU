@@ -1,4 +1,4 @@
-// DSH 0.2.1-rc.3 host fixture. Load only in the isolated profile created for M0.
+// Load only in the isolated profile created for M0.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
@@ -73,10 +73,10 @@ export function adapter(script) {
   };
 }
 
-export function* textResponse(reason = 'stop') {
+export function* textResponse(reason = 'stop', text = 'fixture response') {
   yield { type: 'block-start', index: 0, blockType: 'text' };
-  yield { type: 'text-delta', index: 0, text: 'fixture response' };
-  yield { type: 'block-end', index: 0, block: { type: 'text', text: 'fixture response' } };
+  yield { type: 'text-delta', index: 0, text };
+  yield { type: 'block-end', index: 0, block: { type: 'text', text } };
   yield { type: 'finish', reason: { kind: reason } };
 }
 
@@ -96,8 +96,10 @@ async function run(ctx, root, result) {
   const before = await api.list({}, signal());
   assert.deepEqual(before.items, [], 'The probe requires an empty DSH_HOME');
   for (const method of controllerMethods) assert.equal(typeof api[method], 'function', method);
-  result.N1 = { present: controllerMethods, absent: ['state', 'observeState', 'wait', 'events', 'observeEvent']
-    .filter((method) => typeof api[method] !== 'function') };
+  const methods = [...controllerMethods, 'state', 'observeState', 'wait', 'events', 'observeEvent'];
+  result.N1 = { version: process.env.QI_DSH_TEST_VERSION,
+    present: methods.filter((method) => typeof api[method] === 'function'),
+    absent: methods.filter((method) => typeof api[method] !== 'function') };
 
   const { sessionId } = await api.create({ cwd, sessionId: randomUUID() });
   const address = { kind: 'session', sessionId };
@@ -280,7 +282,8 @@ async function run(ctx, root, result) {
       let pages = 0;
       while (cut > lastProcessed + 1) {
         const page = await api.page({ address, throughSeq: cursor, beforeSeq: cut, maxMessages: 1 }, signal());
-        assert.equal(Object.hasOwn(page, 'cursor'), false);
+        // Some hosts also return a page cursor. Only the original snapshot bounds recovery.
+        result.N1.pageCursor = Object.hasOwn(page, 'cursor');
         const events = page.records.map(({ event }) => event);
         assert.ok(events.length > 0 && events[0].seq < cut);
         assert.equal(events.at(-1).seq + 1, cut);
@@ -299,14 +302,30 @@ async function run(ctx, root, result) {
       await resumed.close();
     }
 
+    if (typeof api.state === 'function' && typeof api.events === 'function') {
+      const state = await api.state({ sessionId }, signal());
+      const history = await api.events({ address, maxMessages: 60 }, signal());
+      assert.equal(typeof state.running, 'boolean');
+      assert.ok(history.records.some(({ event }) => event.type === 'turn/end'));
+      result.N1.referenceReads = true;
+    }
+
+    // Only in this disposable session: test whether a stale target protects
+    // a different, manually started round. Never call native cancel in production.
+    const original = await prompt('original round');
+    await ended(original, 'completed');
     response = 'cancel';
     modelEntered = false;
     releaseModel = false;
     const cancelled = await prompt('cancel active sandbox turn');
     await until(() => modelEntered, 'model call to cancel');
     const preserved = await prompt('preserve next queued turn');
-    assert.deepEqual(await api.cancel({ sessionId }), { accepted: true });
+    const oldTurn = associations().get(original).turn;
+    await live.wait((event) => rpcId(event) === cancelled, 'replacement manual round');
+    assert.notEqual(associations().get(cancelled).turn, oldTurn);
+    assert.deepEqual(await api.cancel({ sessionId, requestId: original, turn: oldTurn, expectedTurn: oldTurn }), { accepted: true });
     await ended(cancelled, 'aborted');
+    result.N1.staleCancelAbortedReplacement = true;
     await until(() => agent.status === 'idle', 'agent idle after cancel');
     const cancelledProjection = await api.projections({ sessionId }, signal());
     assert.ok(cancelledProjection.values.inbox['next-turn'].some((message) => message.source.rpcId === preserved));

@@ -1,12 +1,67 @@
 # 小七 ST7789 语音网关
 
-用小七板载麦克风和喇叭测试 MOSS 对话、字幕、表情与播放打断。从团队的《小七-ST7789-网关交接包(1)》导入 Python 网关、配置脚本及原有 21 项测试。设备通过局域网 Qi PCM v1 连接本进程，本进程建立 MOSS 会话。本入口覆盖板端语音链路；DSH 工具与事件订阅见[业务网关](../README.md)，两条链路的统一会话接入仍待开发。
+用小七板载麦克风和喇叭测试 MOSS 对话、字幕、表情与播放打断。从团队的《小七-ST7789-网关交接包(1)》导入 Python 网关、配置脚本及原有 21 项测试。设备通过局域网 Qi PCM v1 连接本进程，本进程建立 MOSS 会话。可选的 DSH 工具、事件订阅与主动汇报已通过模拟设备验证。
 
 固件由硬件组交付，电脑端网关通过局域网连接板子。[固件源码与板型配置](../../firmware/README.md)
 
+## 私有目录与连接限流
+
+首次使用个人记忆建议在 Windows 上使用 Python 3.13 和新的专用目录。旧目录 ACL 检查失败时应先核对权限，不会自动迁移存档。收到 MOSS 429 时网关会有限重试，等待超过预算会提示稍后再试。见[权限检查、重试和验证记录](../../docs/dsh-plugin/34-storage-and-moss-handshake.md)。
+
+## DSH 工作流工具
+
+[M4-7 至 M4-9 完整复跑、自检与上板清单](../../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含首次安装两份 Python 依赖的命令。启动前运行 `python -B local-gateway/st7789/gateway/m4_check.py --audio`（仓库根目录，先配置测试实例并绑定）。默认只检查本机，`--moss` 另建真实会话，可能计费。握手间歇返回 429，默认文件隔离未通过。[阶段 4](../../docs/dsh-plugin/27-voice-comparison.md)在软件网关取得了真实 MOSS 音频，模拟设备回执与听者复述单独记录，实体设备仍待验。
+
+默认关闭。[M4-1 至 M4-3 验证记录](../../docs/dsh-plugin/19-m4-workflow-validation.md) 包含宿主矩阵、复用取舍、15 个工具和未验收项。仅使用隔离工作区与合成数据。
+
+### 不接板复跑
+
+在仓库根目录、装有桌面 DSH 0.2.2-rc.5 的 Windows 电脑运行。使用 Node 22.19+、已安装 [Python 网关依赖](gateway/requirements.txt) 的 Python 3.13。下例的桌面程序路径按本机安装位置调整。无需模型密钥、MOSS 账户、个人存档或日常 DSH 服务。测试自建隔离 profile、回环端口、凭证和合成工作区。
+
+```powershell
+$exe = 'D:/dsh/DeepSeek Harness.exe'
+$python = (Get-Command python).Source
+$bundle = 'dsh-plugin/.m0-work/qi-dsh-plugin-0.1.0.tgz'
+New-Item -ItemType Directory -Force dsh-plugin/.m0-work | Out-Null
+npm --prefix local-gateway install --no-package-lock
+npm --prefix local-gateway run build
+npm pack ./dsh-plugin --pack-destination dsh-plugin/.m0-work --ignore-scripts
+node dsh-plugin/test/run-m0.mjs --m4 --voice --desktop-exe $exe --bundle $bundle --python $python
+```
+
+检查输出中的 `desktop.tasks=1`、`board.tools=15`、`board.checklist_tasks=1` 和两边的 `artifact=true`。运行目录的 `m4-report.json` 保存计数和断言结果。模拟器由脚本启动，测试确认回调仅供此隔离环境使用。不要将模拟器接到日常实例。复核原生、M2、M3 和 Q11 时沿用同一个包，见[插件回归验证](../../dsh-plugin/README.md#回归验证)。
+
+`--voice` 追加模拟 S1–S8、故障恢复、回退和心跳自检，需要仓库内 Qi Mem 及其依赖。检查 `voice.scenarios`、`voice.reports`、`voice.simulated_speech`、`voice.faults` 和 `voice.preflight`。合成转写、PCM 及播放回执仅验证软件行为。去掉 `--voice` 可只跑桌面、工具与原生交互回归。
+
+若要同时验证真实工作模型，单独运行下列命令。**需要本机 DSH 已登录，会消耗 DeepSeek 额度**。DSH 通过本机账户组件读取现有登录状态。模型收到隔离环境的上下文和合成验收清单。模拟用户选“设备体验”，脚本检查 `workspace/result.json`，写出 `m4-model-report.json`。本轮只验证工作模型的目标任务，语音侧仍为模拟。见 [M4-4 至 M4-6 记录](../../docs/dsh-plugin/20-m4-voice-validation.md)。
+
+```powershell
+node dsh-plugin/test/run-m0.mjs --m4 --voice --work-model --desktop-exe $exe --bundle $bundle --python $python
+```
+
+### 接板入口与停用
+
+实际 MOSS 和板端尚待验收，会使用账户额度。先按[插件安装说明](../../dsh-plugin/README.md#安装与自检)启动隔离宿主并运行 doctor。仅通过受控的网关启动环境提供下列配置，避免 DSH 的命令工具继承服务密钥。
+
+| 变量 | 用途 |
+|---|---|
+| `QI_DSH_ORIGIN` | 指定受信实例的 HTTP(S) 回环 IP 和实际端口，例如 `http://127.0.0.1:3080` |
+| `QI_DSH_API_TOKEN` | 与该插件的 api-token 对应，独立于设备、MOSS、DeepSeek 和 Q11 凭证 |
+| `QI_WORKSPACE_IDS` | 允许的工作区 ID，多个用英文逗号分隔。无明确工作区归属的会话不开放 |
+
+在仓库根目录运行 `.\local-gateway\st7789\start-gateway.ps1 -Dsh`。已有合成存档的测试环境可直接用 `python -B local-gateway/st7789/gateway/server.py --dsh --memory local --memory-store <隔离存档路径>`。不要与经历审核共用终端。离线音频 `-Mock` 不执行工作流，使用上面的 `--m4` 复跑。
+
+先询问当前绑定。创建、切换、解绑、提交、引导、取消和模式修改均需在交互终端核对目标、参数及绑定版本，30 秒内输入本次显示的随机码。非交互环境拒绝写入。结果未知先查询并核实电脑端状态，避免重复提交。活动任务取消需要到电脑处理。DSH 不可用时可继续普通对话。原生待决项在电脑处理，单选与语音确认仅用于隔离实验。
+
+提交成功后由 MOSS 简短回应，网关不追加固定语音。进展和结果仍主动汇报，用户另起一轮追问时仍可查任务。见[Flash 接入、回退与纯软件复测](../../docs/dsh-plugin/33-flash-integration.md)。
+
+启用 DSH 后，网关在设备离线时继续订阅 SSE。游标与待播队列默认存放在 `%LOCALAPPDATA%\XiaoQi\reports`，按地址、控制凭证和白名单隔离。请保护存储目录，勿提交数据库。连接恢复后逐条核对当前绑定再播，关闭麦克风时仍可接收输出。服务接受后本机尚未记账即崩溃可能重播。存储不可用或被占用时会提示主动汇报停用。
+
+停用时先结束网关，去掉 `-Dsh` 或 `--dsh` 再按原命令启动。无需修改 Q11 或插件数据库。停用不会取消 DSH 任务、恢复旧绑定或重置汇报模式。请勿同时为同一实例开启两条语音播报路径。
+
 ## 个人记忆
 
-如需让绑定的 DSH 会话查询同一份记忆，请按 [Q11 记忆查询](../../dsh-plugin/README.md#q11-记忆查询) 配置独立回环地址和专用凭证文件。未配置时不监听。Q11 的检索只在本地执行，设备 WebSocket 不提供该接口。可单独启用[工作经历候选审核](../../dsh-plugin/README.md#工作经历候选审核)，仅本机控制台可确认。[软件验收](../../docs/dsh-plugin/17-m3-experience-and-delivery.md)只用隔离合成存档，默认文件权限未通过。下文的 DeepSeek 查询增强仅适用于语音侧。
+如需让绑定的 DSH 会话查询同一份记忆，请按 [Q11 记忆查询](../../dsh-plugin/README.md#q11-记忆查询) 配置独立回环地址和专用凭证文件。未配置时不监听。Q11 的检索只在本地执行，设备 WebSocket 不提供该接口。可单独启用[工作经历候选审核](../../dsh-plugin/README.md#工作经历候选审核)，仅本机控制台可确认。[软件验收](../../docs/dsh-plugin/17-m3-experience-and-delivery.md)只用隔离合成存档，默认继承目录仍不可用于个人资料，受限目录已通过仿真复验。下文的 DeepSeek 查询增强仅适用于语音侧。
 
 在已经配置好本地环境的测试电脑上，运行 `.\start-gateway.ps1 -Memory local`（普通语音入口继续使用 MOSS Key）。看到 `Qi Mem ready (local)` 后，让小七依次听下面几句。每句等它答完再说。
 

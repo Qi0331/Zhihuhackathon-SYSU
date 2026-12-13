@@ -6,7 +6,7 @@ type Env = Record<string, string | undefined>;
 type Phase = 'idle' | 'connecting' | 'active' | 'disconnected' | 'closing';
 type Start = { delegation?: 'none' | 'client'; configuration?: Fields };
 type Snapshot = { env: Env; options: Start; sessionId?: string };
-export type LifecycleOptions = Pick<ClientOptions, 'timeoutMs' | 'maxBufferedBytes' | 'tools' | 'toolRuntime' | 'onToolError'> & {
+export type LifecycleOptions = Pick<ClientOptions, 'reportMode' | 'timeoutMs' | 'maxBufferedBytes' | 'tools' | 'toolRuntime' | 'onToolError'> & {
   onEvent?: (event: Parameters<NonNullable<ClientOptions['onEvent']>>[0], epoch: number) => void;
   onAudio?: (context: Parameters<NonNullable<ClientOptions['onAudio']>>[0], pcm: Uint8Array, epoch: number) => void;
   // Owner must stop capture and flush playback synchronously; no DSH cancellation here.
@@ -68,6 +68,7 @@ export class VoiceSessionManager {
       const client = new MossClient({
         attach: { delegation: snapshot.options.delegation, sessionId: resume ? snapshot.sessionId : undefined },
         configuration: snapshot.options.configuration,
+        reportMode: this.options.reportMode,
         tools: this.options.tools,
         toolRuntime: this.options.toolRuntime,
         onToolError: this.options.onToolError,

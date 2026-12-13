@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { apply } from '../index.js';
-import { basePath, controllerMethods, healthPath, isLoopback, loadToken, loopbackOrigin } from '../lib/environment.mjs';
+import { basePath, controllerMethods, healthPath, isLoopback, loadToken, loopbackOrigin, prepareStorage } from '../lib/environment.mjs';
 
 const auth = { authorization: 'Bearer unit-test-token' };
 
@@ -24,7 +25,7 @@ async function mount(t, options = {}) {
     assert.ok(signal instanceof AbortSignal);
     return { items: [] };
   };
-  process.env.QI_DSH_DATA_DIR = work;
+  process.env.QI_DSH_DATA_DIR = join(work, 'private');
   process.env.QI_DSH_API_TOKEN = 'unit-test-token';
   try {
     apply({
@@ -73,6 +74,8 @@ test('registers a reversible anonymous prefix and reports valid V1.0 health', as
   assert.equal(capabilities.sessions.create, true);
   assert.equal(capabilities.sessions.workspaces, false);
   assert.equal(capabilities.tasks.exact_cancel, false);
+  assert.equal(Object.hasOwn(capabilities, 'interaction_lab'), false);
+  assert.equal((await host.request({ url: basePath + '/interactions' })).body.error.code, 'INVALID_ARGUMENT');
   assert.match((await host.request({ headers: { ...auth, 'x-request-id': 'x'.repeat(129) } })).body.request_id, /^[a-f0-9-]{36}$/);
   host.unmount();
 });
@@ -113,10 +116,37 @@ test('reports unavailable for a missing controller or method, or a failed call',
   }
 });
 
+test('M4 tracking requires follow, page and projections even if state and events exist', async (t) => {
+  for (const missing of ['follow', 'page', 'projections']) {
+    const host = await mount(t, { controller: { [missing]: undefined, state() {}, events() {} } });
+    const caps = (await host.request({ url: `${basePath}/capabilities` })).body.data;
+    assert.equal(caps.api_version, '1.0');
+    assert.equal(caps.sessions.list, true);
+    for (const flag of [caps.sessions.bind, caps.sessions.create, caps.sessions.handover_summary,
+      caps.tasks.submit, caps.tasks.guidance, caps.tasks.exact_cancel, caps.events.levels]) assert.equal(flag, false);
+    const summary = await host.request({ method: 'POST', url: `${basePath}/sessions/fixture/handover-summary` });
+    assert.equal(summary.body.error.code, 'CAPABILITY_UNAVAILABLE');
+  }
+});
+
+test('rejects a token with an extra Windows read grant', { skip: process.platform !== 'win32' }, async t => {
+  const work = await mkdtemp(join(tmpdir(), 'qi-dsh-acl-unit-'));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const dataDir = join(work, 'private');
+  prepareStorage({ dataDir });
+  const file = join(dataDir, 'token');
+  await writeFile(file, 'synthetic');
+  assert.equal(loadToken(file).token, 'synthetic');
+  execFileSync('icacls.exe', [file, '/grant', '*S-1-5-32-545:R'], { windowsHide: true, stdio: 'ignore' });
+  assert.throws(() => loadToken(file), /Windows storage/);
+});
+
 test('generates a stable private token and prioritizes the file over the environment', async (t) => {
   const work = await mkdtemp(join(tmpdir(), 'qi-dsh-token-unit-'));
   t.after(() => rm(work, { recursive: true, force: true }));
-  const tokenFile = join(work, 'api-token');
+  const dataDir = join(work, 'private');
+  prepareStorage({ dataDir });
+  const tokenFile = join(dataDir, 'api-token');
   assert.deepEqual(loadToken(tokenFile, { env: { QI_DSH_API_TOKEN: 'unit-test-token' } }),
     { token: 'unit-test-token', source: 'environment' });
   const generated = loadToken(tokenFile, { create: true, env: {} });
