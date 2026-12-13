@@ -124,6 +124,8 @@ python -B dsh-plugin/test/run-q11.py --desktop-exe 'D:/dsh/DeepSeek Harness.exe'
 
 [阶段 1 原生说明观察与复跑](../docs/dsh-plugin/24-native-progress-observation.md)使用独立的 `--progress`，默认固定替身，另加 `--work-model` 才调用真实工作模型。两种运行均不连接 MOSS。离线双模式回放已纳入 `npm test`。
 
+`--progress` 和 `--m4 --voice --work-model`（含 `--dialogue`）默认给当前隔离工作会话加入[轻量进度提示词 V0.1](test/fixtures/progress-prompt.mjs)。附加 `--no-progress-prompt` 可复跑无提示词基线。设置 `QI_DSH_FLASH_SUMMARY=1` 时，`--progress --work-model` 也会调用 Flash 摘要并消耗额度。见[首轮对照与复跑](../docs/dsh-plugin/34-isolated-progress-prompt.md)。日常安装包不包含该实验提示词。
+
 [阶段 2 终态安全摘录与任务查询验收](../docs/dsh-plugin/25-terminal-result-validation.md)记录本机复跑和回退方法。当前 `--progress` 固定替身会逐条核对最终结果。正常结束且有可靠正文时可返回中文结果摘录，无法核对时只提示本轮结束。
 
 [阶段 3 运行中进展与双模式验收](../docs/dsh-plugin/26-running-progress-validation.md)记录同一步修改说明、普通进展去重和过期回放。`--progress` 另核对固定任务 C 的实际进展摘要，`--m2` 核对简要和详细模式的事件内容及通知筛选。仅用隔离合成数据。

@@ -33,7 +33,7 @@ async function send(operation) {
   return response.data;
 }
 
-export async function observe({ root, origin, token, version, live, waitFor }) {
+export async function observe({ root, origin, token, version, live, waitFor, progressPrompt }) {
   const client = createDshClient({ QI_DSH_ORIGIN: origin, QI_DSH_API_TOKEN: token });
   const stop = new AbortController();
   const seen = [];
@@ -41,7 +41,8 @@ export async function observe({ root, origin, token, version, live, waitFor }) {
     async applySnapshot(data) { return data.event_cursor; },
     async enqueueEvent(event, speak) { seen.push({ event, speak }); },
   }, stop.signal, 'evt-000000000000');
-  const report = { version, model: live ? 'deepseek-account/deepseek-flash' : 'qi-m0-fixture/fixture', mode: 'detailed', cases: {} };
+  const report = { version, model: live ? 'deepseek-account/deepseek-flash' : 'qi-m0-fixture/fixture',
+    progressPrompt, mode: 'detailed', cases: {} };
   const path = file => join(root, file);
   async function ready(file, timeout) {
     await waitFor(() => {
@@ -89,9 +90,12 @@ export async function observe({ root, origin, token, version, live, waitFor }) {
         assert.ok(progress[0].speak && progress[0].notify && progress[0].summary === '签名通过，回放失败。');
       }
       for (const n of notifications) if (!baseline.has(n.summary)) n.summary = '[withheld]';
-      report.cases[key] = { binding: binding.binding_version, rows, outcomes, ...timing(rows), notifications };
+      const times = timing(rows);
+      const updates = rows.filter(r => r.body === 'text' && r.seq !== times.finalCandidate).length;
+      const progressNotices = notifications.filter(n => n.type === 'task.progress' && n.speak).length;
+      report.cases[key] = { binding: binding.binding_version, rows, outcomes, ...times, updates, progressNotices, notifications };
       await writeFile(path('progress-report.json'), JSON.stringify(report, null, 2));
-      console.log(key, task.status, outcomes.join(' '));
+      console.log(key, task.status, outcomes.join(' '), { updates, progressNotices, longestGapMs: times.longestGapMs });
       assert.equal(rows.filter(row => row.source === 'task').length, 1);
       assert.equal(rows.some(row => row.source === 'other'), false);
       if (key === 'D') assert.ok(rows.some(row => row.source === 'guide'), 'D did not consume the steer');
@@ -100,7 +104,7 @@ export async function observe({ root, origin, token, version, live, waitFor }) {
         assert.ok(report.cases[key].finalCandidate);
       }
     }
-    return { version, model: report.model, observed: Object.keys(report.cases) };
+    return { version, model: report.model, progressPrompt, observed: Object.keys(report.cases) };
   } finally {
     stop.abort();
     await stream;

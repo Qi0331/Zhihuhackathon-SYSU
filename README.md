@@ -30,6 +30,7 @@
 | 用模拟设备跑一轮真实语音写码任务 | [首次实测](docs/dsh-plugin/32-software-dialogue.md) · [Flash 摘要与 MOSS 提交回复](docs/dsh-plugin/33-flash-integration.md)（已移除网关固定回执，未上板） |
 | 从干净检出复现 S1，检查权限、回退和上板条件 | [M4-7 至 M4-9 故障回归、自检与上板交接](docs/dsh-plugin/21-m4-recovery-and-handoff.md) |
 | 了解小七如何把 DSH 的工作说明转成语音汇报 | [业务汇报设计](docs/dsh-plugin/22-native-progress-voice-design.md) · [实施与验收计划](docs/dsh-plugin/23-native-progress-voice-plan.md) · [阶段 1 原生说明观察](docs/dsh-plugin/24-native-progress-observation.md) · [阶段 2 终态摘录与查询验收](docs/dsh-plugin/25-terminal-result-validation.md) · [阶段 3 运行中进展与双模式验收](docs/dsh-plugin/26-running-progress-validation.md) · [阶段 4 真实语音对照与听辨](docs/dsh-plugin/27-voice-comparison.md)（听感有缺口，实体板待验） |
+| 比较加入进度提示词前后的 DSH 工作说明 | [隔离会话提示词 V0.1 与首轮对照](docs/dsh-plugin/34-isolated-progress-prompt.md)（仅软件实验，日常插件不变） |
 | 查看 4B 语音摘要方案 | [DeepSeek Flash V2 提示词设计](docs/dsh-plugin/28-flash-voice-summary-design.md) · [实施与验收计划](docs/dsh-plugin/29-flash-voice-summary-plan.md) · [首轮实测](docs/dsh-plugin/30-flash-voice-summary-validation.md) · [自然口语六题复测](docs/dsh-plugin/31-natural-voice-retest.md)（已收集听感反馈，待复核开头节奏与话题过渡） |
 
 ## 产品设计中的核心体验

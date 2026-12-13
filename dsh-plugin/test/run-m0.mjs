@@ -13,12 +13,14 @@ import { environmentPaths, healthPath, loadToken, loopbackOrigin } from '../lib/
 const { values } = parseArgs({ options: { 'desktop-exe': { type: 'string' }, bundle: { type: 'string' },
   m1: { type: 'boolean' }, m2: { type: 'boolean' }, m3: { type: 'boolean' }, q11: { type: 'boolean' },
   m4: { type: 'boolean' }, voice: { type: 'boolean' }, 'work-model': { type: 'boolean' }, progress: { type: 'boolean' },
-  dialogue: { type: 'boolean' }, 'scripted-moss': { type: 'boolean' },
+  dialogue: { type: 'boolean' }, 'scripted-moss': { type: 'boolean' }, 'no-progress-prompt': { type: 'boolean' },
   flash: { type: 'boolean' }, rewrite: { type: 'boolean' }, python: { type: 'string' }, 'check-permissions': { type: 'boolean' } } });
 const live = values['work-model'];
 const scripted = values['scripted-moss'];
 assert.ok(!scripted || values.dialogue, '--scripted-moss requires --dialogue');
 const progress = values.progress || values.rewrite || values.flash;
+const workSession = values.progress || (values.m4 && live && !progress);
+assert.ok(!values['no-progress-prompt'] || workSession, 'Use --no-progress-prompt with --progress or --m4 --voice --work-model');
 assert.ok(!values.dialogue || (values.m4 && values.voice && live && !progress && !values.m1 && !values.m2 && !values.m3),
   'Use --dialogue only with --m4 --voice --work-model');
 assert.ok(!values.flash || (live && !values.rewrite && !values.progress), 'Run --flash only with --work-model');
@@ -52,13 +54,14 @@ Object.assign(env, {
 });
 if (values.m3) Object.assign(env, { QI_DSH_M3_STAGE: 'initial', QI_DSH_KNOWLEDGE_MEMORY: 'stub' });
 if (values.m4) env.QI_DSH_M4 = '1';
+if (workSession && !values['no-progress-prompt']) env.QI_DSH_PROGRESS_PROMPT = '1';
 if (values.flash) env.QI_DSH_FLASH = '1';
 else if (values.rewrite) env.QI_DSH_REWRITE = '1';
 else if (progress) env.QI_DSH_PROGRESS = live ? 'live' : 'fixture';
 else if (live) env.QI_DSH_M4_MODEL = '1';
 let mossKey;
-if (values.dialogue) {
-  env.QI_DSH_DIALOGUE = '1';
+if (values.dialogue) env.QI_DSH_DIALOGUE = '1';
+if (values.dialogue || (values.progress && live && process.env.QI_DSH_FLASH_SUMMARY === '1')) {
   env.QI_DSH_FLASH_DIAGNOSTICS = '1';
   env.QI_DSH_FLASH_SUMMARY = process.env.QI_DSH_FLASH_SUMMARY === '0' ? '0' : '1';
 }
@@ -157,7 +160,7 @@ function launch() {
     const url = /dsh web: (https?:\/\/[^/?\s]+)/.exec(line)?.[1];
     if (url) origin = loopbackOrigin(url);
     if (live) {
-      const code = /401|403|429|ECONNREFUSED|ENOTFOUND|fetch failed|Unauthenticated|ETIMEDOUT|invalid config/.exec(line);
+      const code = /401|403|429|ACCOUNT_QUOTA|ECONNREFUSED|ENOTFOUND|fetch failed|Unauthenticated|ETIMEDOUT|invalid config/.exec(line);
       if (code && !url) console.warn('DSH model diagnostic', code[0]);
     }
   });
@@ -218,6 +221,7 @@ try {
   const doctor = await execute(process.execPath, [join(pluginDir, 'bin/doctor.mjs'), '--origin', origin], 'Doctor');
   console.log(doctor.join('\n'));
   let report;
+  const flashDiagnostics = () => host.lines.flatMap(line => line.match(/Qi Flash [a-z0-9-]+ \d+ms/g) ?? []);
   if (values.flash) {
     const { samples, settings } = await import('./fixtures/flash.mjs');
     await waitFor(() => existsSync(join(root, 'flash.done')), 'No Flash results', 30000 + 21000 * samples.length);
@@ -252,7 +256,9 @@ try {
     }
   } else if (progress) {
     const { observe } = await import('./fixtures/progress-check.mjs');
-    report = await observe({ root, origin, token, version: env.QI_DSH_TEST_VERSION, live, waitFor });
+    report = await observe({ root, origin, token, version: env.QI_DSH_TEST_VERSION, live, waitFor,
+      progressPrompt: env.QI_DSH_PROGRESS_PROMPT === '1' });
+    if (env.QI_DSH_FLASH_DIAGNOSTICS) report.flash = flashDiagnostics();
   } else if (live) {
     await waitFor(() => existsSync(join(root, 'm1-ready.json')), 'Model workspace unavailable');
     const script = values.dialogue && !scripted ? 'live_dialogue.py' : 'simulate_voice.py';
@@ -260,7 +266,8 @@ try {
       ['-B', join(pluginDir, '../local-gateway/st7789/gateway', script)], 'M4 work model',
       { ...env, QI_DSH_ORIGIN: origin, QI_DSH_API_TOKEN: token, ...(mossKey ? { MOSS_API_KEY: mossKey } : {}) });
     report = JSON.parse(lines.find(line => line.startsWith('{"simulated"')));
-    if (values.dialogue) report.flash = host.lines.flatMap(line => line.match(/Qi Flash [a-z0-9-]+ \d+ms/g) ?? []);
+    report.progressPrompt = env.QI_DSH_PROGRESS_PROMPT === '1';
+    if (values.dialogue) report.flash = flashDiagnostics();
     await writeFile(join(root, values.dialogue ? 'dialogue.json' : 'm4-model-report.json'), JSON.stringify(report, null, 2));
     if (values.dialogue) assert.equal(report.complete, true, 'See dialogue.json for the last verified step');
   } else if (values.m4) {

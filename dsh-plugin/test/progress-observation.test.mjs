@@ -9,6 +9,26 @@ import { flashSummary } from '../lib/flash.mjs';
 import { finalExcerpt, progressExcerpt } from '../lib/result-excerpt.mjs';
 import { openStore } from '../lib/store.mjs';
 import { createObservation, timing } from './fixtures/progress-observation.mjs';
+import { installProgressPrompt, progressPrompt } from './fixtures/progress-prompt.mjs';
+
+test('progress instructions follow only the current isolated work session', () => {
+  const sections = [];
+  const ctx = { systemPrompt: { getSectionOrder: () => 1, section: section => sections.push(section) } };
+  let current;
+  installProgressPrompt(ctx, () => current, {});
+  assert.equal(sections.length, 0);
+  installProgressPrompt(ctx, () => current, { QI_DSH_PROGRESS_PROMPT: '1' });
+  assert.equal(sections.length, 1);
+  const render = id => sections[0].text({ agent: { session: { id } } });
+  assert.equal(sections[0].text({}), '');
+  assert.equal(render('A'), '');
+  current = 'A';
+  assert.equal(render('A'), progressPrompt);
+  assert.equal(render('child'), '');
+  current = 'B';
+  assert.equal(render('A'), '');
+  assert.equal(render('B'), progressPrompt);
+});
 
 function project(events) {
   const { record, rows } = createObservation();
