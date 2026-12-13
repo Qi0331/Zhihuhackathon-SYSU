@@ -21,6 +21,7 @@ from websockets.exceptions import ConnectionClosed
 
 from bridge import Bridge, ProtocolError, configure_moss
 from mock_moss import MockMoss
+from q11 import serve_q11
 
 LOG = logging.getLogger('xiaoqi-moss')
 ENDPOINT = 'wss://api.mosi.cn/v1/realtime?model=moss-live-1.0'
@@ -112,6 +113,14 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
 
 
 async def run(args) -> None:
+    review = getattr(args, "review_experiences", False)
+    if getattr(args, "q11_only", False):
+        from experience_console import run_review
+        from personal_memory import PersonalMemory, memory_root
+        memory = PersonalMemory(memory_root(), args.memory_store)
+        with memory.owner:
+            await run_review(memory, os.environ.get("QIMOSS_DEVICE_TOKEN", "").strip())
+        return
     token = read_token(args.token_file)
     key = os.environ.get('MOSS_API_KEY', '').strip()
     if not args.mock and not key:
@@ -207,14 +216,19 @@ async def run(args) -> None:
 
     try:
         with memory.owner if memory else contextlib.nullcontext():
-            async with serve(handler, args.host, args.port, max_size=4096, max_queue=16,
-                             compression=None, ping_interval=20, ping_timeout=20, process_request=process_request):
+            async with (serve(handler, args.host, args.port, max_size=4096, max_queue=16,
+                             compression=None, ping_interval=20, ping_timeout=20, process_request=process_request),
+                        contextlib.nullcontext() if review else serve_q11(memory, token)):
                 LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')
                 for addr in local_addresses():
                     LOG.info('Gateway address: ws://%s:%d/device', addr, args.port)
                 LOG.info('Device token file: %s (contents are not printed)', args.token_file)
                 LOG.info('Keep this window open during conversations. Ctrl+C exits.')
-                await asyncio.Future()
+                if review:
+                    from experience_console import run_review
+                    await run_review(memory, token)
+                else:
+                    await asyncio.Future()
     finally:
         if local_api:
             local_api.shutdown()
@@ -251,6 +265,8 @@ def main():
     parser.add_argument('--knowledge-store', type=Path,
                         default=Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi" / "knowledge")
     parser.add_argument('--local-api-port', type=int, default=8766)
+    parser.add_argument('--review-experiences', action='store_true')
+    parser.add_argument('--q11-only', action='store_true')
     args = parser.parse_args()
     if args.mock and args.memory and args.memory != 'governed':
         parser.error('legacy memory modes require a voice session')
