@@ -231,8 +231,9 @@ class ROAMMemorySystem(AgenticMemorySystem):
                 if note.role != Role.PRIMARY.value:
                     continue
                 add_calls += 1
-                retriever.add_document(getattr(note, document_field), self._metadata(note), note.id)
                 indexed.add(note.id)
+                # 创新点 4：即使后端写入成功后才报错，回滚也能清理本次尝试的 ID。
+                retriever.add_document(getattr(note, document_field), self._metadata(note), note.id)
         finally:
             if profile is not None:
                 add_seconds = clock.perf_counter() - add_started
@@ -940,6 +941,78 @@ class ROAMMemorySystem(AgenticMemorySystem):
             self._indexes_dirty = True
             raise
         return True
+
+    def rebuild_read_views(
+        self, eligible_ids: Iterable[str], *, purge_ids: Iterable[str] = (),
+    ) -> Dict[str, Any]:
+        """创新点 2、3、4：按有效 Atom 重建融合组，事务同步索引并清理删除成员。
+
+        只使用不可变 content，不重用包含失效事实的旧 read_view，也不重新猜测关系。
+        同组有效事实按写入顺序逐条组成视图；历史 Atom 保持 Evidence 且不改写 content。
+        """
+
+        eligible, purged = set(eligible_ids), set(purge_ids)
+        if eligible & purged or not eligible.issubset(self.memories):
+            raise ValueError("生效事实必须存在，且不能同时被删除")
+        purged &= set(self.memories)
+        snapshot = copy.deepcopy((self.memories, self.episodes, self.temporal_index,
+                                  self.temporal_ingestion_audit))
+        # 创新点 1：复用已有融合成员映射形成连通组，不把普通关系边当作融合边。
+        parents = {identifier: identifier for identifier in self.memories}
+
+        def root(identifier: str) -> str:
+            while parents[identifier] != identifier:
+                parents[identifier] = parents[parents[identifier]]
+                identifier = parents[identifier]
+            return identifier
+
+        for note in self.memories.values():
+            for identifier in note.fused_member_ids:
+                if identifier in parents:
+                    parents[root(identifier)] = root(note.id)
+        groups: Dict[str, List[str]] = defaultdict(list)
+        for identifier in self.memories:
+            if identifier in eligible:
+                groups[root(identifier)].append(identifier)
+        old_primaries = {identifier for identifier, note in self.memories.items()
+                         if note.role == Role.PRIMARY.value}
+        try:
+            for identifier in purged:
+                del self.memories[identifier]
+                self.temporal_index.pop(identifier, None)
+                self.temporal_ingestion_audit.pop(identifier, None)
+            for episode in self.episodes.values():
+                episode["atomic_memory_ids"] = [identifier for identifier in episode["atomic_memory_ids"]
+                                                 if identifier not in purged]
+            for note in self.memories.values():
+                note.role = Role.EVIDENCE.value
+                note.read_view = note.content
+                note.fused_member_ids = [note.id]
+                if isinstance(note.links, dict):
+                    note.links = {key: value for key, value in note.links.items() if key not in purged}
+                elif isinstance(note.links, list):
+                    note.links = [key for key in note.links if key not in purged]
+            survivors = []
+            for identifiers in groups.values():
+                survivor_id = next((identifier for identifier in identifiers if identifier in old_primaries), identifiers[0])
+                survivor = self.memories[survivor_id]
+                survivor.role = Role.PRIMARY.value
+                survivor.fused_member_ids = list(identifiers)
+                survivor.read_view = "\n".join(self.memories[identifier].content for identifier in identifiers)
+                survivors.append(survivor_id)
+            self._sync_indexes()
+        except Exception:
+            (self.memories, self.episodes, self.temporal_index,
+             self.temporal_ingestion_audit) = snapshot
+            self._indexes_dirty = True
+            # 创新点 4：保留原始异常；后端持续失效时禁止搜索脏索引，留待后续重试。
+            try:
+                self._sync_indexes()
+            except Exception:
+                self._indexes_dirty = True
+            raise
+        return {"primary_ids": survivors, "purged_ids": sorted(purged),
+                "eligible_count": len(eligible)}
 
     def delete(self, memory_id: str) -> bool:
         if memory_id not in self.memories:
