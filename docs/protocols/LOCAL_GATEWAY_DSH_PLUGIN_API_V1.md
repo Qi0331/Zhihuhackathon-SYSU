@@ -1,7 +1,9 @@
-# 本地语音网关—DSH 插件接口规范 V1.0
+# 本地语音网关—DSH 插件接口规范 V1.0.2
 
-> **状态：设计已确认，待实现与联合验收**  
-> 日期：2026-12-05  
+> **状态：V1.0.2 设计已确认，真实语音和设备按 009 联合验收**
+>
+> 日期：2026-12-06
+>
 > 产品基线：[小七全国赛产品架构 V1.1](../PRODUCT_ARCHITECTURE_V1.1.md)  
 > 适用模块：本地语音网关、小七 DSH 插件  
 > 本文定义双方的外部业务接口，不代表接口已实现或通过实机联调。
@@ -146,6 +148,7 @@ SSE 请求：
 |---|---|---|
 | query | string | 可选，会话内容检索关键词 |
 | limit | integer | 返回上限；默认 20，最大 20 |
+| workspace_id | string | 可选，限定为该 DSH 工作区。未知 ID 返回 `404 WORKSPACE_NOT_FOUND` |
 
 返回：
 
@@ -176,6 +179,9 @@ SSE 请求：
 - 不默认向 MOSS 暴露绝对工作目录。
 - query 检索的 has_more 应尊重 DSH 原生检索结果；无 query 时按实际列表能力返回。
 - V1.0 不定义跨页 cursor；后续确有需要再扩展。
+
+- 按工作区筛选时排除 DSH 已归档的会话，可与 `query` 同时使用。DSH 先做字面匹配（最多 20 条），再按工作区过滤，可能漏掉较早结果。带 `query` 时保留 DSH 搜索的 `hasMore`；其他场景按筛选后的列表判定 `has_more`。
+- 列表项可带 `workspace_id`。没有工作区的会话省略该字段，按目录创建且未加入工作区的会话仍可从全局列表找到。全局列表的排序和筛选规则不变。
 
 ### 4.2 创建会话
 
@@ -220,12 +226,13 @@ SSE 请求：
 - DSH 创建成功但绑定失败时，必须返回已创建的 session_id，并明确 bound=false 或返回可识别的部分成功信息；不得谎称整个操作成功。
 - 创建新会话不影响其他 DSH 会话。
 - 如果调用方要求自动绑定，插件必须在同一绑定并发控制机制下检查 expected_binding_version。
+- 参数通过校验后先查工作区，再核对绑定版本、创建会话。未登记或已删除的工作区返回 `404 WORKSPACE_NOT_FOUND`，不会创建会话或改变绑定。
 
 ### 4.3 查询单个会话
 
 **GET /sessions/{session_id}**
 
-返回该会话的可见摘要与被允许公开的状态字段，包括 session_id、title（可选）、updated_at、running、agent_available、blank、is_bound，以及可选的 pending_input 标志。不得将队列内容或其他会话的私人信息默认暴露给 MOSS。
+返回该会话的可见摘要与被允许公开的状态字段，包括 session_id、title（可选）、updated_at、running、agent_available、blank、is_bound，以及可选的 pending_input 和 workspace_id。不得将队列内容或其他会话的私人信息默认暴露给 MOSS。
 
 ### 4.4 查询当前绑定
 
@@ -287,6 +294,12 @@ SSE 请求：
 
 解除绑定不等于停止工作，也不等于取消任务。必须撤销对应会话新增的知识/记忆工具权限。
 
+### 4.7 列出工作区
+
+**GET /workspaces** 为只读接口，无查询参数和幂等键。返回 `data.items`，每项包含 `workspace_id`（不透明字符串）、`title`（DSH 当前名称）、`updated_at`（ISO 8601 UTC）。按 DSH 显示顺序返回，不分页、不返回路径或会话 ID。工作区服务不可用时返回 `DSH_UNAVAILABLE`。
+
+插件默认返回 DSH 登记的工作区，可由本机配置进一步限制。网关用 `QI_WORKSPACE_IDS` 过滤向 MOSS 返回的工作区，并对按工作区查会话及创建会话执行同一授权。`sessions.workspaces` 缺失或为 `false` 时，网关不调用此接口或传工作区筛选参数。
+
 ## 5. 工作任务接口
 
 ### 5.1 提交任务
@@ -306,6 +319,7 @@ SSE 请求：
 
 - 必须存在当前绑定会话，且 expected_binding_version 与当前值一致。
 - 默认提交到绑定会话主 Agent，使用 queue 语义；不默认新建子智能体。
+- 先检查 `expected_binding_version`。版本一致且未绑定时返回 `409 NO_BOUND_SESSION`，此错误仅用于未指定会话但需要当前绑定的操作。在本版本中仅适用于 `POST /tasks`。
 - 允许绑定会话内部按 DSH 自身策略使用子智能体。
 - 插件生成自己的 task_id，并生成 DSH prompt 所需的 request_id；必须持久维护 task_id、request_id、session_id、队列 item_id（若有）及 DSH 事件序号之间的映射。
 - 提交请求被 DSH 接受，只能标记为 accepted；不能直接标记为 running 或 completed。
@@ -336,6 +350,8 @@ SSE 请求：
 
 支持 status、limit、session_id 查询参数。默认不指定 session_id 时只返回当前绑定会话关联的任务。显式指定 session_id 查询已切换离开的会话任务时，必须通过会话访问检查；不得无条件把其他会话任务暴露给 MOSS。
 
+返回 `data: { "items": [...] }`，按最近更新倒序，项结构与 5.2 相同。`limit` 默认 20，最大 100。未绑定且未指定会话时返回空列表，不分页。
+
 ### 5.4 运行中引导
 
 **POST /tasks/{task_id}/guidance**
@@ -356,6 +372,10 @@ delivery 取值：
 - queue：排队等待后续执行。
 
 默认建议 steer，但只有插件能够证明目标 task_id 对应当前活动轮次时才允许使用。无法确认时必须拒绝 steer（STEER_UNSAFE），调用方可明确改用 queue。不得让引导误作用于用户在 DSH 界面手动提交的其他任务。
+
+返回 `data` 包含 `task_id`、`session_id`、`guidance_id`、`delivery`、`status: "accepted"`、`task_status`、`binding_version`。`guidance_id` 同时是 DSH 请求 ID，幂等重试返回原响应。`status` 表示引导已受理，`task_status` 是受理时的任务状态。新请求依次判断任务存在、归属当前会话、是否终态、绑定版本和插话安全条件。
+
+任务原提交和每条已受理引导均为关联消息。任何关联消息还在执行或排队时，任务继续处于 `running`、`waiting_user` 或 `queued`。所有关联消息所在轮次结束，或确认移除后，按最后一个结束的归属轮次发布一次终态。插话误入其他工作的轮次时，以 `session.state_changed` 说明，`task_id` 为 `null`，该轮不计入原任务。已进入终态的任务对新引导返回 `TASK_TERMINAL`。
 
 ### 5.5 精准取消任务
 
@@ -381,6 +401,8 @@ delivery 取值：
 5. 无法安全定位时返回 HTTP 409 / CANCEL_UNSAFE；不得退化成取消整个 Session。
 6. 受理取消请求不等于任务已停止。只有 DSH 状态/事件确认后才能推送 task.cancelled。
 7. 取消不能回滚已经发生的文件修改、网络请求或其他副作用。
+
+当只剩排队中的引导时，取消移除属于该任务的所有排队引导。DSH 0.2.1-rc.3 仅支持经过映射确认的排队项移除，活动任务返回 `CANCEL_UNSAFE`，`tasks.exact_cancel` 为 `false`。
 
 这是 V1.0 的关键验收风险。不能以“调用了 DSH cancel”作为精准取消通过的证据。
 
@@ -419,6 +441,7 @@ delivery 取值：
 - 没有证据的内容放入 unknowns，不能编造。
 - 不输出完整内部思维链或无关原始工具日志。
 - source_cursor 表示摘要覆盖到的 DSH 持久化事件位置；无法确定时省略。
+- `goal` 始终是字符串。目标缺少证据时填 `""`，并在 `unknowns` 中说明。其余字段没有内容时返回空数组。
 
 ## 7. 持续事件接口
 
@@ -527,6 +550,8 @@ data: {"event_id":"evt-000002","type":"task.progress","session_id":"dsh-session-
 
 notify 在事件产生时按当时有效模式计算并随事件保存。模式变更不应静默改写已产生事件的历史含义。普通文件读取、常规工具调用等不要求逐条作为语音事件推送；插件可在内部聚合。
 
+网关可把同一任务有更新待播事件、或引导受理前产生的旧 L1 标记为已处理，游标照常推进。L2 和必报事件仍照常播放。若网关保留刚播报事件作为插话上下文，可使用它的 `task_id` 定位；`task_id` 为 `null` 时先确认用户指的是哪个任务。
+
 ### 7.5 旧会话事件隔离
 
 - 切换会话后，旧任务可以继续执行。
@@ -575,7 +600,7 @@ notify 在事件产生时按当时有效模式计算并随事件保存。模式�
 3. L0 不主动汇报。
 4. L2 必须汇报。
 5. 任务完成和失败必须汇报。
-6. V1.0 接口提供运行时有效模式；默认值、持久化范围和重启后的恢复策略由实现双方联调确认，不在本文擅自冻结。
+6. 默认 `brief`。模式和单调递增的 `revision` 随插件状态持久保留，切换绑定或重启不重置。设置同一模式时版本不变。成功返回与查询一致的 `{ "mode": "...", "revision": n }`。
 
 ## 9. 健康检查、能力发现与同步
 
@@ -601,6 +626,7 @@ notify 在事件产生时按当时有效模式计算并随事件保存。模式�
       "search": true,
       "create": true,
       "bind": true,
+      "workspaces": true,
       "handover_summary": true
     },
     "tasks": {
@@ -628,6 +654,8 @@ notify 在事件产生时按当时有效模式计算并随事件保存。模式�
 返回当前 binding、binding_version、有效汇报模式、插件创建且仍需跟踪的任务、最近事件游标和能力状态。任务范围遵守会话隔离；不得把所有 DSH 会话内容无条件返回给网关。
 
 网关在启动、事件游标失效和无法确认事件连续性时调用。同步结果是当前状态快照，不代表事件历史已完整重放。
+
+快照中的 `event_cursor` 是不含空格的可打印 ASCII 字符串，取最新事件 ID，空日志时取起点游标。插件先取游标再生成快照，或在同一连续读操作完成两者。网关将游标原样用于 `Last-Event-ID`，并按事件 ID 去重。路径和线上 `api_version` 保持 `1.0`。
 
 ## 10. 状态定义
 
@@ -690,8 +718,10 @@ accepted、queued、running、waiting_user、completed、failed、cancel_request
 | 401 | AUTH_REQUIRED | Token 缺失或无效 |
 | 403 | LOCAL_ONLY | 非本机访问 |
 | 404 | SESSION_NOT_FOUND | 会话不存在 |
+| 404 | WORKSPACE_NOT_FOUND | 工作区不存在或已删除，`retryable: false` |
 | 404 | TASK_NOT_FOUND | 插件任务不存在 |
 | 409 | BINDING_VERSION_CONFLICT | 绑定版本冲突 |
+| 409 | NO_BOUND_SESSION | 当前没有绑定 DSH 工作会话，`retryable: false` |
 | 409 | TASK_NOT_IN_CURRENT_SESSION | 任务不属于当前绑定会话 |
 | 409 | IDEMPOTENCY_CONFLICT | 幂等键对应不同请求内容 |
 | 409 | TASK_TERMINAL | 任务已结束，不能继续引导/取消 |

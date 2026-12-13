@@ -46,7 +46,7 @@ export async function verifyM1({ root, origin, token, restart }) {
   let client = gateway({ origin, token });
   const file = join(root, 'm1-ready.json');
   await eventual(() => existsSync(file), Boolean, 'prepared DSH sessions');
-  const { a, b, c, failure } = JSON.parse(await readFile(file, 'utf8'));
+  const { a, b, c, workspaceId, hiddenWorkspaceId, failure } = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(failure, undefined);
   assert.ok(a && b && c && new Set([a, b, c]).size === 3);
   const getTask = (id) => success(client.getTask(id));
@@ -96,10 +96,11 @@ export async function verifyM1({ root, origin, token, restart }) {
     await reject(client.submitTask({ instruction: 'unused', expected_binding_version: 0 }), 409, 'NO_BOUND_SESSION');
     const caps = await success(client.capabilities());
     assert.equal(caps.sessions.search, true);
-    assert.equal(caps.sessions.handover_summary, false);
+    assert.equal(caps.sessions.handover_summary, true);
+    assert.equal(caps.sessions.workspaces, true);
     assert.equal(caps.tasks.submit, true);
     assert.equal(caps.tasks.exact_cancel, false);
-    assert.deepEqual(caps.events, { sse: true, replay: true, levels: false });
+    assert.deepEqual(caps.events, { sse: true, replay: true, levels: true });
     assert.equal((await success(client.listSessions({ limit: 1 }))).has_more, true);
     const searched = await success(client.listSessions({ query: 'searchable sandbox primer' }));
     assert.ok(searched.items.some((session) => session.session_id === a));
@@ -107,9 +108,9 @@ export async function verifyM1({ root, origin, token, restart }) {
     for (const item of searched.items) assert.equal(Object.hasOwn(item, 'cwd'), false);
     await reject(client.getSession('missing-session'), 404, 'SESSION_NOT_FOUND');
     await reject(client.getTask('missing-task'), 404, 'TASK_NOT_FOUND');
-    await reject(client.handoverSummary(a), 422, 'CAPABILITY_UNAVAILABLE');
-    await reject(client.createSession({ expected_binding_version: 0 }), 422, 'CAPABILITY_UNAVAILABLE');
-    await reject(client.cancelTask('missing-task', { expected_binding_version: 0 }), 422, 'CAPABILITY_UNAVAILABLE');
+    assert.match((await success(client.handoverSummary(a))).goal, /searchable sandbox primer/);
+    await reject(client.createSession({ workspace_id: randomUUID(), expected_binding_version: 0 }), 404, 'WORKSPACE_NOT_FOUND');
+    await reject(client.cancelTask('missing-task', { expected_binding_version: 0 }), 404, 'TASK_NOT_FOUND');
 
     const rawHeaders = { 'Content-Type': 'application/json', 'Idempotency-Key': 'm1-raw-key' };
     assert.equal((await raw('/binding', { method: 'PUT', headers: rawHeaders, body: '{' })).status, 400);
@@ -139,7 +140,7 @@ export async function verifyM1({ root, origin, token, restart }) {
     const bind = registry.snapshot().handlers.get('qi_bind_session').handler;
     const bound = await bind({ session_id: a, expected_binding_version: 0 }, { callId: 'm1-takeover', signal: timeout() });
     assert.equal(bound.ok, true);
-    assert.equal(bound.handover, 'SUMMARY_UNAVAILABLE');
+    assert.match(bound.handover.goal, /searchable sandbox primer/);
     const version = bound.data.binding_version;
     assert.equal(version, 1);
     assert.equal((await success(client.bind({ session_id: a, expected_binding_version: version }))).binding_version, version);
@@ -230,6 +231,7 @@ export async function verifyM1({ root, origin, token, restart }) {
       sessionId: a, body: { instruction: 'm1-fixture: recovery after native acceptance', expected_binding_version: 1 } };
     const beforeNative = { key: 'm1-recovery-before', taskId: `qi-task-${randomUUID()}`, requestId: `qi-req-${randomUUID()}`,
       sessionId: b, body: { instruction: 'm1-fixture: recovery before native invocation', expected_binding_version: binding.binding_version } };
+    const unsentTask = `qi-task-${randomUUID()}`;
     const command = join(root, 'recovery-prompt.json');
     await writeFile(`${command}.tmp`, JSON.stringify({ requestId: afterNative.requestId }));
     await rename(`${command}.tmp`, command);
@@ -253,6 +255,14 @@ export async function verifyM1({ root, origin, token, restart }) {
               binding_version_at_submit: reserved.body.expected_binding_version, status: 'submitting',
               created_at: time, updated_at: time, idempotency_key: keyId, baseline_seq: baseline });
           }
+          const guideId = `qi-guide-${randomUUID()}`;
+          const key = fingerprint('idempotency-key', 'm2-unsent-guidance');
+          const cursor = store.follower(b).cursor;
+          store.saveRequest(key, { fingerprint: 'fixture-reserved-guidance', taskId: unsentTask, guidanceId: guideId });
+          store.saveTask({ task_id: unsentTask, request_id: `qi-req-${randomUUID()}`, session_id: b,
+            binding_version_at_submit: binding.binding_version, status: 'queued', created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(), turn_end: cursor, last_outcome: { kind: 'completed', seq: cursor },
+            guidance: { [guideId]: { id: guideId, key, phase: 'pending', delivery: 'queue', bindingVersion: binding.binding_version } } });
         });
       } finally { store.close(); }
     });
@@ -262,6 +272,7 @@ export async function verifyM1({ root, origin, token, restart }) {
     assert.deepEqual(await success(client.getBinding()), binding);
     assert.deepEqual(await success(client.getReportingMode()), changedMode);
     assert.equal((await getTask(question.task_id)).status, 'completed');
+    await taskState(unsentTask, 'completed');
     await taskState(afterNative.taskId, 'completed');
     assert.notEqual((await success(client.sync())).event_cursor, beforeRestart);
     await reject(client.getTask(beforeNative.taskId), 404, 'TASK_NOT_FOUND');
@@ -278,11 +289,96 @@ export async function verifyM1({ root, origin, token, restart }) {
     const unbound = await success(client.unbind({ expected_binding_version: binding.binding_version }));
     assert.equal(unbound.binding_version, binding.binding_version + 1);
     assert.deepEqual(await success(client.getBinding()), { bound: false, session_id: null, binding_version: unbound.binding_version });
+
+    const workspaceList = await success(client.listWorkspaces());
+    assert.deepEqual(new Set(workspaceList.items.map((item) => item.workspace_id)), new Set([workspaceId, hiddenWorkspaceId]));
+    assert.ok(workspaceList.items.every((item) => Object.keys(item).length === 3));
+    const scoped = await success(client.listSessions({ workspace_id: workspaceId }));
+    assert.deepEqual(scoped.items.map((item) => [item.session_id, item.workspace_id]), [[a, workspaceId]]);
+    assert.deepEqual((await success(client.listSessions({ workspace_id: workspaceId, query: 'searchable sandbox primer' }))).items, scoped.items);
+    const trusted = createDshTools(client, () => true, new Set([workspaceId])).registry.snapshot().handlers;
+    const context = { callId: 'm2-list', signal: timeout() };
+    const listed = await trusted.get('qi_list_workspaces').handler({}, context);
+    assert.deepEqual(listed.data.items.map((item) => item.workspace_id), [workspaceId]);
+    assert.equal((await trusted.get('qi_list_sessions').handler({ workspace_id: hiddenWorkspaceId }, context)).code, 'PERMISSION_DENIED');
+    await reject(client.createSession({ workspace_id: workspaceId, expected_binding_version: 0 }), 409, 'BINDING_VERSION_CONFLICT');
+    const creation = client.createSession({ workspace_id: workspaceId, expected_binding_version: unbound.binding_version });
+    const made = await success(creation);
+    assert.equal(made.bound, true);
+    assert.equal(made.binding_version, unbound.binding_version + 1);
+    const summary = await success(client.handoverSummary(made.session_id));
+    assert.equal(summary.goal, '');
+    assert.ok(summary.unknowns.length);
+    assert.equal((await success(client.getSession(made.session_id))).workspace_id, workspaceId);
+
+    listened = listen((await success(client.sync())).event_cursor);
+    const v = { expected_binding_version: made.binding_version };
+    const active = await success(client.submitTask({ ...v, instruction: 'm1-fixture: gate m2-primary' }));
+    await eventual(() => existsSync(join(root, 'm2-primary-entered')), Boolean, 'M2 primary round entered');
+    await taskState(active.task_id, 'running');
+    await reject(client.cancelTask(active.task_id, v), 409, 'CANCEL_UNSAFE');
+    const steer = client.guideTask(active.task_id, { ...v, delivery: 'steer', instruction: 'M2 same-round steer' });
+    const steered = await success(steer);
+    assert.equal(steered.delivery, 'steer');
+    assert.deepEqual(await success(steer), steered);
+    const queue = client.guideTask(active.task_id, { ...v, delivery: 'queue', instruction: 'm1-fixture: gate m2-guidance' });
+    const guided = await success(queue);
+    assert.equal(guided.delivery, 'queue');
+    assert.deepEqual(await success(queue), guided);
+    await reject(client.guideTask(active.task_id, { ...v, delivery: 'steer', instruction: 'must not steer past a queue' }), 409, 'STEER_UNSAFE');
+    const removable = await success(client.submitTask({ ...v, instruction: 'm1-fixture: gate m2-cancelled' }));
+    await taskState(removable.task_id, 'queued');
+    const cancellation = client.cancelTask(removable.task_id, v);
+    assert.equal((await success(cancellation)).status, 'cancel_requested');
+    await taskState(removable.task_id, 'cancelled');
+    assert.equal((await success(cancellation)).status, 'cancel_requested');
+    await eventSeen(removable.task_id, 'task.cancel_requested');
+    await eventSeen(removable.task_id, 'task.cancelled');
+    await signalFor('m2-primary-release');
+    await eventual(() => existsSync(join(root, 'm2-guidance-entered')), Boolean, 'M2 guidance round entered');
+    await taskState(active.task_id, 'running');
+    assert.equal(seen.filter(({ event }) => event.task_id === active.task_id && event.type === 'task.completed').length, 0);
+    await signalFor('m2-guidance-release');
+    await taskState(active.task_id, 'completed');
+    await eventSeen(active.task_id, 'task.completed');
+    assert.equal(seen.filter(({ event }) => event.task_id === active.task_id && event.type === 'task.completed').length, 1);
+    assert.equal(existsSync(join(root, 'm2-cancelled-entered')), false);
+    assert.deepEqual(await success(creation), made);
+    await reject(client.guideTask(active.task_id, { ...v, delivery: 'queue', instruction: 'too late' }), 409, 'TASK_TERMINAL');
+
+    const guideOnly = await success(client.submitTask({ ...v, instruction: 'm1-fixture: gate m2-beforecancel' }));
+    await eventual(() => existsSync(join(root, 'm2-beforecancel-entered')), Boolean, 'turn before guided cancellation');
+    const unrelated = await success(client.submitTask({ ...v, instruction: 'm1-fixture: gate m2-unrelated' }));
+    for (const name of ['m2-removedone', 'm2-removedtwo']) {
+      await success(client.guideTask(guideOnly.task_id, { ...v, delivery: 'queue', instruction: `m1-fixture: gate ${name}` }));
+    }
+    await signalFor('m2-beforecancel-release');
+    await eventual(() => existsSync(join(root, 'm2-unrelated-entered')), Boolean, 'unrelated turn ahead of queued guidance');
+    await taskState(guideOnly.task_id, 'queued');
+    await success(client.cancelTask(guideOnly.task_id, v));
+    await taskState(guideOnly.task_id, 'cancelled');
+    await taskState(unrelated.task_id, 'running');
+    await signalFor('m2-unrelated-release');
+    await taskState(unrelated.task_id, 'completed');
+    assert.ok(['m2-removedone', 'm2-removedtwo'].every((name) => !existsSync(join(root, `${name}-entered`))));
+
+    for (const [mode, kind, notify] of [['detailed', 'm2-detail', true], ['brief', 'm2-brief', false], ['brief', 'm2-high', true]]) {
+      await success(client.setReportingMode(mode));
+      const reported = await success(client.submitTask({ ...v, instruction: `m1-fixture: report ${kind}` }));
+      const progress = await eventSeen(reported.task_id, 'task.progress');
+      assert.equal(progress.event.level, 'L1');
+      assert.equal(progress.event.notify, notify);
+      assert.equal(progress.speak, notify);
+      if (kind === 'm2-high') assert.match(progress.event.summary, /连续三次失败/);
+      await signalFor(`${kind}-release`);
+      await taskState(reported.task_id, 'completed');
+    }
     return { binding: 'takeover, duplicate, conflict, switch, unbind and restart', tasks: 'accepted, queued, running, waiting_user, completed, failed',
       pendingInput: 'approval, legacy and timed questions; old legacy wait degrades safely after bundle reload',
       events: 'gateway resync, replay, heartbeat, L2, terminal and old binding isolation',
       reporting: 'persisted across host restart', recovery: 'reservations before native prompt and after native acceptance reconcile on restart',
-      health: 'same native WebServer', privacy: 'no fixture details in events' };
+      health: 'same native WebServer', privacy: 'no fixture details in events',
+      m2: 'workspace whitelist and archive filtering, create and replay, real handover, steer and queue, guarded cancellation, one guided-task terminal event and L1 filtering in both modes' };
   } finally {
     heart.abort();
     await listened?.();

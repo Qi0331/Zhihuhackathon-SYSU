@@ -40,7 +40,7 @@ function output(result: DshResult, effect: boolean, select: Projection) {
 }
 
 // Keep this instance for the lifetime of one trusted voice session, including reconnects.
-export function createDshTools(client: Client, authorize: Permission) {
+export function createDshTools(client: Client, authorize: Permission, workspaceIds: ReadonlySet<string> = new Set()) {
   const registry = new MossToolRegistry();
   const effects = new Map<string, { fingerprint: string; op: DshOperation; result: Promise<DshResult> }>();
   function add(name: string, description: string, properties: Record<string, JsonSchema>, required: string[],
@@ -52,6 +52,16 @@ export function createDshTools(client: Client, authorize: Permission) {
       Object.freeze(args); // All declared parameters are scalars.
       if (await authorize(name, args, context) !== true) return { ok: false, code: 'PERMISSION_DENIED' };
       if (context.signal.aborted) return { ok: false, code: 'CALL_ABORTED' };
+      if (name === 'qi_list_workspaces' || (name === 'qi_list_sessions' && args.workspace_id !== undefined)) {
+        if (args.workspace_id !== undefined && !workspaceIds.has(args.workspace_id as string)) {
+          return { ok: false, code: 'PERMISSION_DENIED' };
+        }
+        const caps = await client.capabilities().send(context.signal);
+        if (caps.kind !== 'success') return output(caps, false, select);
+        if (!record(caps.data) || !record(caps.data.sessions) || caps.data.sessions.workspaces !== true) {
+          return { ok: false, code: 'CAPABILITY_UNAVAILABLE' };
+        }
+      }
       if (!effect) return output(await prepare(args).send(context.signal), false, select);
       const fingerprint = JSON.stringify([name, Object.keys(args).sort().map(key => [key, args[key]])]);
       let entry = effects.get(context.callId);
@@ -84,11 +94,24 @@ export function createDshTools(client: Client, authorize: Permission) {
   const pick = (...fields: string[]): Projection => data => project(data, fields);
   const v = (a: Args) => ({ expected_binding_version: a.expected_binding_version as number });
   const instruction = { type: 'string', minLength: 1, maxLength: 16000 } as const;
+  const workspaceAllowed = (data: Args) => typeof data.workspace_id === 'string' && workspaceIds.has(data.workspace_id);
+  const sessionProjection = (data: unknown) => project(data,
+    record(data) && workspaceAllowed(data) ? [...sessionFields, 'workspace_id'] : sessionFields);
 
-  add('qi_list_sessions', '列出或检索可接管的会话。', { query: text, limit: { type: 'integer', minimum: 1, maximum: 20 } }, [], false,
-    a => client.listSessions({ query: a.query as string | undefined, limit: a.limit as number | undefined }), d => list(d, sessionFields));
+  add('qi_list_workspaces', '列出已授权的 DSH 工作区，用于按名称选择创建或查找会话。', {}, [], false,
+    () => client.listWorkspaces(), d => {
+      const result = list(d, ['workspace_id', 'title', 'updated_at']);
+      return { items: result.items.filter(workspaceAllowed) };
+    });
+  add('qi_list_sessions', '列出或检索可接管的会话，可按已授权工作区筛选。',
+    { query: text, workspace_id: text, limit: { type: 'integer', minimum: 1, maximum: 20 } }, [], false,
+    a => client.listSessions({ query: a.query as string | undefined, limit: a.limit as number | undefined,
+      workspace_id: a.workspace_id as string | undefined }), d => {
+      const result = list(d, [...sessionFields, 'workspace_id']);
+      return { ...result, items: result.items.map(sessionProjection) };
+    });
   add('qi_get_session', '查询指定会话的公开状态。', { session_id: text }, ['session_id'], false,
-    a => client.getSession(a.session_id as string), pick(...sessionFields));
+    a => client.getSession(a.session_id as string), sessionProjection);
   add('qi_get_binding', '查询当前绑定及版本；写操作使用用户作出决定时的版本。', {}, [], false,
     () => client.getBinding(), pick(...bindingFields));
   add('qi_create_session', '在授权工作区创建并绑定会话，检查返回的 created 和 bound。', { workspace_id: text, ...expected },
@@ -109,7 +132,7 @@ export function createDshTools(client: Client, authorize: Permission) {
     { task_id: text, instruction, delivery: { enum: ['steer', 'queue'] }, ...expected },
     ['task_id', 'instruction', 'delivery', 'expected_binding_version'], true,
     a => client.guideTask(a.task_id as string, { instruction: a.instruction as string, delivery: a.delivery as 'steer' | 'queue', ...v(a) }),
-    pick('task_id', 'session_id', 'status'));
+    pick('task_id', 'session_id', 'status', 'guidance_id', 'delivery', 'task_status', 'binding_version'));
   add('qi_cancel_task', '用户明确要求停止指定工作时请求精准取消，cancel_requested 表示等待确认。',
     { task_id: text, reason: text, ...expected }, ['task_id', 'expected_binding_version'], true,
     a => client.cancelTask(a.task_id as string, { reason: a.reason as string | undefined, ...v(a) }), pick('task_id', 'status'));

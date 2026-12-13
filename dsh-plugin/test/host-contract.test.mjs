@@ -34,6 +34,7 @@ async function mount(t, options = {}) {
         getOrigin: () => options.origin ?? 'http://127.0.0.1:3100',
       },
       get(service) {
+        if (service === 'workspaceController') return undefined;
         assert.equal(service, 'sessionController');
         return options.controller === null ? undefined : { ...controller, ...options.controller };
       },
@@ -68,7 +69,10 @@ test('registers a reversible anonymous prefix and reports valid V1.0 health', as
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, { request_id: 'requested-id', data: { status: 'ok', api_version: '1.0', plugin_version: '0.1.0' } });
   assert.equal((await host.request({ method: 'POST' })).body.error.code, 'INVALID_ARGUMENT');
-  assert.equal((await host.request({ url: `${basePath}/capabilities` })).body.data.sessions.create, false);
+  const capabilities = (await host.request({ url: `${basePath}/capabilities` })).body.data;
+  assert.equal(capabilities.sessions.create, true);
+  assert.equal(capabilities.sessions.workspaces, false);
+  assert.equal(capabilities.tasks.exact_cancel, false);
   assert.match((await host.request({ headers: { ...auth, 'x-request-id': 'x'.repeat(129) } })).body.request_id, /^[a-f0-9-]{36}$/);
   host.unmount();
 });

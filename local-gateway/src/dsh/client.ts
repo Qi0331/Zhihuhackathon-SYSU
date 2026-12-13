@@ -10,7 +10,7 @@ export type TaskStatus = 'accepted' | 'queued' | 'running' | 'waiting_user' | 'c
   'failed' | 'cancel_requested' | 'cancelled' | 'unknown';
 type Mode = 'brief' | 'detailed';
 const pluginCodes = new Set([
-  'INVALID_ARGUMENT', 'AUTH_REQUIRED', 'LOCAL_ONLY', 'NO_BOUND_SESSION', 'SESSION_NOT_FOUND',
+  'INVALID_ARGUMENT', 'AUTH_REQUIRED', 'LOCAL_ONLY', 'NO_BOUND_SESSION', 'SESSION_NOT_FOUND', 'WORKSPACE_NOT_FOUND',
   'TASK_NOT_FOUND', 'BINDING_VERSION_CONFLICT', 'TASK_NOT_IN_CURRENT_SESSION', 'IDEMPOTENCY_CONFLICT',
   'TASK_TERMINAL', 'STEER_UNSAFE', 'CANCEL_UNSAFE', 'CAPABILITY_UNAVAILABLE', 'DSH_UNAVAILABLE', 'INTERNAL_ERROR'
 ]);
@@ -102,8 +102,9 @@ export function createDshClient(env: Record<string, string | undefined>, transpo
         headers, signal, redirect: 'error', credentials: 'omit', cache: 'no-store'
       });
     },
-    listSessions: (params: { query?: string; limit?: number } = {}) =>
-      prepare('GET', '/sessions' + query({ query: params.query, limit: params.limit }), undefined, responseShape.sessions),
+    listWorkspaces: () => prepare('GET', '/workspaces', undefined, responseShape.workspaces),
+    listSessions: (params: { query?: string; limit?: number; workspace_id?: string } = {}) =>
+      prepare('GET', '/sessions' + query(params), undefined, responseShape.sessions),
     createSession: (input: CreateSession) => prepare('POST', '/sessions', input, responseShape.created),
     getSession: (id: string) => prepare('GET', '/sessions/' + segment(id), undefined, responseShape.session),
     getBinding: () => prepare('GET', '/binding', undefined, responseShape.binding),
@@ -111,15 +112,15 @@ export function createDshClient(env: Record<string, string | undefined>, transpo
     unbind: (input: Version) => prepare('POST', '/binding/unbind', input, responseShape.unbound),
     submitTask: (input: Version & { instruction: string }) => prepare('POST', '/tasks', input, responseShape.accepted),
     listTasks: (params: { status?: TaskStatus; limit?: number; session_id?: string } = {}) =>
-      prepare('GET', '/tasks' + query({ status: params.status, limit: params.limit, session_id: params.session_id }), undefined, data => Array.isArray(data) || responseShape.record(data)),
+      prepare('GET', '/tasks' + query({ status: params.status, limit: params.limit, session_id: params.session_id }), undefined, responseShape.tasks),
     getTask: (id: string) => prepare('GET', '/tasks/' + segment(id), undefined, responseShape.task),
     guideTask: (id: string, input: Version & { instruction: string; delivery: 'steer' | 'queue' }) =>
-      prepare('POST', '/tasks/' + segment(id) + '/guidance', input),
+      prepare('POST', '/tasks/' + segment(id) + '/guidance', input, responseShape.guidance),
     cancelTask: (id: string, input: Version & { reason?: string }) =>
       prepare('POST', '/tasks/' + segment(id) + '/cancel', input, responseShape.cancelRequested),
     handoverSummary: (id: string) => prepare('POST', '/sessions/' + segment(id) + '/handover-summary', undefined, responseShape.summary),
     getReportingMode: () => prepare('GET', '/reporting-mode', undefined, responseShape.mode),
-    setReportingMode: (mode: Mode) => prepare('PUT', '/reporting-mode', { mode }),
+    setReportingMode: (mode: Mode) => prepare('PUT', '/reporting-mode', { mode }, responseShape.mode),
     health: () => prepare('GET', '/health', undefined, responseShape.health),
     capabilities: () => prepare('GET', '/capabilities'),
     sync: () => prepare('GET', '/sync')

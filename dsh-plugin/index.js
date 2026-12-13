@@ -16,7 +16,8 @@ export const inject = ['webServer'];
 
 const forwarded = ['forwarded', 'x-forwarded-for', 'x-real-ip'];
 const digest = (value) => createHash('sha256').update(value).digest();
-const bodyRoutes = new Set(['PUT /binding', 'POST /binding/unbind', 'POST /tasks', 'PUT /reporting-mode']);
+const bodyRoutes = new Set(['PUT /binding', 'POST /binding/unbind', 'POST /sessions', 'POST /tasks',
+  'POST /tasks/:id/guidance', 'POST /tasks/:id/cancel', 'PUT /reporting-mode']);
 
 function requestRoute(raw) {
   requireInput(typeof raw === 'string' && (raw === basePath || raw.startsWith(`${basePath}/`)));
@@ -57,7 +58,8 @@ export function apply(ctx) {
     prepareStorage(paths);
     tokenDigest = digest(loadToken(paths.tokenFile, { create: true }).token);
     store = openStore(paths.dataDir);
-    service = createService({ store, controller: () => ctx.get('sessionController'), cursorField: process.env.QI_SYNC_CURSOR_FIELD });
+    service = createService({ store, controller: () => ctx.get('sessionController'),
+      workspaceController: () => ctx.get('workspaceController'), allowCwd: process.env.QI_DSH_ALLOW_CWD === '1' });
   } catch {
     store?.close();
     // An explicitly configured credential can still authenticate a diagnostic
