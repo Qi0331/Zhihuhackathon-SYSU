@@ -19,7 +19,7 @@
 | --- | --- |
 | 查看硬件同学交付的 ESP-IDF 工程 | [固件源码与板型配置](firmware/README.md) |
 | 用小七的麦克风和喇叭对话，测试打断和个人记忆 | [ST7789 板端启动与实测指南](local-gateway/st7789/README.md) |
-| 在电脑上管理资料、提醒与待确认记忆 | [本机个人空间与启动方式](local-gateway/st7789/README.md#本机启动) |
+| 安装 M1 插件并检查 DSH 本机连接 | [DSH 插件安装与自检](dsh-plugin/README.md) |`n| 在电脑上管理资料、提醒与待确认记忆 | [本机个人空间与启动方式](local-gateway/st7789/README.md#本机启动) |
 | 在新电脑运行小七 | [下载与首次配置](local-gateway/st7789/README.md#新电脑准备) · [随仓库分发的 Qi Mem 内核](local-gateway/st7789/qi-mem/README.md) |
 | 启用 DeepSeek 整理长期记忆 | [模式选择、Key 配置与实测示例](local-gateway/st7789/README.md#选择记忆模式) |
 | 连接桌面网关与 DSH 插件，验证工具和事件汇报 | [桌面网关联调指南](local-gateway/EVENING_TEST.md) |
@@ -55,6 +55,7 @@
 - [跨模块接口规范导航](docs/protocols/README.md)
 - [现行技术调研导航](docs/research/README.md)
 - [开源复用与社区插件功能差距](docs/research/08-open-source-reuse-and-plugin-gaps.md)
+- [小七 DSH 插件设计及 M1 验证](docs/dsh-plugin/README.md)
 - [本地语音网关开发说明](local-gateway/README.md)
 - [小七板载麦克风：ST7789 语音网关、个人记忆与外放打断复测](local-gateway/st7789/README.md)
 - [今晚网关联调：启动命令、配置和验收场景](local-gateway/EVENING_TEST.md)
@@ -74,6 +75,8 @@
 产品层架构已确认；MOSS/DSH 联调、会话接管、关键事件汇报、全双工及 AEC、知乎实际调用、会话级知识权限等仍待验证。现有仓库文档及候选设计不是交付完成证明。
 
 截至 2026-12-06，DSH 接口契约、工具运行时、HTTP 客户端、业务工具、事件订阅及桌面宿主已合入 main。下一项业务网关验收是使用真实插件跑通工作流。[桌面宿主 PR #10](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/10)
+
+小七插件 M1 已在本机 DSH 0.2.1-rc.3 连通真实网关 HTTP/SSE 客户端，覆盖绑定、任务、事件、汇报模式和恢复。009 的真实语音与设备验收待执行。 [M1 宿主验证结果](docs/dsh-plugin/08-m1-host-validation.md)
 
 板端语音见 [PR #11](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/11)；[个人记忆 PR #12](https://github.com/Qi0331/Zhihuhackathon-SYSU/pull/12) 基于 #11，包含完整板端测试入口。已在实机观察到 MOSS 对话与本地保存回执。新版自动保存、重开存档和自然提问已通过本地回归，用户于 2026-12-06 反馈本轮板端记忆复测通过。
 

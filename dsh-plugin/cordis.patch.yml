@@ -1,0 +1,5 @@
+# Bundle layout adapted from dsh-moss-live 7b105402. See LICENSE.dsh-moss-live.
+- insert:
+    - id: qi-dsh-plugin
+      name: qi-dsh-plugin
+      config: {}

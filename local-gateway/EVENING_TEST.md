@@ -1,6 +1,6 @@
 # 小七桌面网关联调入口
 
-当前状态：网关已有可启动的桌面宿主，代码待集中测试。测试分支 `feat/gateway-host` 包含 005–008 及宿主增量。测试时可直接检出这个分支，无需先合并前置 PR。
+当前版本已用真实 DSH 0.2.1-rc.3 和 M1 插件跑通 HTTP/SSE、待播落盘及恢复。009 还需在真实 MOSS 语音和设备链路上验收。在包含网关和 M1 插件的检出目录联调。 [插件安装](../dsh-plugin/README.md) · [M1 验收记录](../docs/dsh-plugin/08-m1-host-validation.md)
 
 ## 开始前两边对齐
 
@@ -8,17 +8,16 @@
 | --- | --- |
 | 网关电脑 | Node.js ≥22.19、Python 3、可用的默认麦克风和输出设备；建议使用耳机，减少回声 |
 | MOSS | 可用的 MOSS_API_KEY，真实语音连接会使用服务额度 |
-| DSH 插件 | 正在运行的 V1.0 本机 HTTP/SSE 路由、宿主 origin、独立 Token、测试工作区 ID，以及 /sync 顶层事件游标的实际字段名 |
-| 测试数据 | 单独的测试工作区、一条可接管的已有会话、一条便于引导和取消的测试任务 |
+| DSH 插件 | 正在运行的本机 HTTP/SSE 路由、宿主 origin、独立 Token，以及 `/sync` 顶层游标字段（M1 默认 `event_cursor`） |
+| 测试数据 | 单独的测试工作区和两条可接管的已有会话，用于任务提交与绑定切换 |
 
-桌面适配器采用默认设备的 16 kHz 单声道输入与 48 kHz 输出。硬件板、AEC 和设备通信单独验收。本轮没有运行测试套件或调用真实服务。
+桌面适配器采用默认设备的 16 kHz 单声道输入与 48 kHz 输出。硬件板、AEC 和设备通信单独验收。
 
 ## 启动（PowerShell）
 
 在仓库根目录执行：
 
 ```powershell
-git switch feat/gateway-host
 cd local-gateway
 npm install
 python -m pip install sounddevice
@@ -26,7 +25,7 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 notepad .env
 ```
 
-填写 `QI_DSH_ORIGIN`（例如 `http://127.0.0.1:<宿主端口>`，用实际数字替换端口）、`QI_DSH_API_TOKEN`、`MOSS_API_KEY`、`QI_SYNC_CURSOR_FIELD` 和 `QI_WORKSPACE_IDS`（可创建会话的工作区 ID，多个用逗号分隔）。`QI_AUDIO_PYTHON` 指向已装 sounddevice 的解释器；`QI_GATEWAY_PROFILE` 用来隔离不同本地用户或插件数据集。真实凭证只放本机。
+填写 `QI_DSH_ORIGIN`（例如 `http://127.0.0.1:<宿主端口>`，用实际数字替换端口）、`QI_DSH_API_TOKEN`、`MOSS_API_KEY`，并将 `QI_SYNC_CURSOR_FIELD` 设成插件实际字段（默认 `event_cursor`）。`QI_AUDIO_PYTHON` 指向已装 sounddevice 的解释器，`QI_GATEWAY_PROFILE` 用来隔离不同本地用户或插件数据集。真实凭证只放本机。M1 使用已有会话，创建会话的 `QI_WORKSPACE_IDS` 供后续支持该能力时配置。
 
 ```powershell
 npm test
@@ -40,10 +39,10 @@ npm start
 | 场景 | 操作和可观察结果 |
 | --- | --- |
 | 已有会话交接 | 说“接管刚才的测试项目”。绑定后应主动汇报目标和剩余工作。摘要不可用时应告知已绑定及摘要缺失。 |
-| 语音与任务分别停止 | 提交测试任务，打断播报或输入 end；在 DSH 上确认任务继续。另行明确取消指定测试任务，核对任务 ID、受理状态与最终结果。 |
+| 语音与任务分别停止 | 提交测试任务，打断播报或输入 end；在 DSH 上确认任务继续。精准取消随 M2 能力验收，M1 应返回能力不可用。 |
 | 离线待播 | end 后由插件产生应播事件及后续普通事件。网关应继续接收，主动打开输出播报。暂时断开音频或 MOSS 后恢复，待播事件应可重试。 |
 | 切换和重复投递 | 旧任务排队待播时切换绑定；旧提醒应被跳过。同一事件 ID 重送不会重新加入待播队列。 |
-| 汇报模式和恢复 | 检查简要/详细模式下的 L1、L2 和必报终态。断开 SSE 后恢复，核对 Last-Event-ID。发生游标过期时应重新同步。 |
+| 汇报模式和恢复 | 检查两种模式都能汇报 L2 和必报终态，L1 筛选随 M2 验收。断开 SSE 后恢复，核对 Last-Event-ID。发生游标过期时应重新同步。 |
 | 真实音频 | 确认双向能听到声音、打断可停止实际输出；检查 MOSS 接受汇报与设备播放完成两种回执。 |
 
 事件、快照、游标和待播记录保存在当前账户的 `~/.qi-gateway/`，按插件 origin 与 profile 隔离。只运行一个相同配置实例。MOSS 已接收而本地尚未记账时进程崩溃，恢复后仍存在重复播报窗口；以真实服务的事件去重和音频表现验收。遇到问题记录分支提交、场景、事件或任务 ID、预期和实际结果，请勿上传 .env、私人摘要或数据库。
