@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline';
-import { VoiceSchedule } from './scheduling.mjs';
+import { VoiceSchedule, stillPending } from './scheduling.mjs';
 import { createDshClient } from '../dist/dsh/client.js';
 import { createDshTools } from '../dist/dsh/tools.js';
 import { consumeDshEvents } from '../dist/dsh/events.js';
@@ -30,6 +30,7 @@ async function main(env) {
     return new Promise(resolve => {
       const done = ok => {
         approvals.delete(nonce);
+        changed();
         ctx.signal.removeEventListener('abort', abort);
         resolve(ok && interactive);
       };
@@ -39,7 +40,7 @@ async function main(env) {
     });
   }
   const tools = createDshTools(client, authorize, workspaces);
-  let notify, revision = 0;
+  let notify, revision = 0, synced = false;
   function changed() { revision++; notify?.(); }
   const start = performance.now(), refs = new Map();
   function trace(stage, id) {
@@ -48,6 +49,7 @@ async function main(env) {
     console.log(JSON.stringify({ stage, ref: refs.get(id), ms: Math.round(performance.now() - start) }));
   }
   const schedule = new VoiceSchedule(store, env.QI_VOICE_SCHEDULING, changed, trace, notice);
+  if (schedule.extended) schedule.protected = () => approvals.size || !synced;
   if (store.uncertain()) notice('有汇报未确认播完，请核对任务状态。');
   function stopRun(run) {
     audio?.stop(run);
@@ -134,7 +136,6 @@ async function main(env) {
 
   const signal = stop.signal;
   signal.addEventListener('abort', changed);
-  let synced = false;
   async function matches(event) {
     const result = await client.getBinding().send(signal);
     if (result.kind !== 'success') throw new Error('Binding unavailable');
@@ -146,6 +147,8 @@ async function main(env) {
       try {
         const event = synced && !approvals.size && schedule.select();
         if (event) {
+          const target = schedule.extended ? schedule.plan()?.target : undefined;
+          const turn = schedule.turn;
           trace('prepare', event.id);
           if (!await matches(event)) {
             store.mark(event.id, 'obsolete');
@@ -154,12 +157,30 @@ async function main(env) {
           await wake();
           const epoch = voice.epoch;
           if (epoch === undefined) throw new Error('Voice unavailable');
+          if (schedule.extended) {
+            let valid;
+            try {
+              valid = await stillPending(client, event, signal);
+            } catch {
+              store.retryQuestion(event.id);
+              trace('retry_question', event.id);
+              notice('待决状态暂时无法核实，保留问题等待重试。');
+              continue;
+            }
+            if (!valid) {
+              store.mark(event.id, 'obsolete');
+              trace('obsolete', event.id);
+              continue;
+            }
+          }
           if (!await matches(event)) {
             store.mark(event.id, 'obsolete');
+            trace('obsolete', event.id);
             continue;
           }
-          if (!approvals.size && !signal.aborted && voice.epoch === epoch) {
-            await schedule.deliver(voice, event, epoch, signal);
+          if (synced && !approvals.size && !signal.aborted && voice.epoch === epoch &&
+              (!schedule.extended || turn === schedule.turn)) {
+            await schedule.deliver(voice, event, epoch, signal, target, run => audio.stop(run));
             lastActivity = Date.now();
             if (!schedule.enabled) continue;
           }
@@ -194,14 +215,17 @@ async function main(env) {
       },
       enqueueEvent: async (event, speak, status) => {
         if (speak) trace('sse', event.event_id);
-        store.enqueue(event, speak, status, schedule.enabled);
+        store.enqueue(event, speak, status, schedule.enabled, schedule.extended);
         if (speak) trace('queued', event.event_id);
         if (schedule.enabled && ['session.bound','session.unbound'].includes(event.type))
           schedule.changed(event.binding_version_at_event, stopRun);
         if (schedule.enabled) changed();
       },
       checkpoint: async id => store.checkpoint(id),
-      onRecovery: () => notice('事件订阅正在恢复，请核对插件、Token 和快照游标配置。')
+      onRecovery: reason => {
+        if (schedule.extended && reason === 'snapshot') synced = false;
+        notice('事件订阅正在恢复，请核对插件、Token 和快照游标配置。');
+      }
     }, signal, store.cursor)]);
   } finally {
     shutdown();

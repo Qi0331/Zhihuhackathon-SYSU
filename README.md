@@ -28,7 +28,7 @@
 | 不接板复测 DSH 工作流工具 | [模拟设备与回退](local-gateway/st7789/README.md#dsh-工作流工具) · [M4-1 至 M4-3 宿主矩阵与结果](docs/dsh-plugin/19-m4-workflow-validation.md) |
 | 复测主动汇报、原生单选与操作确认 | [M4-4 至 M4-6 模拟语音与真实工作模型记录](docs/dsh-plugin/20-m4-voice-validation.md) |
 | 用模拟设备跑一轮真实语音写码任务 | [首次实测](docs/dsh-plugin/32-software-dialogue.md) · [Flash 摘要与 MOSS 提交回复](docs/dsh-plugin/33-flash-integration.md)（已移除网关固定回执，未上板） |
-| 排查普通回复延后工作汇报的问题 | [调度设计](local-gateway/VOICE_REPORT_SCHEDULING.md) · [第一阶段开关与验证](local-gateway/VOICE_REPORT_PHASE1.md)（双网关实验功能默认关闭，真实抢占与实板待验） |
+| 排查普通回复延后工作汇报的问题 | [调度设计](local-gateway/VOICE_REPORT_SCHEDULING.md) · [第一阶段](local-gateway/VOICE_REPORT_PHASE1.md) · [第二阶段三组对照与试听](local-gateway/VOICE_REPORT_PHASE2.md)（双网关默认关闭，真实抢占与实板待验） |
 | 从干净检出复现 S1，检查权限、回退和上板条件 | [M4-7 至 M4-9 故障回归、自检与上板交接](docs/dsh-plugin/21-m4-recovery-and-handoff.md) |
 | 了解小七如何把 DSH 的工作说明转成语音汇报 | [业务汇报设计](docs/dsh-plugin/22-native-progress-voice-design.md) · [实施与验收计划](docs/dsh-plugin/23-native-progress-voice-plan.md) · [阶段 1 原生说明观察](docs/dsh-plugin/24-native-progress-observation.md) · [阶段 2 终态摘录与查询验收](docs/dsh-plugin/25-terminal-result-validation.md) · [阶段 3 运行中进展与双模式验收](docs/dsh-plugin/26-running-progress-validation.md) · [阶段 4 真实语音对照与听辨](docs/dsh-plugin/27-voice-comparison.md)（听感有缺口，实体板待验） |
 | 比较加入进度提示词前后的 DSH 工作说明 | [隔离会话提示词 V0.1 与首轮对照](docs/dsh-plugin/34-isolated-progress-prompt.md)（仅软件实验，日常插件不变） |

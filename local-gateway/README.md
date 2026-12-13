@@ -7,7 +7,7 @@
 
 ## M4 软件集成
 
-[语音调度设计](VOICE_REPORT_SCHEDULING.md)的第一阶段已加入两条网关。查看[启用、回退与验证记录](VOICE_REPORT_PHASE1.md)。默认关闭，真实服务提速待验。下文桌面按服务接受记账的说明适用于原策略。
+[语音调度设计](VOICE_REPORT_SCHEDULING.md)已在两条网关加入[第一阶段提交确认替换](VOICE_REPORT_PHASE1.md)和[第二阶段三组调度对照](VOICE_REPORT_PHASE2.md)。默认关闭，真实服务提速待验。下文桌面按服务接受记账的说明适用于原策略。
 
 [M4-7 至 M4-9 启动、自检、故障回归与上板交接](../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含同包复测和停用步骤。默认文件隔离未通过，继续仅使用合成数据。
 

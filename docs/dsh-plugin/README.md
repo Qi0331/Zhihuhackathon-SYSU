@@ -49,7 +49,7 @@
 | [33　Flash 摘要与 MOSS 提交回复](33-flash-integration.md) | 按需启用 V2.2，已移除关键词筛选、生成后的事实比对和固定提交语音 | 真实 MOSS 复测中提交确认、完成汇报各一次，未上板 |
 | [34　隔离会话进度提示词 V0.1](34-isolated-progress-prompt.md) | DSH 主动沟通、开关对照、原生说明与通知次数 | 固定替身两组通过，真实模型三题可对照，未上板 |
 
-第 32、33 项观察到的普通回复占用问题由网关侧跟进，见[调度设计](../../local-gateway/VOICE_REPORT_SCHEDULING.md)和[第一阶段验证](../../local-gateway/VOICE_REPORT_PHASE1.md)。实验开关默认关闭，未修改插件事件分级或通知规则。
+第 32、33 项观察到的普通回复占用问题由网关侧跟进，见[调度设计](../../local-gateway/VOICE_REPORT_SCHEDULING.md)、[第一阶段验证](../../local-gateway/VOICE_REPORT_PHASE1.md)和[第二阶段对照](../../local-gateway/VOICE_REPORT_PHASE2.md)。实验开关默认关闭，未修改插件事件分级或通知规则。
 
 ## 本目录不做的事
 

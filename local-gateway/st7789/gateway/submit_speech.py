@@ -48,8 +48,10 @@ class SubmitSpeech:
         self.wake()
 
     def defer_or_send(self, call_id, owner):
-        if self.enabled and owner and not self.output.idle() and not self.bridge.pending_results:
-            self.release_at = None
+        if (self.enabled and owner and not self.bridge.pending_results and
+                (not self.output.idle() or (self.output.policy and self.output.outbox.question(owner)))):
+            # Waiting only for L2 validation does not consume a playback grace window.
+            self.release_at = 0 if self.output.idle() else None
             self.deferred[call_id] = (owner, self.bridge.speech_turn)
             self.output.outbox.trace('defer_confirm', call_id)
             self.wake()
@@ -66,6 +68,12 @@ class SubmitSpeech:
                 elif self.output.outbox.terminal(owner):
                     self.deferred.pop(call_id)
                     self.output.outbox.trace('skip_confirm', call_id)
+                elif self.output.policy and (item := self.output.outbox.question(owner)):
+                    if item['stage'] != 'pending':
+                        self.deferred.pop(call_id)
+                        self.output.outbox.trace('skip_confirm', call_id)
+                elif self.output.policy and self.output.policy.protected():
+                    continue
                 elif self.output.idle():
                     if self.release_at is None:
                         self.release_at = monotonic() + self.grace

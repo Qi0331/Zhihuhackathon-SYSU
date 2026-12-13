@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from dsh_client import DshError
 from submit_speech import SubmitSpeech
+from report_policy import ReportPolicy
 from dsh_tools import check, command, segment, validate
 
 LOG = logging.getLogger('xiaoqi-moss')
@@ -24,6 +25,9 @@ class Speech:
     prompt: dict | None
     run: tuple | None = None
     audio: bool = False
+    progress: tuple | None = None
+    cancelling: bool = False
+    mixed: bool = False
 
 
 class SpeechOutput:
@@ -36,6 +40,7 @@ class SpeechOutput:
         self.closed = False
         self.done = asyncio.Event()
         self.submit = SubmitSpeech(self)
+        self.policy = ReportPolicy(self) if getattr(outbox, 'extended', False) is True else None
 
     def available(self):
         return (not self.closed and not self.active and not self.bridge.user_speaking
@@ -50,17 +55,19 @@ class SpeechOutput:
             self.outbox.mark(self.active.key, stage)
         LOG.info('Workflow speech %s %s', self.active.event[-12:], stage)
 
-    async def speak(self, text, version, key=None, prompt=None, *, replace=None):
+    async def speak(self, text, version, key=None, prompt=None, *, replace=None, progress=None, guard=None):
         # Per-attempt ID prevents late audio from a failed attempt unlocking another prompt.
         event = 'qi.dsh.' + uuid4().hex
-        speech = Speech(event, version, key, prompt)
+        speech = Speech(event, version, key, prompt, progress=progress)
         try:
             async with self.bridge._moss_lock:
                 if self.submit.enabled and self.submit.version not in (None, version):
                     raise DshError('BINDING_VERSION_CONFLICT')
                 allowed = self.submit.candidate() is replace if replace else self.idle()
-                if not allowed:
+                if not allowed or (guard and not guard()):
                     raise DshError('TOOL_BUSY')
+                if guard:
+                    self.outbox.attempt(key)
                 self.active = speech
                 self.done.clear()
                 if key and self.submit.enabled:
@@ -88,6 +95,8 @@ class SpeechOutput:
             if self.submit.enabled and self.active.key:
                 if stage == 'interrupted' and not self.active.audio:
                     stage = 'pending' if self.outbox.retryable(self.active.key) else 'uncertain'
+                    if self.active.progress and self.outbox.terminal(self.active.progress):
+                        stage = 'obsolete'
                 self.mark(stage)
             elif self.active.run:
                 self.mark('interrupted')
@@ -109,6 +118,8 @@ class SpeechOutput:
             await self.interrupt()
 
     async def changed(self, version):
+        if self.policy and self.submit.version != version:
+            self.policy.chat = None
         await self.submit.changed(version)
         if self.control:
             self.control.changed(version)
@@ -137,6 +148,8 @@ class SpeechOutput:
             self.mark('accepted')
 
     def audio(self, run):
+        if self.policy and not self.bridge.replies[run].chunks:
+            self.submit.wake()
         if self.active and self.active.run == run and not self.active.audio:
             self.active.audio = True
             self.mark('audio')
@@ -146,7 +159,7 @@ class SpeechOutput:
         if not self.active or self.active.run != run:
             return
         if not played or not self.active.audio or not reply.chunks:
-            self.abort()
+            self.abort('obsolete' if self.active.cancelling else 'interrupted')
             return
         self.mark('played')
         if self.control and self.active.prompt:

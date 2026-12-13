@@ -24,6 +24,15 @@ export function openStore(origin, profile, directory = join(homedir(), '.qi-gate
   const insert = db.prepare('INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?)');
   const pending = db.prepare(`SELECT e.*,d.task,d.level FROM events e LEFT JOIN delivery d USING(id)
     WHERE pending=1 ORDER BY e.rowid LIMIT 1`);
+  const ranked = db.prepare(`SELECT e.*,d.task,d.level FROM events e LEFT JOIN delivery d USING(id)
+    WHERE pending=1 ORDER BY CASE
+      WHEN kind IN ('task.completed','task.cancelled','task.failed') THEN 1
+      WHEN kind='task.needs_user' OR level='L2' THEN 0
+      ELSE 2 END, e.rowid`);
+  const retryAt = new Map();
+  const question = db.prepare(`SELECT stage FROM events JOIN delivery USING(id)
+    WHERE session=? AND version=? AND task=? AND (kind='task.needs_user' OR level='L2')
+      AND stage NOT IN ('filtered','obsolete') ORDER BY events.rowid DESC LIMIT 1`);
   const terminal = db.prepare(`SELECT e.*,d.task,d.level FROM events e JOIN delivery d USING(id)
     WHERE session=? AND version=? AND task=? AND kind IN ('task.completed','task.cancelled','task.failed')
       AND d.stage NOT IN ('filtered','obsolete') AND (?=0 OR pending=1) LIMIT 1`);
@@ -49,13 +58,15 @@ export function openStore(origin, profile, directory = join(homedir(), '.qi-gate
       put.run('snapshot', JSON.stringify(data));
       return cursor;
     },
-    enqueue(event, speak, status, schedule = false) {
+    enqueue(event, speak, status, schedule = false, extended = false) {
       transaction(() => {
         const { event_id: id, session_id: session, binding_version_at_event: version, task_id: task } = event;
         if (!insert.run(id, session, version, speak ? event.summary : '', event.type, status, Number(speak)).changes) return;
         if (schedule && speak && task) {
           for (const old of db.prepare(`SELECT id FROM events JOIN delivery USING(id) WHERE session=? AND version=?
-            AND task=? AND level='L1' AND pending=1 AND kind='task.progress'`).all(session, version, task)) {
+            AND task=? AND pending=1 AND ((level='L1' AND kind='task.progress')
+              OR (? AND (kind='task.needs_user' OR level='L2')))`).all(session, version, task,
+              Number(extended && ['task.completed','task.failed','task.cancelled'].includes(event.type)))) {
             mark(old.id, 'obsolete');
           }
         }
@@ -68,7 +79,13 @@ export function openStore(origin, profile, directory = join(homedir(), '.qi-gate
     uncertain: () => db.prepare("SELECT count(*) AS n FROM delivery WHERE stage='uncertain'").get().n,
     mark: (id, stage) => transaction(() => mark(id, stage)),
     checkpoint(id) { put.run('cursor', id); },
-    pending: () => pending.get(),
+    retryQuestion(id) { retryAt.set(id, performance.now() + 1000); },
+    pending(priority = false) {
+      if (!priority) return pending.get();
+      for (const [id, at] of retryAt) if (performance.now() >= at) retryAt.delete(id);
+      for (const row of ranked.iterate()) if (!retryAt.has(row.id)) return row;
+    },
+    question: owner => question.get(owner.session, owner.version, owner.task),
     finish: id => transaction(() => mark(id, 'delivered')),
     close: () => db.close()
   };

@@ -7,7 +7,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openStore } from '../host/store.mjs';
-import { VoiceSchedule } from '../host/scheduling.mjs';
+import { VoiceSchedule, stillPending } from '../host/scheduling.mjs';
+import cases from './phase2.json' with { type: 'json' };
 import { MossToolRuntime } from '../dist/moss/tools.js';
 import { createDshTools } from '../dist/dsh/tools.js';
 
@@ -33,11 +34,141 @@ function setup(t, mode = 'targeted') {
   };
   const enqueue = (id = 'e', type = 'task.completed', task = 't', version = 3) =>
     store.enqueue({ event_id: id, type, session_id: 's', binding_version_at_event: version,
-      task_id: task, summary: '完成', level: type === 'task.progress' ? 'L1' : null }, true, 'completed', true);
-  const deliver = () => s.deliver(voice, s.select(), 1, new AbortController().signal);
+      task_id: task, summary: '完成', level: type === 'task.progress' ? 'L1' : null }, true, 'completed', true, s.extended);
+  const deliver = (event = s.select(), target = s.extended && s.plan()?.target) =>
+    s.deliver(voice, event, 1, new AbortController().signal, target, id => actions.push(['stop', id]));
   return { s, store, enqueue, submit, active, deliver, actions, emit, trace,
     restart: () => { store.close(); store = open(); return store; } };
 }
+
+function chat({ emit, s }) {
+  emit('input.speech.started');
+  emit('input.speech.stopped');
+  emit('input.transcript.done', { turn: 'user' });
+  emit('input.completed', { turn: 'user', outcome: 'response', run_id: run.run_id });
+  emit('response.created', { ...run, kind: 'speech' });
+  s.audio(run);
+}
+
+for (const mode of ['wait', 'natural', 'force']) {
+  for (const row of cases) test(`phase2 ${mode} ${row.source} + ${row.type}`, async t => {
+    const ctx = setup(t, 'phase2-' + mode);
+    const { s, active, enqueue, deliver, actions, emit, store } = ctx;
+    if (['result','progress'].includes(row.source)) {
+      enqueue('old', row.source === 'result' ? 'task.completed' : 'task.progress');
+      await deliver();
+      emit('response.created', { ...run, client_event_id: actions.at(-1)[1].id });
+      s.audio(run);
+    } else if (row.source === 'submit') active();
+    else if (row.source === 'unknown') s.audio(run);
+    else {
+      chat(ctx);
+      if (row.source === 'mixed') emit('response.done', { response: { output: [{ type: 'function_call' }] } });
+    }
+    actions.length = 0;
+    enqueue('new', row.type, row.other ? 'x' : 't');
+    const cut = row.stop.includes(mode);
+    if (s.select()) await deliver();
+    assert.deepEqual(actions, cut ? [['cancel', run.run_id]] : []);
+    if (cut) emit('response.audio.stop', run);
+    assert.equal(s.select(), undefined);
+    s.receipt({ ...run, action: cut ? 'playback.stopped' : 'playback.completed' });
+    assert.equal(s.select().id, 'new');
+    await deliver();
+    assert.equal(actions.at(-1)[1].interrupt, false);
+    assert.equal(s.audio(run), false);
+    emit('response.created', { ...report, client_event_id: actions.at(-1)[1].id });
+    s.audio(report);
+    s.receipt({ ...report, action: 'playback.completed' });
+    assert.equal(store.stage('new').stage, 'played');
+    assert.equal(store.stage('new').attempts, 1);
+    if (row.source === 'progress') assert.equal(store.stage('old').stage, cut ? 'obsolete' : 'played');
+    assert.equal(s.select(), undefined);
+  });
+}
+
+test('phase2 ranks across tasks, preserves FIFO within tiers and skips only validated confirmations', async t => {
+  const { s, enqueue, submit, deliver, actions, store, trace } = setup(t, 'phase2-natural');
+  enqueue('p', 'task.progress', 'x');
+  enqueue('first', 'task.failed', 'a');
+  enqueue('second', 'task.completed', 'b');
+  enqueue('q', 'task.needs_user');
+  submit();
+  assert.equal(s.select().id, 'q');
+  assert.deepEqual(actions, []);
+  await deliver();
+  assert.ok(trace.includes('skip_confirm'));
+  assert.equal(actions[0][0], 'report');
+  for (const id of ['first', 'second', 'p']) {
+    assert.equal(store.pending(true).id, id);
+    store.finish(id);
+  }
+});
+
+test('phase2 validates L2 status, stale questions and uncertain lookups', async () => {
+  const event = { ...owner, kind: 'task.needs_user' };
+  const data = { task_id: 't', session_id: 's', status: 'waiting_user' };
+  const read = () => ({ send: async () => ({ kind: 'success', data }) });
+  const client = { getSession: read, getTask: read };
+  assert.equal(await stillPending(client, event), true);
+  data.status = 'completed';
+  assert.equal(await stillPending(client, event), false);
+  data.status = 'unknown';
+  await assert.rejects(stillPending(client, event));
+  const session = { kind: 'session.input', level: 'L2', session: 's' };
+  await assert.rejects(stillPending(client, session));
+  data.pending_input = true;
+  assert.equal(await stillPending(client, session), true);
+  data.pending_input = false;
+  assert.equal(await stillPending(client, session), false);
+});
+
+test('phase2 unverified L2 permits other results and retires on same-task terminal', t => {
+  const { store, enqueue, s } = setup(t, 'phase2-force');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  enqueue('q', 'task.needs_user');
+  enqueue('other', 'task.failed', 'x');
+  store.retryQuestion('q');
+  assert.equal(s.select().id, 'other');
+  now = 1001;
+  assert.equal(s.select().id, 'q');
+  enqueue();
+  assert.equal(store.stage('q').stage, 'obsolete');
+  assert.equal(s.select().id, 'other');
+});
+
+test('phase2 wait never requeues accepted L1 after a terminal arrives', async t => {
+  const { enqueue, deliver, actions, emit, store, s } = setup(t, 'phase2-wait');
+  enqueue('old', 'task.progress');
+  await deliver();
+  emit('response.created', { ...run, client_event_id: actions.at(-1)[1].id });
+  enqueue();
+  emit('response.interrupted', run);
+  assert.equal(store.stage('old').stage, 'obsolete');
+  assert.equal(s.select().id, 'e');
+});
+
+test('phase2 authorization, new turn and replacement protect the player across async checks', async t => {
+  const ctx = setup(t, 'phase2-force');
+  const { s, enqueue, deliver, actions, emit } = ctx;
+  chat(ctx);
+  enqueue();
+  const { event, target } = s.plan();
+  s.protected = () => true;
+  await deliver(event, target);
+  s.protected = () => false;
+  emit('input.speech.started');
+  emit('input.speech.stopped');
+  await deliver(event, target);
+  chat(ctx);
+  await deliver(event, target);
+  assert.deepEqual(actions, []);
+  emit('response.audio.done', run);
+  await deliver();
+  assert.deepEqual(actions, [['stop', run.run_id]]);
+  assert.equal(s.select(), undefined);
+});
 
 test('one submitted tool yields ownership, batched tool results never do', async () => {
   const { registry } = createDshTools({ submitTask: () => ({ send: async () => ({

@@ -386,6 +386,8 @@ class Bridge:
             raise ProtocolError('MOSS event data must be an object')
         if self.output:
             self.output.submit.event(action, data)
+            if self.output.policy:
+                self.output.policy.event(action, data)
         if self.output and action == 'response.created':
             self.output.created(data)
         elif action == 'response.function_call_arguments.done':

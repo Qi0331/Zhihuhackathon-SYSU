@@ -1,9 +1,28 @@
+const terminal = e => ['task.completed', 'task.failed', 'task.cancelled'].includes(e.kind);
+const question = e => !terminal(e) && (e.kind === 'task.needs_user' || e.level === 'L2');
+const sameTask = (a, b) => a.task && a.task === b.task && a.session === b.session && a.version === b.version;
+
+// A failed lookup is not evidence that a required question was resolved.
+export async function stillPending(client, event, signal) {
+  if (!question(event)) return true;
+  const op = event.task ? client.getTask(event.task) : client.getSession(event.session);
+  const result = await op.send(signal);
+  if (result.kind === 'plugin' && ['SESSION_NOT_FOUND', 'TASK_NOT_FOUND', 'TASK_NOT_IN_CURRENT_SESSION'].includes(result.code))
+    return false;
+  const data = result.data;
+  if (result.kind !== 'success' || data?.session_id !== event.session ||
+      (event.task ? data.task_id !== event.task || data.status === 'unknown' : typeof data.pending_input !== 'boolean'))
+    throw new Error('Pending input unavailable');
+  return event.task ? data.status === 'waiting_user' : data.pending_input;
+}
+
 // One scheduler per desktop host. No IDs or speech text in diagnostic output.
 export class VoiceSchedule {
   constructor(store, policy, wake, trace = () => {}, notice = () => {}) {
     this.store = store;
     this.policy = policy;
-    this.enabled = ['targeted', 'interrupt'].includes(policy);
+    this.extended = ['phase2-wait', 'phase2-natural', 'phase2-force'].includes(policy);
+    this.enabled = this.extended || ['targeted', 'interrupt'].includes(policy);
     this.wake = wake;
     this.trace = trace;
     this.notice = notice;
@@ -18,6 +37,9 @@ export class VoiceSchedule {
     this.started = new Map();
     this.observed = new Map();
     this.blocked = new Set();
+    this.draining = new Set();
+    this.chat = undefined;
+    this.current = undefined;
     this.turn = 0;
     this.speaking = false;
     this.wake();
@@ -43,12 +65,19 @@ export class VoiceSchedule {
         }
         continue;
       }
+      const pending = this.extended && this.store.question(c.owner);
       if (c.turn !== this.turn || (this.version !== undefined && this.version !== c.owner.version)) {
         this.confirmations.delete(tag);
       } else if (this.store.terminal(c.owner)) {
         this.trace('skip_confirm', tag);
         this.confirmations.delete(tag);
-      } else if (!this.playing.size && !this.speaking && !this.active &&
+      } else if (pending) {
+        // Keep the continuation until a pending question passes live validation.
+        if (pending.stage !== 'pending') {
+          this.trace('skip_confirm', tag);
+          this.confirmations.delete(tag);
+        }
+      } else if (!this.playing.size && !this.speaking && !this.active && !this.protected?.() &&
                  ![...this.confirmations.values()].some(other => !other.send)) {
         if (c.deferred) {
           if (c.releaseAt === undefined) {
@@ -72,15 +101,38 @@ export class VoiceSchedule {
         (this.version === undefined || this.version === c.owner.version) &&
         [...this.playing].every(run => run === c.run)) return c;
   }
+  plan() {
+    if (this.speaking || this.protected?.()) return;
+    const event = this.store.pending(true);
+    if (!event) return;
+    const sent = [...this.confirmations.values()].some(c => !c.send);
+    if (!this.active && !this.playing.size && !sent) return { event };
+    if (this.policy === 'phase2-wait') return;
+    const c = this.candidate();
+    if (c && c.run === this.current && sameTask(c.owner, event) && (terminal(event) || question(event)))
+      return { event, target: c };
+    if (sent || this.playing.size !== 1 || !this.playing.has(this.current)) return;
+    const a = this.active;
+    if (a) {
+      if (a.run === this.current && a.audio && !a.cancelling && !a.mixed && a.event.level === 'L1' &&
+          !terminal(a.event) && !question(a.event) && terminal(event) && sameTask(a.event, event))
+        return { event, target: a };
+      return;
+    }
+    if (this.chat?.run === this.current && !this.chat.cancelling && this.chat.audio &&
+        (question(event) || (terminal(event) && this.policy === 'phase2-force')))
+      return { event, target: this.chat };
+  }
   select() {
     if (!this.enabled) return this.store.pending();
     this.flush();
+    if (this.extended) return this.plan()?.event;
     if (this.speaking || this.active) return;
     const candidate = this.candidate();
     if (candidate) return this.store.terminal(candidate.owner, true);
     if (!this.playing.size && [...this.confirmations.values()].every(c => c.send)) return this.store.pending();
   }
-  async deliver(voice, event, epoch, signal) {
+  async deliver(voice, event, epoch, signal, target, stopLocal) {
     if (!this.enabled) {
       this.trace('send', event.id);
       const attempt = { id: 'qi.dsh.' + crypto.randomUUID(), interrupt: false };
@@ -91,9 +143,32 @@ export class VoiceSchedule {
       return;
     }
     // Re-evaluate after all asynchronous binding checks.
-    if (this.select()?.id !== event.id || epoch !== voice.epoch ||
+    if (signal.aborted || epoch !== voice.epoch ||
         (this.version !== undefined && this.version !== event.version)) return;
-    const c = this.candidate();
+    if (this.extended) {
+      const plan = this.plan();
+      if (plan?.event.id !== event.id || plan.target !== target) return;
+      if (target) {
+        target.cancelling = true;
+        if (this.draining.has(target.run)) {
+          this.trace('stop_local', event.id);
+          stopLocal(target.run);
+        } else {
+          this.trace('cancel_request', event.id);
+          voice.cancelResponse(target.run, epoch);
+        }
+        return;
+      }
+      if (question(event)) {
+        for (const [tag, pending] of this.confirmations) {
+          if (pending.send && sameTask(pending.owner, event)) {
+            this.trace('skip_confirm', tag);
+            this.confirmations.delete(tag);
+          }
+        }
+      }
+    } else if (this.select()?.id !== event.id) return;
+    const c = !this.extended && this.candidate();
     if (c && this.policy === 'targeted') {
       c.cancelling = true;
       this.trace('cancel_request', c.tag);
@@ -113,6 +188,9 @@ export class VoiceSchedule {
   }
   finish(stage) {
     const { event, run } = this.active;
+    // A terminal can arrive while the L1 is accepted but still has no PCM.
+    if (this.extended && stage === 'pending' && event.level === 'L1' &&
+        !terminal(event) && !question(event) && event.task && this.store.terminal(event)) stage = 'obsolete';
     if (run) this.blocked.add(run);
     this.store.mark(event.id, stage);
     this.trace(stage, event.id);
@@ -122,6 +200,7 @@ export class VoiceSchedule {
   }
   changed(version, stop) {
     if (this.version !== undefined && version < this.version) return;
+    if (this.version !== version) this.chat = undefined;
     this.version = version;
     for (const [tag, c] of this.confirmations) {
       if (version === c.owner.version || c.mixed) continue;
@@ -160,6 +239,32 @@ export class VoiceSchedule {
   }
   event({ action, data = {} }, stop = () => {}) {
     const { run_id: run, client_event_id: tag, turn_id: turn } = data;
+    const tool = action === 'response.function_call_arguments.done' ||
+      (this.extended && action === 'response.done' && Array.isArray(data.response?.output) &&
+       data.response.output.some(item => item?.type === 'function_call'));
+    if (this.extended) {
+      if (action === 'input.speech.started') this.chat = {};
+      if (tool || action === 'input.transcript.revised') {
+        this.chat = undefined;
+        if (this.active) this.active.mixed = true;
+      }
+      if (action === 'input.transcript.done' && this.chat && !this.chat.input &&
+          typeof data.turn === 'string' && data.turn) this.chat.input = data.turn;
+      if (action === 'input.completed' && this.chat) {
+        if (data.outcome === 'response' && data.turn && data.turn === this.chat.input && run)
+          this.chat.expected = run;
+        else this.chat = undefined;
+      }
+      if (action === 'response.created') {
+        this.current = run;
+        if (this.chat && this.chat.expected === run && run && turn && !tag && data.kind === 'speech')
+          Object.assign(this.chat, { run, turn });
+        else this.chat = undefined;
+      }
+      if (action === 'response.audio.done' && run && this.playing.has(run)) this.draining.add(run);
+      if (['response.interrupted', 'response.audio.stop'].includes(action) && run === this.current)
+        this.current = undefined;
+    }
     if (action === 'input.speech.started') {
       this.speaking = true;
       this.turn++;
@@ -170,7 +275,7 @@ export class VoiceSchedule {
         if (run) stop(run);
       }
     } else if (action === 'input.speech.stopped') this.speaking = false;
-    else if (action === 'response.function_call_arguments.done') {
+    else if (tool) {
       for (const c of this.confirmations.values()) c.mixed = true;
     } else if (action === 'response.created' && run && turn) {
       if (this.active?.tag === tag && tag && !this.active.run) {
@@ -209,10 +314,15 @@ export class VoiceSchedule {
   audio({ run_id: run, turn_id: turn }) {
     if (this.blocked.has(run)) return false;
     this.playing.add(run);
+    if (this.chat?.run === run && this.chat.turn === turn && !this.chat.audio) {
+      this.chat.audio = true;
+      this.wake();
+    }
     if (this.active?.run === run && this.active.turn === turn && !this.active.audio) {
       this.active.audio = true;
       this.store.mark(this.active.event.id, 'audio');
       this.trace('pcm', this.active.event.id);
+      this.wake();
     }
     return true;
   }
@@ -227,6 +337,8 @@ export class VoiceSchedule {
     this.release(run, turn, action === 'playback.completed');
   }
   release(run, turn, completed) {
+    this.draining.delete(run);
+    if (this.chat?.run === run) this.chat = undefined;
     this.playing.delete(run);
     this.started.delete(run);
     this.blocked.add(run);
@@ -234,7 +346,8 @@ export class VoiceSchedule {
       if ((c.run === run && c.serverTurn === turn) || (!c.run && c.mixed)) this.confirmations.delete(tag);
     }
     if (this.active?.run === run && this.active.turn === turn) {
-      const stage = this.active.audio ? (completed ? 'played' : 'interrupted')
+      const stage = this.active.cancelling && !completed ? 'obsolete'
+        : this.active.audio ? (completed ? 'played' : 'interrupted')
         : this.store.stage(this.active.event.id).attempts < 2 ? 'pending' : 'uncertain';
       this.finish(stage);
     }

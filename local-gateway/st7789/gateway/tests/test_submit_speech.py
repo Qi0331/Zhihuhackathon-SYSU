@@ -15,7 +15,9 @@ BINDING = dict(bound=True, session_id='B', binding_version=4)
 RUN = dict(run_id='ack', turn_id='turn')
 
 
-class SubmissionTests(unittest.IsolatedAsyncioTestCase):
+class SpeechFixture(unittest.IsolatedAsyncioTestCase):
+    policy = 'targeted'
+
     def setUp(self):
         env = patch.dict(os.environ, QI_VOICE_SCHEDULING='targeted', QI_SUBMIT_GRACE_MS='500')
         env.start()
@@ -25,7 +27,7 @@ class SubmissionTests(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / 'outbox.sqlite'
-        self.box = Outbox(self.path, policy='targeted')
+        self.box = Outbox(self.path, policy=self.policy)
         self.addCleanup(lambda: self.box.close())
         self.box.trace = lambda stage, key: self.stages.append(stage)
         tools = SimpleNamespace(binding=AsyncMock(return_value=BINDING), session=AsyncMock(),
@@ -83,6 +85,8 @@ class SubmissionTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(job, return_exceptions=True)
         self.addAsyncCleanup(close)
 
+
+class SubmissionTests(SpeechFixture):
     async def test_terminal_before_tool_ack_skips_once(self):
         await self.submit()
         self.enqueue()
