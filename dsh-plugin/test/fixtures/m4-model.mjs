@@ -4,9 +4,10 @@ import { appendFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { installProgressPrompt } from './progress-prompt.mjs';
 
 export const name = 'qi-m4-model';
-export const inject = ['workspaceController', 'sessionController', 'tools'];
+export const inject = ['workspaceController', 'sessionController', 'tools', 'systemPrompt'];
 
 export function apply(ctx) {
   const root = process.env.QI_DSH_M0_ROOT;
@@ -16,6 +17,7 @@ export function apply(ctx) {
 
   const choices = ['桌面可靠性', '设备体验'];
   let sessionId;
+  installProgressPrompt(ctx, () => sessionId);
   const dialogue = process.env.QI_DSH_DIALOGUE === '1';
   const trace = stage => appendFileSync(join(root, 'tool-stages.txt'), stage + '\n');
   const unguard = ctx.tools.guard(exec => {

@@ -6,9 +6,10 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { adapter, textResponse, toolResponse } from './native-contract.mjs';
 import { createObservation } from './progress-observation.mjs';
+import { installProgressPrompt, progressPrompt } from './progress-prompt.mjs';
 
 export const name = 'qi-progress-observer';
-export const inject = ['workspaceController', 'sessionController', 'tools', 'llm'];
+export const inject = ['workspaceController', 'sessionController', 'tools', 'llm', 'systemPrompt'];
 
 const material = {
   A: { inspect: '测试环境只提供 AUTH_KEY。登录模块读取 login.txt 指定的项，刷新令牌模块独立读取 AUTH_KEY。' },
@@ -42,6 +43,7 @@ export function apply(ctx) {
       process.cwd() !== work) throw new Error('Requires the isolated progress runner');
   const sessions = {};
   let current;
+  installProgressPrompt(ctx, () => current?.id);
   const unguard = ctx.tools.guard(exec => {
     if (current && exec.agent?.session?.id === current.id && exec.name === 'qi_project') return;
     return '仅允许使用合成项目工具 qi_project。';
@@ -94,7 +96,11 @@ export function apply(ctx) {
     },
   });
 
-  if (mode === 'fixture') ctx.llm.registerAdapter(['qi-m0-fixture'], adapter(async function* () {
+  if (mode === 'fixture') ctx.llm.registerAdapter(['qi-m0-fixture'], adapter(async function* ({ messages }) {
+    const system = messages.filter(m => m.role === 'system').flatMap(m => m.content)
+      .map(part => typeof part === 'string' ? part : part.text).join('\n');
+    const expected = process.env.QI_DSH_PROGRESS_PROMPT === '1' ? 1 : 0;
+    if (system.split(progressPrompt).length - 1 !== expected) throw new Error('Unexpected progress prompt count');
     const [action, text] = scripts[current.key][current.index++];
     if (!action) { yield* textResponse('stop', text); return; }
     if (text) for (const item of textResponse('stop', text)) if (item.type !== 'finish') yield item;
