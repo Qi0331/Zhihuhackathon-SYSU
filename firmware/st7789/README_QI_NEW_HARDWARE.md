@@ -42,7 +42,7 @@
 | CS | GPIO11 |
 
 
-OLED 无背光，GPIO21 留空；断电接线并确认模块已选择 SPI 模式。原 BOOT GPIO0、按压说话 GPIO47、音量加 GPIO40、音量减 GPIO39 仍可使用，未接外部按键时保持未连接即可。
+OLED 无背光，GPIO21 留空；断电接线并确认模块已选择 SPI 模式。BOOT 使用 GPIO0，按压说话使用 GPIO47。当前 qi-aec-lcd 固件通过 GPIO1、GPIO2 接旋转编码器调节音量。
 
 ## 编译烧录
 

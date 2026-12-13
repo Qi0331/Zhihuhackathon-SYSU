@@ -97,6 +97,13 @@ void Application::Initialize() {
 
     // Add state change listeners
     state_machine_.AddStateChangeListener([this](DeviceState old_state, DeviceState new_state) {
+#if defined(CONFIG_QI_MOSS_ENABLE) && defined(CONFIG_QI_DISPLAY_ST7789_240X320)
+        // Apply the fallback before processing the next gateway emotion. A delayed
+        // state event must not overwrite the next turn's thinking or scene icon.
+        if (new_state == kDeviceStateListening) {
+            Board::GetInstance().GetDisplay()->SetEmotion("microphone");
+        }
+#endif
         xEventGroupSetBits(event_group_, MAIN_EVENT_STATE_CHANGED);
     });
 
@@ -562,7 +569,8 @@ void Application::InitializeProtocol() {
             return;
         }
         if (!strcmp(type->valuestring, "audio.stop") || !strcmp(type->valuestring, "audio.end")) {
-            Schedule([this]() {
+            Schedule([this, display]() {
+                display->FinishSubtitle();
                 if (GetDeviceState() == kDeviceStateSpeaking) SetDeviceState(kDeviceStateListening);
             });
             return;
@@ -576,7 +584,8 @@ void Application::InitializeProtocol() {
                     SetDeviceState(kDeviceStateSpeaking);
                 });
             } else if (strcmp(state->valuestring, "stop") == 0) {
-                Schedule([this]() {
+                Schedule([this, display]() {
+                    display->FinishSubtitle();
                     if (GetDeviceState() == kDeviceStateSpeaking) {
                         if (listening_mode_ == kListeningModeManualStop) {
                             SetDeviceState(kDeviceStateIdle);
@@ -924,7 +933,9 @@ void Application::HandleStateChangedEvent() {
             break;
         case kDeviceStateListening:
             display->SetStatus(Lang::Strings::LISTENING);
-#if defined(CONFIG_QI_MOSS_ENABLE) && (defined(CONFIG_QI_DISPLAY_SH1106) || defined(CONFIG_QI_DISPLAY_ILI9225))
+#if defined(CONFIG_QI_MOSS_ENABLE) && defined(CONFIG_QI_DISPLAY_ST7789_240X320)
+            // The synchronous state listener has already set the fallback.
+#elif defined(CONFIG_QI_MOSS_ENABLE) && (defined(CONFIG_QI_DISPLAY_SH1106) || defined(CONFIG_QI_DISPLAY_ILI9225))
             display->SetEmotion("microphone");
 #else
             display->SetEmotion("neutral");

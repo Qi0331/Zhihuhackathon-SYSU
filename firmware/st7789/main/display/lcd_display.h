@@ -8,6 +8,7 @@
 #include <esp_lcd_panel_ops.h>
 #include <font_emoji.h>
 
+#include "qi_subtitle.h"
 #include <atomic>
 #include <memory>
 
@@ -37,6 +38,18 @@ protected:
 #if defined(CONFIG_QI_DISPLAY_ILI9225) || defined(CONFIG_QI_DISPLAY_ST7789_240X320)
     int color_group_ = -1;
     uint8_t color_variant_[6] = {};
+#endif
+#ifdef CONFIG_QI_DISPLAY_ST7789_240X320
+    int pet_motion_ = 0;
+    const uint8_t* active_pet_asset_ = nullptr;
+    void PlayPetLocked(int motion);
+    lv_timer_t* screen_timer_ = nullptr;
+    uint32_t idle_since_ = 0;
+    uint32_t subtitle_pause_ = 0;
+    int subtitle_offset_ = 0;
+    QiSubtitle subtitle_;
+    void FinishSubtitle() override;
+    void TickScreen();
 #endif
     bool hide_subtitle_ = false;  // Control whether to hide chat messages/subtitles
 

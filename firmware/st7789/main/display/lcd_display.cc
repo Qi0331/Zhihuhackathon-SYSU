@@ -5,6 +5,7 @@
 #include "assets/lang_config.h"
 
 #include <vector>
+#include <bitset>
 #include <algorithm>
 #include <font_awesome.h>
 #include <esp_log.h>
@@ -42,6 +43,10 @@ void LcdDisplay::InitializeLcdThemes() {
     light_theme->set_icon_font(icon_font);
     light_theme->set_large_icon_font(large_icon_font);
 
+#ifdef CONFIG_QI_DISPLAY_ST7789_240X320
+    light_theme->set_background_color(lv_color_black());
+    light_theme->set_text_color(lv_color_white());
+#endif
     // dark theme
     auto dark_theme = new LvglTheme("dark");
     dark_theme->set_background_color(lv_color_hex(0x000000));
@@ -93,8 +98,13 @@ SpiLcdDisplay::SpiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_h
                            int width, int height, int offset_x, int offset_y, bool mirror_x, bool mirror_y, bool swap_xy)
     : LcdDisplay(panel_io, panel, width, height) {
 
-    // draw white
+#if defined(CONFIG_QI_DISPLAY_ST7789_240X320)
+    // Hide panel RAM until the black startup frame has been transferred.
+    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_, false));
+    std::vector<uint16_t> buffer(width_, 0x0000);
+#else
     std::vector<uint16_t> buffer(width_, 0xFFFF);
+#endif
     for (int y = 0; y < height_; y++) {
         esp_lcd_panel_draw_bitmap(panel_, 0, y, width_, y + 1, buffer.data());
     }
@@ -284,6 +294,12 @@ MipiLcdDisplay::MipiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel
 }
 
 LcdDisplay::~LcdDisplay() {
+#ifdef CONFIG_QI_DISPLAY_ST7789_240X320
+    {
+        DisplayLockGuard lock(this);
+        if (screen_timer_) lv_timer_delete(screen_timer_);
+    }
+#endif
     SetPreviewImage(nullptr);
     
     // Clean up GIF controller
@@ -977,6 +993,19 @@ void LcdDisplay::SetupUI() {
     lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
     lv_obj_set_style_anim(chat_message_label_, &a, LV_PART_MAIN);
     lv_obj_set_style_anim_duration(chat_message_label_, lv_anim_speed_clamped(60, 300, 60000), LV_PART_MAIN);
+#ifdef CONFIG_QI_DISPLAY_ST7789_240X320
+    lv_label_set_long_mode(chat_message_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(chat_message_label_, LV_SIZE_CONTENT);
+    lv_obj_set_style_text_align(chat_message_label_, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_align(chat_message_label_, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_remove_flag(bottom_bar_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(emoji_box_, 128, 128);
+    lv_obj_remove_flag(emoji_box_, LV_OBJ_FLAG_SCROLLABLE);
+    PlayPetLocked(0);
+    screen_timer_ = lv_timer_create([](lv_timer_t* timer) {
+        static_cast<LcdDisplay*>(lv_timer_get_user_data(timer))->TickScreen();
+    }, 50, this);
+#endif
     lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);  // Hide until there is content
 #endif
 
@@ -1041,7 +1070,22 @@ void LcdDisplay::SetChatMessage(const char* role, const char* content) {
         }
         return;
     }
+#ifdef CONFIG_QI_DISPLAY_ST7789_240X320
+    std::string line = content ? content : "";
+    for (char& ch : line) if (ch == '\r' || ch == '\n') ch = ' ';
+    const char* speaker = role ? role : "";
+    subtitle_.mergeWindow(speaker, line);
+    if (subtitle_.role != speaker || line != subtitle_.text) {
+        subtitle_.receive(speaker, std::move(line));
+        subtitle_offset_ = 0;
+        subtitle_pause_ = lv_tick_get();
+        lv_obj_set_x(chat_message_label_, 0);
+        if (!subtitle_.cursor || subtitle_.role == "system")
+            lv_label_set_text(chat_message_label_, subtitle_.page().c_str());
+    }
+#else
     lv_label_set_text(chat_message_label_, content);
+#endif
     // Show bottom_bar_ only when there is content (and subtitle is not globally hidden)
     if (bottom_bar_ != nullptr) {
         if (content == nullptr || content[0] == '\0') {
@@ -1061,6 +1105,10 @@ void LcdDisplay::SetChatMessage(const char* role, const char* content) {
 
 void LcdDisplay::ClearChatMessages() {
     DisplayLockGuard lock(this);
+#ifdef CONFIG_QI_DISPLAY_ST7789_240X320
+    subtitle_ = {};
+    subtitle_offset_ = 0;
+#endif
     // In non-wechat mode, just clear the chat message label and hide the bar
     if (chat_message_label_ != nullptr) {
         lv_label_set_text(chat_message_label_, "");
@@ -1095,7 +1143,189 @@ const auto color_images = [] {
 }
 #endif
 
+#ifdef CONFIG_QI_DISPLAY_ST7789_240X320
+namespace {
+#include "qi_pet_assets.inc"
+enum Motion { Idle, Wave, Speak, Think, Sleep, Play };
+// The decoder needs its intact canvas to compose the next GIF frame.
+// Copy into reusable storage and remove only the border-connected white field.
+const lv_image_dsc_t* PetOnBlack(const lv_image_dsc_t* src) {
+    constexpr int side = 128, pixels = side * side;
+    if (src->header.w != side || src->header.h != side ||
+        src->header.cf != LV_COLOR_FORMAT_ARGB8888 || src->data_size != pixels * 4)
+        return src;
+    static std::vector<uint32_t> frame(pixels);
+    static std::vector<uint16_t> queue(pixels);
+    static std::bitset<pixels> exterior;
+    exterior.reset();
+    static lv_image_dsc_t result;
+    result = *src;
+    memcpy(frame.data(), src->data, pixels * 4);
+    result.data = reinterpret_cast<const uint8_t*>(frame.data());
+    int tail = 0;
+    // Pale fur and the ear roots reach 251-253. Only the white canvas
+    // and its near-white fringe should be reachable from the frame borders.
+    // Use the original pixels for neighbourhood checks, never the flood result.
+    auto white = [src](int p) {
+        uint32_t c;
+        memcpy(&c, src->data + p * 4, sizeof(c));
+        return (c & 0xfefefeu) == 0xfefefeu;
+    };
+    auto visit = [&tail, white](int pos) {
+        if (exterior[pos]) return;
+        const uint32_t c = frame[pos];
+        if ((c & 255) < 235 || ((c >> 8) & 255) < 235 || ((c >> 16) & 255) < 235) return;
+        bool background = white(pos);
+        if (pos >= side && pos < pixels - side && pos % side && pos % side != side - 1) {
+            // Majority vote in the original 3x3 neighbourhood rejects GIF dithering.
+            int n = background + white(pos - 1) + white(pos + 1)
+                  + white(pos - side) + white(pos + side);
+            if (n > 0 && n < 5) {
+                n += white(pos - side - 1) + white(pos - side + 1)
+                   + white(pos + side - 1) + white(pos + side + 1);
+            }
+            background = n >= 5;
+        }
+        if (background) {
+            frame[pos] = 0xff000000u;
+            exterior.set(pos);
+            queue[tail++] = pos;
+        }
+    };
+    for (int i = 0; i < side; ++i) {
+        visit(i); visit(pixels - side + i);
+        visit(i * side); visit(i * side + side - 1);
+    }
+    for (int head = 0; head < tail; ++head) {
+        const int p = queue[head];
+        if (p >= side) visit(p - side);
+        if (p < pixels - side) visit(p + side);
+        if (p % side) visit(p - 1);
+        if (p % side != side - 1) visit(p + 1);
+    }
+    // Remove tiny pale islands before outlining. Keep dark details such as
+    // the detached sleep symbol. Reuse the unused end of the flood queue.
+    static std::bitset<pixels> seen;
+    seen = exterior;
+    for (int p = 0; p < pixels; ++p) {
+        if (seen[p]) continue;
+        int end = tail;
+        auto push = [&end](int k) {
+            if (!seen[k]) {
+                seen.set(k);
+                queue[end++] = k;
+            }
+        };
+        push(p);
+        bool pale = true;
+        for (int h = tail; h < end; ++h) {
+            int k = queue[h];
+            if ((frame[k] & 255) < 235) pale = false;
+            if (k >= side) push(k - side);
+            if (k < pixels - side) push(k + side);
+            if (k % side) push(k - 1);
+            if (k % side != side - 1) push(k + 1);
+        }
+        if (end == tail + 1 || (pale && end - tail <= 8)) {
+            while (tail < end) {
+                const int k = queue[tail++];
+                exterior.set(k);
+                frame[k] = 0xff000000u;
+            }
+        }
+    }
+    // One physical pixel outside the silhouette. Keep the mask immutable so
+    // newly painted pixels cannot grow the outline or affect enclosed details.
+    for (int i = 0; i < tail; ++i) {
+        const int p = queue[i];
+        if ((p >= side && !exterior[p - side]) ||
+            (p < pixels - side && !exterior[p + side]) ||
+            (p % side && !exterior[p - 1]) ||
+            (p % side != side - 1 && !exterior[p + 1])) {
+            frame[p] = 0xffffffffu;
+        }
+    }
+    return &result;
+}
+
+}
+void LcdDisplay::PlayPetLocked(int motion) {
+    if (!emoji_image_) return;
+    const auto* data = pet_frames[motion];
+    if (active_pet_asset_ == data) return;
+    lv_image_dsc_t source{};
+    source.data = data;
+    auto animation = std::make_unique<LvglGif>(&source);
+    if (!animation->IsLoaded()) return;
+    lv_image_set_src(emoji_image_, PetOnBlack(animation->image_dsc()));
+    gif_controller_ = std::move(animation);
+    active_pet_asset_ = data;
+    pet_motion_ = motion;
+    idle_since_ = lv_tick_get();
+    gif_controller_->SetFrameCallback([this]() {
+        lv_image_set_src(emoji_image_, PetOnBlack(gif_controller_->image_dsc()));
+        lv_obj_invalidate(emoji_image_);
+    });
+    lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
+    gif_controller_->Start();
+}
+
+void LcdDisplay::FinishSubtitle() {
+    DisplayLockGuard lock(this);
+    subtitle_.done = true;
+}
+
+void LcdDisplay::TickScreen() {
+    if (pet_motion_ == Idle && lv_tick_elaps(idle_since_) >= 60000) PlayPetLocked(Sleep);
+    if (!chat_message_label_ || !bottom_bar_ || lv_obj_has_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN)) return;
+    if (subtitle_.advance()) {
+        lv_label_set_text(chat_message_label_, subtitle_.page().c_str());
+        subtitle_pause_ = lv_tick_get();
+        return;
+    }
+    if (!subtitle_.canReplay()) return;
+    if (!subtitle_.replay) {
+        if (lv_tick_elaps(subtitle_pause_) < 600) return;
+        subtitle_.replay = true;
+        if (subtitle_.start) lv_label_set_text(chat_message_label_, subtitle_.text.c_str());
+        subtitle_pause_ = lv_tick_get();
+        return;
+    }
+    const int overflow = lv_obj_get_width(chat_message_label_) - lv_obj_get_content_width(bottom_bar_);
+    if (overflow <= 0 || lv_tick_elaps(subtitle_pause_) < 1100) return;
+    if (subtitle_offset_ >= overflow) subtitle_offset_ = 0;
+    else subtitle_offset_ = std::min(overflow, subtitle_offset_ + 3);
+    lv_obj_set_x(chat_message_label_, -subtitle_offset_);
+    if (subtitle_offset_ == 0 || subtitle_offset_ == overflow) subtitle_pause_ = lv_tick_get();
+}
+#endif
+
 void LcdDisplay::SetEmotion(const char* emotion) {
+#ifdef CONFIG_QI_DISPLAY_ST7789_240X320
+    DisplayLockGuard pet_lock(this);
+    if (!emotion || !emoji_label_) return;
+    // SYSU gateway converts show_expression scenes to llm.emotion strings.
+    // Reuse the existing pet and label so scene changes never restart the GIF.
+    int motion = Idle;
+    const bool difficult = !strcmp(emotion, "confused");
+    if (!strcmp(emotion, "microphone") || !strcmp(emotion, "microchip_ai")) motion = Wave;
+    else if (!strcmp(emotion, "happy") || !strcmp(emotion, "speaking")) motion = Speak;
+    else if (!strcmp(emotion, "thinking") || difficult) motion = Think;
+    else if (!strcmp(emotion, "laughing")) motion = Play;
+    PlayPetLocked(motion);
+    if (difficult && pet_motion_ == Think) {
+        lv_obj_set_style_text_font(emoji_label_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(emoji_label_, lv_color_white(), 0);
+        lv_label_set_text_static(emoji_label_, "?");
+        lv_obj_align(emoji_label_, LV_ALIGN_TOP_RIGHT, -10, 8);
+        lv_obj_move_foreground(emoji_label_);
+        lv_obj_remove_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+    return;
+#endif
     if (!setup_ui_called_) {
         ESP_LOGW(TAG, "SetEmotion('%s') called before SetupUI() - emotion will not be displayed!", emotion);
     }
@@ -1195,6 +1425,13 @@ void LcdDisplay::SetTheme(Theme* theme) {
     
     auto lvgl_theme = static_cast<LvglTheme*>(theme);
     
+#ifdef CONFIG_QI_DISPLAY_ST7789_240X320
+    lvgl_theme->set_background_color(lv_color_black());
+    lvgl_theme->set_background_image(nullptr);
+    lvgl_theme->set_text_color(lv_color_white());
+    lv_obj_set_style_text_color(chat_message_label_, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(lv_screen_active(), lv_color_black(), 0);
+#endif
     // Get the active screen
     lv_obj_t* screen = lv_screen_active();
 
@@ -1338,6 +1575,12 @@ void LcdDisplay::SetHideSubtitle(bool hide) {
     
     // Immediately update UI visibility based on the setting
     if (bottom_bar_ != nullptr) {
+#ifdef CONFIG_QI_DISPLAY_ST7789_240X320
+        if (!hide && !subtitle_.text.empty()) {
+            lv_obj_remove_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+            return;
+        }
+#endif
         if (hide) {
             lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
         } else {
