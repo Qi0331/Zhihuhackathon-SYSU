@@ -1,12 +1,12 @@
 import asyncio
 import json
-import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 
 from bridge import Bridge
-from personal_memory import PersonalMemory, MemoryDialogue, command
+from personal_memory import memory_root, PersonalMemory, MemoryDialogue, command
 
 
 class MemoryCommands(unittest.TestCase):
@@ -21,7 +21,7 @@ class NaturalConversation(unittest.TestCase):
     def test_stated_preferences_saved_without_confirmation(self):
         dialogue = MemoryDialogue()
         fact = "我平时喜欢喝乌龙茶"
-        self.assertEqual(dialogue.interpret(fact, 1), ("save", fact))
+        self.assertEqual(dialogue.interpret(fact, 1), ("observe", fact))
         self.assertIsNone(dialogue.interpret("好的", 2))
         self.assertIsNone(dialogue.interpret("我喜欢红茶，这件事别记", 3))
         self.assertIsNone(dialogue.interpret("如果我喜欢咖啡", 4))
@@ -44,6 +44,29 @@ class NaturalConversation(unittest.TestCase):
 
 
 class VoiceMemory(unittest.IsolatedAsyncioTestCase):
+    async def test_next_speech_event_while_analysis_is_running(self):
+        entered, release = threading.Event(), threading.Event()
+        class Store:
+            analysis = True
+            def execute(self, request):
+                entered.set()
+                release.wait(3)
+                return {"status": "已保存"}
+        sent = []
+        async def send(message):
+            sent.append(json.loads(message))
+        bridge = Bridge(send, send, memory=Store())
+        bridge.listening = True
+        try:
+            await bridge.on_moss(json.dumps({"action": "input.transcript.done", "data": {"text": "我以前喝咖啡，现在改喝茶"}}))
+            self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+            await bridge.on_moss(json.dumps({"action": "input.speech.started"}))
+            self.assertTrue(bridge.user_speaking)
+        finally:
+            release.set()
+            await asyncio.gather(*bridge.memory_tasks)
+        self.assertFalse(any(item.get("text") == "本地记忆：已保存" for item in sent))
+
     async def test_semantic_save_uses_utterance_and_respects_opt_out(self):
         calls = []
         class Store:
@@ -62,7 +85,7 @@ class VoiceMemory(unittest.IsolatedAsyncioTestCase):
             await event("response.function_call_arguments.done", name="personal_memory", call_id=str(i),
                         arguments=json.dumps({"intent": "remember", "text": "替换文本"}))
             await asyncio.gather(*bridge.memory_tasks)
-        self.assertEqual(calls, [("save", "对我来说，喝茶向来不加糖"), ("recall", "我的茶要不要加奶")])
+        self.assertEqual(calls, [("observe", "对我来说，喝茶向来不加糖"), ("recall", "我的茶要不要加奶")])
 
     async def test_semantic_lookup_uses_tool_output_for_spoken_reply(self):
         sent = []
@@ -75,7 +98,7 @@ class VoiceMemory(unittest.IsolatedAsyncioTestCase):
                 return {"matches": [{"text": "平时喝乌龙茶"}]}
         bridge = Bridge(send, send, memory=Store())
         bridge.listening = True
-        await bridge.on_moss(json.dumps({"action": "input.transcript.done", "data": {"text": "想来杯合我口味的饮品"}}))
+        await bridge.on_moss(json.dumps({"action": "input.transcript.done", "data": {"text": "照老样子挑杯饮品吧"}}))
         await bridge.on_moss(json.dumps({"action": "response.function_call_arguments.done", "data": {
             "name": "personal_memory", "call_id": "tea", "arguments": json.dumps({"intent": "recall", "keyword": "茶"})}}))
         await asyncio.gather(*bridge.memory_tasks)
@@ -86,14 +109,12 @@ class VoiceMemory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[-1]["action"], "response.create")
 
     async def test_final_command_persists_without_model_tool(self):
-        if not os.environ.get("QI_MEM_ROOT"):
-            self.skipTest("requires installed Qi Mem")
         sent = []
         async def send(message):
             sent.append(json.loads(message))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "board.json"
-            root = Path(os.environ["QI_MEM_ROOT"])
+            root = memory_root()
             memory = PersonalMemory(root, path)
             try:
                 bridge = Bridge(send, send, memory=memory)
@@ -143,12 +164,11 @@ class VoiceMemory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[-1]["action"], "response.create")
 
 
-@unittest.skipUnless(os.environ.get("QI_MEM_ROOT"), "set QI_MEM_ROOT to exercise the installed upstream core")
 class CoreRoundTrip(unittest.TestCase):
     def test_persistence_edit_forget_and_single_owner(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp) / "board.json"
-            root = Path(os.environ["QI_MEM_ROOT"])
+            root = memory_root()
             memory = PersonalMemory(root, store)
             try:
                 memory.execute(("save", "我喜欢乌龙茶"))

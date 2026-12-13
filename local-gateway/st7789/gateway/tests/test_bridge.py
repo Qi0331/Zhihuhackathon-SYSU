@@ -2,7 +2,7 @@ import asyncio
 import json
 import struct
 import unittest
-from bridge import Bridge, HEADER, ProtocolError, configure_moss
+from bridge import Bridge, HEADER, ProtocolError, configure_moss, KNOWLEDGE_TOOL
 from mock_moss import MockMoss
 
 
@@ -31,6 +31,34 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
     def cloud_json(self):
         return [json.loads(msg) for msg in self.cloud if isinstance(msg, str)]
+
+    async def test_personal_document_tool_returns_only_source_excerpt(self):
+        class FakeKnowledge:
+            def search(self, owner, query, *, top_k):
+                assert (owner, query, top_k) == ('local-user', '读书会', 3)
+                return [{'document_id': 'doc-1', 'chunk_id': 'doc-1:v1:0', 'title': '日程',
+                         'location': {'page': 2}, 'content': '读书会在图书馆举行'}]
+        self.bridge.knowledge = FakeKnowledge()
+        self.bridge.listening = True
+        await self.event('response.function_call_arguments.done', name=KNOWLEDGE_TOOL['name'],
+                         call_id='knowledge-1', arguments=json.dumps({'query': '读书会'}))
+        await asyncio.gather(*self.bridge.memory_tasks)
+        output = self.cloud_json()[-1]
+        self.assertEqual(output['item']['call_id'], 'knowledge-1')
+        sources = json.loads(output['item']['output'])['sources']
+        self.assertEqual(sources[0]['location']['page'], 2)
+        await self.event('conversation.item.created', item={'type': 'function_call_output', 'call_id': 'knowledge-1'})
+        self.assertEqual(self.cloud_json()[-1]['action'], 'response.create')
+
+    async def test_personal_document_tool_with_no_evidence_does_not_invent_source(self):
+        class EmptyKnowledge:
+            def search(self, owner, query, *, top_k):
+                return []
+        self.bridge.knowledge = EmptyKnowledge()
+        self.bridge.listening = True
+        await self.bridge.knowledge_call('knowledge-2', 0, json.dumps({'query': '不存在的资料'}))
+        self.assertEqual(json.loads(self.cloud_json()[-1]['item']['output']),
+                         {'sources': [], 'has_evidence': False})
 
     async def acknowledge(self, epoch, frame, samples):
         await self.bridge.on_device(json.dumps({'type': 'playback.frame', 'epoch': epoch,
