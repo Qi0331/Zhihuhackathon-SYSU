@@ -18,7 +18,9 @@ export type MossToolDefinition = {
   type: 'function'; name: string; description: string; parameters: JsonSchema;
   execution_mode?: 'async_query' | 'async_effect'; read_only?: boolean;
 };
+export type Submission = { session: string; version: number; task: string };
 export type ToolCallContext = {
+  submitted?: (owner: Submission) => void;
   speechTurn?: object;
   // A skipped follow-up query still returns its output, without starting another response.
   skipContinuation?: () => void;
@@ -34,13 +36,13 @@ export type ToolRuntimeOptions = {
 };
 export type ToolTransport = {
   sendToolOutput: (callId: string, output: string) => void;
-  requestResponse: (callIds: string[]) => void;
+  requestResponse: (callIds: string[], owner?: Submission) => void;
 };
 type Entry = { definition: ToolDefinition; wire: MossToolDefinition; handler: ToolHandler };
 type Snapshot = { definitions: MossToolDefinition[]; handlers: Map<string, Entry> };
 type State = 'running' | 'awaiting_ack' | 'ack_timeout' | 'completed' | 'cancelled' | 'failed';
 type Call = { id: string; controller: AbortController; state: State; timer?: ReturnType<typeof setTimeout>; counted?: boolean;
-  turn?: object; skipContinuation?: boolean };
+  turn?: object; skipContinuation?: boolean; submission?: Submission };
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const KEYS = new Set(['type','properties','required','additionalProperties','items','enum','minLength','maxLength','minimum','maximum','minItems','maxItems','title','description','default','examples']);
@@ -208,6 +210,7 @@ export class MossToolRuntime {
       call.turn = this.speechTurn;
       const ctx: ToolCallContext = { callId: call.id, speechTurn: call.turn,
         skipContinuation: () => { call.skipContinuation = true; },
+        submitted: owner => { call.submission = owner; },
         ...(typeof data.response_id === 'string' ? { responseId: data.response_id } : {}),
         ...(typeof data.item_id === 'string' ? { itemId: data.item_id } : {}),
         ...(typeof data.task_id === 'string' ? { taskId: data.task_id } : {}),
@@ -216,7 +219,10 @@ export class MossToolRuntime {
       const result = await Promise.race([Promise.resolve().then(() => tool.handler(args, ctx)), timeout, abort]);
       if (call.state !== 'running' || call.controller.signal.aborted) return;
       try { this.output(call, stringifyOutput(result, this.limits.maxOutputChars)); }
-      catch { this.output(call, errorOutput('INVALID_TOOL_OUTPUT', 'The tool returned an unsupported or oversized result.')); }
+      catch {
+        call.submission = undefined;
+        this.output(call, errorOutput('INVALID_TOOL_OUTPUT', 'The tool returned an unsupported or oversized result.'));
+      }
     } catch {
       if (call.state !== 'running' || (call.controller.signal.aborted && !timedOut)) return;
       this.output(call, errorOutput(timedOut ? 'TOOL_TIMEOUT' : 'TOOL_EXECUTION_FAILED', timedOut ? 'The tool execution timed out.' : 'The tool execution failed.'));
@@ -247,8 +253,17 @@ export class MossToolRuntime {
     queueMicrotask(() => {
       this.flushQueued = false;
       if (this.closed || !this.responseIds.size) return;
-      const ids = [...this.responseIds]; this.responseIds.clear();
-      try { this.transport.requestResponse(ids); }
+      const ids = [...this.responseIds].filter(id => {
+        const call = this.calls.get(id);
+        return call && (!call.turn || call.turn === this.speechTurn);
+      });
+      this.responseIds.clear();
+      if (!ids.length) return;
+      // A batch or concurrent tool continuation cannot be attributed to one submission.
+      const exclusive = ids.length === 1 && ![...this.calls.values()].some(c =>
+        c.turn === this.speechTurn && ['running', 'awaiting_ack', 'ack_timeout'].includes(c.state));
+      const owner = exclusive ? this.calls.get(ids[0]!)?.submission : undefined;
+      try { this.transport.requestResponse(ids, owner); }
       catch { for (const id of ids) { const c = this.calls.get(id); if (c?.state === 'completed') c.state = 'failed'; this.report({ callId: id, code: 'TOOL_RESPONSE_CREATE_FAILED' }); } }
     });
   }

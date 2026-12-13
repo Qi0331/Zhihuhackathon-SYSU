@@ -11,6 +11,7 @@ export type LifecycleOptions = Pick<ClientOptions, 'reportMode' | 'timeoutMs' | 
   onAudio?: (context: Parameters<NonNullable<ClientOptions['onAudio']>>[0], pcm: Uint8Array, epoch: number) => void;
   // Owner must stop capture and flush playback synchronously; no DSH cancellation here.
   onDisconnect: () => void;
+  onSubmission?: ClientOptions['onSubmission'];
   closeTimeoutMs?: number;
   // Undefined disables automatic reconnect. One attempt after a ready transport loss.
   autoReconnectDelayMs?: number;
@@ -69,6 +70,7 @@ export class VoiceSessionManager {
         attach: { delegation: snapshot.options.delegation, sessionId: resume ? snapshot.sessionId : undefined },
         configuration: snapshot.options.configuration,
         reportMode: this.options.reportMode,
+        onSubmission: this.options.onSubmission,
         tools: this.options.tools,
         toolRuntime: this.options.toolRuntime,
         onToolError: this.options.onToolError,
@@ -120,9 +122,14 @@ export class VoiceSessionManager {
     if (this.phase !== 'active' || !this.client) throw new Error('Voice session not active');
     this.client.sendAudio(pcm);
   }
-  report(summary: string, eventId: string, status: 'in_progress' | 'completed' | 'failed', epoch: number, signal: AbortSignal) {
+  cancelResponse(id: string, epoch: number) {
     if (epoch !== this.epoch || !this.client) throw new Error('Stale voice connection');
-    return this.client.report(summary, eventId, status, signal);
+    this.client.cancelResponse(id);
+  }
+  report(summary: string, eventId: string, status: 'in_progress' | 'completed' | 'failed', epoch: number, signal: AbortSignal,
+         attempt?: { id: string; interrupt: boolean }) {
+    if (epoch !== this.epoch || !this.client) throw new Error('Stale voice connection');
+    return this.client.report(summary, eventId, status, signal, attempt);
   }
   sendPlaybackReceipt(receipt: PlaybackReceipt, epoch: number): void {
     if (epoch !== this.epoch) throw new Error('Stale voice connection');

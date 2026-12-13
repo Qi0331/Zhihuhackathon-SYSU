@@ -40,6 +40,10 @@ class ScriptedMoss(MockMoss):
             call_id, = event['response']['call_ids']
             assert call_id not in self.continuations
             self.continuations.add(call_id)
+            if event.get('event_id', '').startswith('qi.submit.'):
+                ids = dict(run_id=uuid4().hex, turn_id=uuid4().hex)
+                await self.emit('response.created', dict(**ids, client_event_id=event['event_id']))
+                await self.emit('response.ended', dict(**ids, status='completed'))
 
     async def call(self, name, *, error=None, **args):
         self.calls.add(name)

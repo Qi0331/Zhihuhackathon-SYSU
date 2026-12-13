@@ -7,6 +7,8 @@
 
 ## M4 软件集成
 
+[语音调度设计](VOICE_REPORT_SCHEDULING.md)已在两条网关加入[第一阶段提交确认替换](VOICE_REPORT_PHASE1.md)和[第二阶段三组调度对照](VOICE_REPORT_PHASE2.md)。默认关闭，真实服务提速待验。下文桌面按服务接受记账的说明适用于原策略。
+
 [M4-7 至 M4-9 启动、自检、故障回归与上板交接](../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含同包复测和停用步骤。默认文件隔离未通过，继续仅使用合成数据。
 
 [ST7789 工作流工具](st7789/README.md#dsh-工作流工具) 默认关闭，启用时由 Python 网关接收事件并持久化待播队列。[复用与宿主矩阵](../docs/dsh-plugin/19-m4-workflow-validation.md) 和 [M4-4 至 M4-6 回归](../docs/dsh-plugin/20-m4-voice-validation.md) 记录两条路径、模拟语音和真实工作模型结果。[阶段 4 真实语音对照](../docs/dsh-plugin/27-voice-comparison.md)记录报告入口、服务转写及听辨结果。实体设备待验。

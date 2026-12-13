@@ -85,7 +85,9 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
     async def watchdog():
         while True:
             await asyncio.sleep(1)
-            if bridge.inflight and asyncio.get_running_loop().time() - activity['last_receipt'] > playback_timeout:
+            stopping = bridge.output and bridge.output.submit.enabled and any(
+                reply.stop_requested and not reply.stopped for reply in bridge.replies.values())
+            if (bridge.inflight or stopping) and asyncio.get_running_loop().time() - activity['last_receipt'] > playback_timeout:
                 raise ProtocolError('Device playback receipts timed out; check speaker/I2S firmware')
 
     tasks = [asyncio.create_task(coro) for coro in (from_device(), from_moss(), bridge.sender(), watchdog())]

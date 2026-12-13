@@ -1,0 +1,11 @@
+[
+  {"source":"chat",    "type":"task.completed",  "remaining":6000, "stop":["force"]},
+  {"source":"chat",    "type":"task.needs_user", "remaining":4200, "stop":["natural","force"]},
+  {"source":"chat",    "type":"task.progress",   "remaining":3000, "stop":[]},
+  {"source":"mixed",   "type":"task.failed",     "remaining":3200, "stop":[]},
+  {"source":"unknown", "type":"task.needs_user", "remaining":2800, "stop":[]},
+  {"source":"submit",  "type":"task.needs_user", "remaining":3800, "stop":["natural","force"]},
+  {"source":"progress","type":"task.cancelled",  "remaining":5100, "stop":["natural","force"]},
+  {"source":"progress","type":"task.failed",     "remaining":2100, "other":true, "stop":[]},
+  {"source":"result",  "type":"task.needs_user", "remaining":2300, "other":true, "stop":[]}
+]

@@ -46,6 +46,19 @@ class Probe:
         self.requests = {}
         self.runs = {}
         self.submissions = set()
+        self.timeline = result.setdefault('timeline', [])
+        self.labels = {}
+        self.context = None
+        self.seen = set()
+
+    def trace(self, stage, key=None):
+        label = self.labels.setdefault(key, len(self.labels) + 1)
+        self.timeline.append(dict(stage=stage, ref=label, ms=self.ms()))
+
+    def first(self, stage, key):
+        if (stage, key) not in self.seen:
+            self.seen.add((stage, key))
+            self.trace(stage, key)
 
     def ms(self):
         return round((monotonic() - self.start) * 1000)
@@ -57,11 +70,18 @@ class Probe:
             if event['action'] == 'response.create' and self.submissions.intersection(
                     event['response'].get('call_ids', [])):
                 self.result['submit_replies'] += 1
+                self.trace('submit_request', eid)
+            if event['action'] == 'response.cancel':
+                self.trace('cancel_request', event.get('run_id', eid))
             if event['action'] == 'response.create' and 'speech' in event['response']:
-                row = dict(sent=event['response']['speech'], sent_ms=self.ms())
+                row = dict(sent=event['response']['speech'], sent_ms=self.ms(),
+                           interrupt=event['response'].get('interrupt', False))
                 self.requests[eid] = row
                 self.result['reports' if eid.startswith('qi.dsh.') else 'extra_speech'].append(row)
+            if event['action'] == 'playback.stopped':
+                self.trace('stopped', (event['run_id'], event['turn_id']))
             if event['action'] == 'playback.completed':
+                self.trace('completed', (event['run_id'], event['turn_id']))
                 row = self.runs.get((event['run_id'], event['turn_id']))
                 if row:
                     row['receipt_ms'] = self.ms()
@@ -73,8 +93,23 @@ class Probe:
                 event = json.loads(raw)
                 action, data = event.get('action'), event.get('data') or {}
                 key = data.get('run_id'), data.get('turn_id')
+                tag = data.get('client_event_id')
+                if action == 'response.created':
+                    self.trace('linked' if tag else 'unlinked', tag)
+                    if tag:
+                        self.labels[key] = self.labels.setdefault(tag, len(self.labels) + 1)
+                    self.trace('created', key)
+                if action == 'response.cancelled':
+                    self.trace('cancelled', tag)
+                if action in ('response.audio.stop', 'response.ended', 'response.interrupted'):
+                    self.trace(action, key)
+                if action == 'response.audio.context':
+                    self.context = key
+                    self.first('context', key)
                 if action == 'response.created' and data.get('client_event_id') in self.requests:
                     self.runs[key] = self.requests[data['client_event_id']]
+                if action == 'error':
+                    self.trace('service_error', tag)
                 if action == 'input.transcript.done':
                     self.result['input'].append(dict(text=data.get('text'), ms=self.ms()))
                 if action == 'output.transcript.done':
@@ -83,6 +118,11 @@ class Probe:
                         self.runs[key]['transcript'] = data.get('text')
                 if action == 'response.audio.context' and key in self.runs:
                     self.runs[key].setdefault('first_context_ms', self.ms())
+            elif self.context:
+                self.first('pcm', self.context)
+                if self.context in self.runs and raw:
+                    self.runs[self.context].setdefault('first_pcm_ms', self.ms())
+                self.context = None
             yield raw
 
 
@@ -105,7 +145,9 @@ async def speaker(device, root, result, probe):
             pcm = raw[HEADER.size:]
             assert magic == b'QPCM' and 0 < len(pcm) <= 960 and len(pcm) % 2 == 0
             buffers[epoch].extend(pcm)
+            probe.first('device_pcm', epoch)
             await asyncio.sleep(len(pcm) / (RATE * 2))
+            probe.first('device_frame', epoch)
             await device.send(json.dumps(dict(type='playback.frame', epoch=epoch, frame=number,
                                               samples=len(pcm) // 2)))
             continue
@@ -116,6 +158,7 @@ async def speaker(device, root, result, probe):
         if event['type'] in ('audio.end', 'audio.stop'):
             pcm = buffers.pop(epoch)
             if event['type'] == 'audio.stop':
+                probe.trace('device_stop', epoch)
                 await device.send(json.dumps(dict(type='playback.stopped', epoch=epoch)))
             if pcm:
                 name = f'reply-{epoch}.wav'
@@ -199,6 +242,7 @@ async def run(root, result):
         async with connect(ENDPOINT, additional_headers={'Authorization': 'Bearer ' + os.environ['MOSS_API_KEY']},
                            proxy=None, compression=None, open_timeout=15) as ws:
             probe = Probe(ws, result)
+            reports.outbox.trace = probe.trace
             path = '/' + uuid4().hex
             result['stage'] = 'session'
 
@@ -248,10 +292,13 @@ if __name__ == '__main__':
                 result['retry_after_seconds'] = int(value)
     except Exception as exc:
         result['error'] = type(exc).__name__
+    result['policy'] = os.getenv('QI_VOICE_SCHEDULING', 'off')
     result['delivery_verified'] = result['complete']
     check_fixture(root, result)
     result['no_fixed_ack'] = result['stage'] == 'dialogue' and not result['extra_speech']
     result['no_polling'] = not any(c['name'] in ('qi_get_task', 'qi_list_tasks') for c in result['calls'])
     result['complete'] &= (result['artifact_verified'] and result['has_result']
-                           and result['no_fixed_ack'] and result['submit_replies'] == 1 and result['no_polling'])
+                           and result['no_fixed_ack'] and result['no_polling']
+                           and (result['submit_replies'] == 1 or (result['submit_replies'] == 0
+                                and any(e['stage'] == 'skip_confirm' for e in result.get('timeline', [])))))
     print(json.dumps(result))
