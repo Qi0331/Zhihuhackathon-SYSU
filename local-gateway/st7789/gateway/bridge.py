@@ -106,6 +106,7 @@ class Bridge:
         self.speech_turn = 0
         self.face_calls = OrderedDict()
         self.pending_results = {}
+        self.submissions = {}
 
     async def apply_memory(self, request, turn):
         try:
@@ -223,6 +224,7 @@ class Bridge:
 
     def invalidate_calls(self):
         self.pending_results.clear()
+        self.submissions.clear()
         for task in self.dsh_calls.values():
             task.cancel()
 
@@ -263,6 +265,10 @@ class Bridge:
                         if (name == 'qi_submit_task' and current() and result.get('ok') is True
                                 and result.get('data', {}).get('status') == 'accepted'):
                             self.submitted_turn = turn
+                            if self.output and self.output.submit.tracing:
+                                data_out = result['data']
+                                self.submissions[call_id] = (data_out['session_id'], data_out['binding_version'],
+                                                             data_out['task_id'])
             except DshError as exc:
                 result = {'ok': False, 'code': exc.code}
             except TimeoutError:
@@ -296,7 +302,10 @@ class Bridge:
     async def moss_json(self, value: dict, *, current=None) -> None:
         async with self._moss_lock:
             if current is None or current():
-                await self._send_moss(json.dumps(value, ensure_ascii=False))
+                await self._send_moss_json(value)
+
+    async def _send_moss_json(self, value):
+        await self._send_moss(json.dumps(value, ensure_ascii=False))
 
     @staticmethod
     def _identity(data: dict) -> tuple[str, str]:
@@ -375,6 +384,8 @@ class Bridge:
         data = event.get('data') or {}
         if not isinstance(data, dict):
             raise ProtocolError('MOSS event data must be an object')
+        if self.output:
+            self.output.submit.event(action, data)
         if self.output and action == 'response.created':
             self.output.created(data)
         elif action == 'response.function_call_arguments.done':
@@ -406,7 +417,12 @@ class Bridge:
                 call_id = item.get('call_id')
                 if isinstance(call_id, str) and self.pending_results.pop(call_id, None) == self.speech_turn:
                     if not self.user_speaking:
-                        await self.moss_json({'action': 'response.create', 'response': {'call_ids': [call_id]}})
+                        async with self._moss_lock:
+                            owner = self.submissions.pop(call_id, None)
+                            request = (self.output.submit.defer_or_send(call_id, owner) if self.output else
+                                       {'action': 'response.create', 'response': {'call_ids': [call_id]}})
+                            if request:
+                                await self._send_moss_json(request)
         elif action == 'input.speech.started' and self.listening:
             self.invalidate_calls()
             self.speech_turn += 1
@@ -423,6 +439,8 @@ class Bridge:
         elif action == 'input.speech.stopped' and self.listening and self.user_speaking:
             self.user_speaking = False
             self.waiting_for_reply = True
+            if self.output:
+                self.output.submit.wake()
             await self.show_icon('thinking')
         elif action == 'response.audio.started':
             await self._start(data)
@@ -488,6 +506,8 @@ class Bridge:
                 self.output.finish(reply, True)
             await self.moss_json({'action': 'playback.completed', 'run_id': reply.run_id, 'turn_id': reply.turn_id})
             await self.device_json({'type': 'audio.end', 'epoch': reply.epoch})
+            if self.output:
+                self.output.submit.finished((reply.run_id, reply.turn_id))
             if self.listening:
                 await self.show_icon((self.scene_icon or 'thinking') if self.waiting_for_reply else 'microphone')
 
@@ -495,7 +515,9 @@ class Bridge:
         while True:
             self._changed.clear()
             active = sum(not frame.reply.stop_requested for frame in self.inflight.values())
-            if not self.pending or active >= self.credits:
+            stopping = self.output and self.output.submit.enabled and any(
+                r.stop_requested and not r.stopped for r in self.replies.values())
+            if not self.pending or active >= self.credits or stopping:
                 await self._changed.wait()
                 continue
             frame = self.pending.popleft()
@@ -504,6 +526,10 @@ class Bridge:
             async with self._device_lock:
                 # A stop may have arrived while this task waited for the lock.
                 if frame.reply.stop_requested:
+                    continue
+                if self.output and self.output.submit.enabled and any(
+                        r.stop_requested and not r.stopped for r in self.replies.values()):
+                    self.pending.appendleft(frame)
                     continue
                 self.inflight[frame.frame_id] = frame
                 await self._send_device(HEADER.pack(b'QPCM', frame.reply.epoch, frame.frame_id) + frame.pcm)
@@ -582,6 +608,8 @@ class Bridge:
             await self.moss_json({'action': 'playback.stopped', 'run_id': reply.run_id,
                                   'turn_id': reply.turn_id, 'played_audio_ms': played * 1000 / RATE})
             self.inflight = {key: f for key, f in self.inflight.items() if f.reply is not reply}
+            if self.output:
+                self.output.submit.finished((reply.run_id, reply.turn_id))
             self._changed.set()
 
 

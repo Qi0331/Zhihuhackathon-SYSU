@@ -83,6 +83,11 @@ export function createDshTools(client: Client, authorize: Permission, workspaceI
       if (name === 'qi_submit_task' && result.kind === 'success' && record(result.data) &&
           result.data.status === 'accepted') {
         if (context.speechTurn) submitted.add(context.speechTurn);
+        const { session_id, binding_version, task_id } = result.data;
+        if (typeof session_id === 'string' && session_id && typeof task_id === 'string' && task_id &&
+            typeof binding_version === 'number' && binding_version === args.expected_binding_version) {
+          context.submitted?.({ session: session_id, version: binding_version, task: task_id });
+        }
         return answer;
       }
       if (name !== 'qi_bind_session' || result.kind !== 'success' || !record(result.data)) return answer;

@@ -6,6 +6,8 @@
 
 ## DSH 工作流工具
 
+提交确认挡住任务结果时，可在启动前设置 `$env:QI_VOICE_SCHEDULING = 'targeted'` 试用第一阶段调度。默认关闭。请先阅读[适用条件、真实服务限制和回退步骤](../VOICE_REPORT_PHASE1.md)。
+
 [M4-7 至 M4-9 完整复跑、自检与上板清单](../../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含首次安装两份 Python 依赖的命令。启动前运行 `python -B local-gateway/st7789/gateway/m4_check.py --audio`（仓库根目录，先配置测试实例并绑定）。默认只检查本机，`--moss` 另建真实会话，可能计费。握手间歇返回 429，默认文件隔离未通过。[阶段 4](../../docs/dsh-plugin/27-voice-comparison.md)在软件网关取得了真实 MOSS 音频，模拟设备回执与听者复述单独记录，实体设备仍待验。
 
 默认关闭。[M4-1 至 M4-3 验证记录](../../docs/dsh-plugin/19-m4-workflow-validation.md) 包含宿主矩阵、复用取舍、15 个工具和未验收项。仅使用隔离工作区与合成数据。

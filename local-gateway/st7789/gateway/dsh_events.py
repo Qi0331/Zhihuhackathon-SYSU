@@ -97,11 +97,20 @@ def eligible(event):
 
 
 class Outbox:
-    def __init__(self, file):
+    trace = staticmethod(lambda stage, key: None)
+
+    def __init__(self, file, policy='off'):
+        self.policy = policy
+        self.scheduling = policy in ('targeted', 'interrupt')
         self.db = sqlite3.connect(file, timeout=0.5)
         self.db.row_factory = sqlite3.Row
         try:
             self._initialize()
+            with self.db:
+                self.db.execute("""UPDATE reports SET stage='uncertain' WHERE summary IS NOT NULL
+                                   AND stage IN ('sent','accepted','audio')""")
+            if self.counts().get('uncertain'):
+                LOG.warning('Workflow playback uncertain; verify tasks before replay')
         except sqlite3.Error:
             self.close()
             raise
@@ -116,6 +125,7 @@ class Outbox:
                 level TEXT, summary TEXT, stage TEXT, attempts INTEGER DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS by_stage ON reports(stage);
+            CREATE INDEX IF NOT EXISTS by_owner ON reports(session,version,task);
             BEGIN IMMEDIATE;
             COMMIT;
         """)
@@ -147,9 +157,23 @@ class Outbox:
                 event['event_id'], event['session_id'], event['binding_version_at_event'], event.get('task_id'),
                 event['type'], event.get('level'), event['summary'] if speak else None,
                 'pending' if speak else 'filtered')).rowcount
+            if added and speak and self.scheduling and event.get('task_id'):
+                self.db.execute("""UPDATE reports SET stage='obsolete',summary=NULL WHERE stage='pending'
+                    AND session=? AND version=? AND task=? AND level='L1' AND id<>?
+                    AND kind NOT IN ('task.completed','task.failed','task.cancelled','task.needs_user')""",
+                    (event['session_id'], event['binding_version_at_event'], event['task_id'], event['event_id']))
             if added:
                 self.db.execute('INSERT OR REPLACE INTO checkpoint VALUES(1,?)', (event['event_id'],))
         return bool(added)
+
+    def terminal(self, owner, pending=False):
+        return self.db.execute("""SELECT * FROM reports WHERE session=? AND version=? AND task=?
+            AND kind IN ('task.completed','task.failed','task.cancelled')
+            AND stage NOT IN ('obsolete','filtered') AND (?=0 OR stage='pending') LIMIT 1""",
+            (*owner, int(pending))).fetchone()
+
+    def retryable(self, key):
+        return self.db.execute('SELECT attempts<2 FROM reports WHERE id=?', (key,)).fetchone()[0]
 
     def pending(self):
         return self.db.execute("SELECT * FROM reports WHERE stage='pending' ORDER BY rowid LIMIT 1").fetchone()
@@ -160,7 +184,11 @@ class Outbox:
 
     def mark(self, key, stage):
         with self.db:
-            self.db.execute('UPDATE reports SET stage=?,summary=NULL WHERE id=?', (stage, key))
+            keep = self.scheduling and stage not in ('played', 'obsolete')
+            self.db.execute('UPDATE reports SET stage=?,summary=CASE WHEN ? THEN summary END WHERE id=?',
+                            (stage, keep, key))
+        if stage in ('uncertain', 'interrupted') and keep:
+            LOG.warning('Incomplete workflow playback; check current task status')
 
     def counts(self):
         return dict(self.db.execute('SELECT stage, count(*) FROM reports GROUP BY stage'))
@@ -183,9 +211,12 @@ class Reports:
                     if self.output:
                         await self.output.changed(snapshot.get('binding_version'))
                     self.ready.set()
+                    self.wake.set()
                     sync = False
                 async for event in self.stream(self.tools.client, self.outbox.cursor()):
+                    self.outbox.trace('sse', event['event_id'])
                     if self.outbox.enqueue(event):
+                        self.outbox.trace('queued_' + event['type'], event['event_id'])
                         if self.output and event['type'] in ('session.bound', 'session.unbound'):
                             await self.output.changed(event['binding_version_at_event'])
                         if self.output and self.output.control and event['type'] in MANDATORY - {'task.needs_user'}:
@@ -221,7 +252,8 @@ class Reports:
                 return await output.control.question(expected, item['task'], text)
         return text, None
 
-    async def deliver(self, output, item):
+    async def deliver(self, output, item, entry=None):
+        self.outbox.trace('prepare', item['id'])
         try:
             prepared = await self.prepare(item, output)
         except DshError as exc:
@@ -237,21 +269,53 @@ class Reports:
         if binding['session_id'] != item['session'] or binding['binding_version'] != item['version']:
             self.outbox.mark(item['id'], 'obsolete')
             return
-        if output is not self.output or not output.idle():
+        if output is not self.output or (self.outbox.scheduling and not self.ready.is_set()):
+            return
+        if self.outbox.scheduling:
+            if not self.outbox.db.execute("SELECT 1 FROM reports WHERE id=? AND stage='pending'",
+                                          (item['id'],)).fetchone():
+                return
+        if entry:
+            if output.submit.candidate() is not entry:
+                return
+            if self.outbox.policy == 'targeted':
+                self.outbox.trace('decide_cancel', item['id'])
+                await output.submit.cancel(entry)
+                return
+        elif not output.idle():
             return
         self.outbox.attempt(item['id'])
-        await output.speak(text, item['version'], item['id'], prompt)
+        self.outbox.trace('dispatch', item['id'])
+        if entry:
+            await output.speak(text, item['version'], item['id'], prompt, replace=entry)
+        else:
+            await output.speak(text, item['version'], item['id'], prompt)
 
     async def dispatch(self, output):
         self.output = output
+        if self.outbox.scheduling:
+            output.submit.wake = self.wake.set
         try:
             while True:
                 self.wake.clear()
-                item = self.outbox.pending() if self.ready.is_set() and output.idle() else None
+                try:
+                    if self.outbox.scheduling:
+                        await output.submit.flush()
+                    entry = output.submit.candidate() if self.outbox.scheduling else None
+                    item = None
+                    if self.ready.is_set():
+                        if entry:
+                            item = self.outbox.terminal(entry.owner, pending=True)
+                        elif output.idle():
+                            item = self.outbox.pending()
+                except sqlite3.Error:
+                    await asyncio.sleep(.5)
+                    continue
                 if item:
                     try:
-                        await self.deliver(output, item)
-                        continue
+                        await self.deliver(output, item, entry)
+                        if output.idle():
+                            continue
                     except (DshError, TimeoutError, sqlite3.Error):
                         await asyncio.sleep(.5)
                 try:
@@ -271,7 +335,8 @@ async def reporting(tools, directory=None):
     scope = json.dumps([client.url.geturl(), client.token, sorted(tools.allowed)])
     try:
         base.mkdir(parents=True, exist_ok=True, mode=0o700)
-        store = Outbox(base / (sha256(scope.encode()).hexdigest() + '.sqlite'))
+        store = Outbox(base / (sha256(scope.encode()).hexdigest() + '.sqlite'),
+                       policy=os.getenv('QI_VOICE_SCHEDULING', 'off'))
     except (sqlite3.Error, OSError):
         LOG.warning('DSH reports disabled: check local store and exclusive ownership')
         yield None

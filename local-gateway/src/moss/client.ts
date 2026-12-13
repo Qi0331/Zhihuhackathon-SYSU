@@ -7,6 +7,7 @@ export type AudioContext = ReturnType<typeof readAudioContext>;
 export type SocketFactory = (url: string, headers: Record<string, string>) => WebSocket;
 export type ClientOptions = {
   reportMode?: 'commentary' | 'speech';
+  onSubmission?: (owner: import('./tools.js').Submission, eventId: string, send: () => void) => void;
   attach?: AttachOptions;
   configuration?: Fields;
   tools?: MossToolRegistry;
@@ -53,7 +54,12 @@ export class MossClient {
         this.toolConfiguration = { ...(options.configuration ?? {}), tools: snapshot.definitions };
         this.toolRuntime = new MossToolRuntime(snapshot, {
           sendToolOutput: (callId, output) => this.sendJson({ action: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output } }),
-          requestResponse: callIds => this.sendJson({ action: 'response.create', response: { call_ids: callIds } })
+          requestResponse: (callIds, owner) => {
+            const event_id = owner && options.onSubmission ? 'qi.submit.' + crypto.randomUUID() : undefined;
+            const send = () => this.sendJson({ action: 'response.create', event_id, response: { call_ids: callIds } });
+            if (owner && event_id && options.onSubmission) options.onSubmission(owner, event_id, send);
+            else send();
+          }
         }, { ...options.toolRuntime, onError: error => {
           try { options.onToolError?.(error); } catch { /* diagnostics are isolated */ }
           try { options.toolRuntime?.onError?.(error); } catch { /* diagnostics are isolated */ }
@@ -137,10 +143,15 @@ export class MossClient {
     if (socket.bufferedAmount + pcm.byteLength > this.maxBuffered) throw new Error('MOSS audio backpressure');
     socket.send(new Uint8Array(pcm));
   }
-  async report(summary: string, eventId: string, status: 'in_progress' | 'completed' | 'failed', signal: AbortSignal) {
+  cancelResponse(run_id: string) {
+    if (this.phase !== 'ready' || !run_id.trim()) throw new Error('Invalid cancellation target');
+    this.sendJson({ action: 'response.cancel', run_id });
+  }
+  async report(summary: string, eventId: string, status: 'in_progress' | 'completed' | 'failed', signal: AbortSignal,
+               attempt?: { id: string; interrupt: boolean }) {
     const speech = this.options.reportMode === 'speech';
     // A late response.created must not acknowledge a retry of the same DSH event.
-    const id = speech ? 'qi.dsh.' + crypto.randomUUID() : 'qi.dsh.' + Array.from(
+    const id = speech ? (attempt?.id ?? 'qi.dsh.' + crypto.randomUUID()) : 'qi.dsh.' + Array.from(
       new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(eventId))),
       b => b.toString(16).padStart(2, '0')).join('');
     signal.throwIfAborted();
@@ -158,7 +169,7 @@ export class MossClient {
       signal.addEventListener('abort', abort, { once: true });
       try {
         this.sendJson(speech
-          ? { action: 'response.create', event_id: id, response: { speech: summary, interrupt: false } }
+          ? { action: 'response.create', event_id: id, response: { speech: summary, interrupt: attempt?.interrupt ?? false } }
           : { action: 'session.commentary.append', event_id: id, content: summary, status });
       }
       catch { finish(false); }
