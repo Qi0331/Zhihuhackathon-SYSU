@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { apply } from '../index.js';
-import { basePath, controllerMethods, healthPath, isLoopback, loadToken, loopbackOrigin } from '../lib/environment.mjs';
+import { basePath, controllerMethods, healthPath, isLoopback, loadToken, loopbackOrigin, prepareStorage } from '../lib/environment.mjs';
 
 const auth = { authorization: 'Bearer unit-test-token' };
 
@@ -24,7 +25,7 @@ async function mount(t, options = {}) {
     assert.ok(signal instanceof AbortSignal);
     return { items: [] };
   };
-  process.env.QI_DSH_DATA_DIR = work;
+  process.env.QI_DSH_DATA_DIR = join(work, 'private');
   process.env.QI_DSH_API_TOKEN = 'unit-test-token';
   try {
     apply({
@@ -128,10 +129,24 @@ test('M4 tracking requires follow, page and projections even if state and events
   }
 });
 
+test('rejects a token with an extra Windows read grant', { skip: process.platform !== 'win32' }, async t => {
+  const work = await mkdtemp(join(tmpdir(), 'qi-dsh-acl-unit-'));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const dataDir = join(work, 'private');
+  prepareStorage({ dataDir });
+  const file = join(dataDir, 'token');
+  await writeFile(file, 'synthetic');
+  assert.equal(loadToken(file).token, 'synthetic');
+  execFileSync('icacls.exe', [file, '/grant', '*S-1-5-32-545:R'], { windowsHide: true, stdio: 'ignore' });
+  assert.throws(() => loadToken(file), /Windows storage/);
+});
+
 test('generates a stable private token and prioritizes the file over the environment', async (t) => {
   const work = await mkdtemp(join(tmpdir(), 'qi-dsh-token-unit-'));
   t.after(() => rm(work, { recursive: true, force: true }));
-  const tokenFile = join(work, 'api-token');
+  const dataDir = join(work, 'private');
+  prepareStorage({ dataDir });
+  const tokenFile = join(dataDir, 'api-token');
   assert.deepEqual(loadToken(tokenFile, { env: { QI_DSH_API_TOKEN: 'unit-test-token' } }),
     { token: 'unit-test-token', source: 'environment' });
   const generated = loadToken(tokenFile, { create: true, env: {} });

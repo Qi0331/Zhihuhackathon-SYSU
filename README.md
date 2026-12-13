@@ -15,6 +15,8 @@
 
 ## 网关联调入口
 
+[Windows 私有目录配置与 MOSS 429 复测](docs/dsh-plugin/34-storage-and-moss-handshake.md)（合成数据及本地握手验证通过，真实云端待验）
+
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
 | 查看硬件同学交付的 ESP-IDF 工程 | [固件源码与板型配置](firmware/README.md) |

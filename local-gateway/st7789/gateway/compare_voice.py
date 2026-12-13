@@ -7,13 +7,11 @@ import sys
 from time import perf_counter
 import wave
 
-from websockets.asyncio.client import connect
-from websockets.exceptions import InvalidStatus
+from moss_connection import MossConnector, MossRejected
 
 from bridge import Bridge, HEADER, RATE, configure_moss
 from dsh_voice import SpeechOutput
 from mock_moss import MockMoss
-from server import ENDPOINT
 
 
 class Offline(MockMoss):
@@ -143,8 +141,7 @@ async def main():
             if live:
                 if ws is None:
                     key = os.environ['MOSS_API_KEY'].strip()
-                    ws = await connect(ENDPOINT, additional_headers={'Authorization': 'Bearer ' + key},
-                                       compression=None, open_timeout=15, proxy=None)
+                    ws = await MossConnector().open(key, proxy=None)
                     row['stage'] = 'session'
                     await configure_moss(ws, '用简短自然的中文回答。')
                 audio = await probe(ws, sample, row, True, seen)
@@ -160,8 +157,8 @@ async def main():
                 with wave.open(str(root / ('board-' + name + '.wav')), 'wb') as out:
                     out.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
                     out.writeframes(audio)
-        except InvalidStatus as error:
-            row['error'] = 'http_' + str(error.response.status_code)
+        except MossRejected as error:
+            row.update(error.info)
         except Exception as error:
             if not live:
                 raise

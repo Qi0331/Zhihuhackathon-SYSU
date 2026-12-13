@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { goalFromMessage, proposal, deliver } from '../lib/experience.mjs';
+import { prepareStorage } from '../lib/environment.mjs';
 import { createQ11Client } from '../lib/q11.mjs';
 import { createKnowledgeMemoryClient, createKnowledgeMemoryTools } from '../lib/knowledge-memory.mjs';
 
@@ -128,7 +129,9 @@ test('a failed service call returns a bounded message without forwarding error d
 async function endpoint(t) {
   const token = randomBytes(32).toString('hex');
   const dir = await mkdtemp(join(tmpdir(), 'q11-'));
-  const file = join(dir, 'token');
+  const dataDir = join(dir, 'private');
+  prepareStorage({ dataDir });
+  const file = join(dataDir, 'token');
   await writeFile(file, token, { mode: 0o600 });
   const state = {
     capabilities: { version: '1.0', memory_search: true, knowledge_search: false, experience_submit: false },

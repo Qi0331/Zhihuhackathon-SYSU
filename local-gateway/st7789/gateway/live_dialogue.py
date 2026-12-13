@@ -9,13 +9,13 @@ import wave
 
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
-from websockets.exceptions import InvalidStatus
+from moss_connection import MossConnector, MossRejected
 
 from bridge import HEADER, RATE
 from dsh_client import DshClient
 from dsh_events import reporting
 from dsh_tools import DshTools
-from server import ENDPOINT, relay
+from server import relay
 
 
 def synthetic_task(text):
@@ -196,8 +196,9 @@ async def run(root, result):
     async with reporting(tools, root / 'reports') as reports:
         await asyncio.wait_for(reports.ready.wait(), 8)
         result['stage'] = 'handshake'
-        async with connect(ENDPOINT, additional_headers={'Authorization': 'Bearer ' + os.environ['MOSS_API_KEY']},
-                           proxy=None, compression=None, open_timeout=15) as ws:
+        connector = MossConnector()
+        result['handshake_rejections'] = connector.rejections
+        async with connector.session(os.environ['MOSS_API_KEY'], proxy=None) as ws:
             probe = Probe(ws, result)
             path = '/' + uuid4().hex
             result['stage'] = 'session'
@@ -241,11 +242,8 @@ if __name__ == '__main__':
                   input=[], output=[], calls=[], reports=[], extra_speech=[], submit_replies=0, audio=[])
     try:
         asyncio.run(run(root, result))
-    except InvalidStatus as exc:
-        result['error'] = 'http_' + str(exc.response.status_code)
-        for value in exc.response.headers.get_all('Retry-After'):
-            if value.isdecimal() and len(value) <= 8:
-                result['retry_after_seconds'] = int(value)
+    except MossRejected as exc:
+        result.update(exc.info)
     except Exception as exc:
         result['error'] = type(exc).__name__
     result['delivery_verified'] = result['complete']

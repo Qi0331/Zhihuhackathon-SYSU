@@ -15,6 +15,7 @@ from websockets.exceptions import ConnectionClosed
 
 from dsh_client import DshError
 from dsh_tools import identifier, version
+from private_storage import private_archive
 
 LOG = logging.getLogger('xiaoqi-moss')
 MANDATORY = {'task.needs_user', 'task.completed', 'task.failed', 'task.cancelled'}
@@ -270,10 +271,9 @@ async def reporting(tools, directory=None):
     client = tools.client
     scope = json.dumps([client.url.geturl(), client.token, sorted(tools.allowed)])
     try:
-        base.mkdir(parents=True, exist_ok=True, mode=0o700)
-        store = Outbox(base / (sha256(scope.encode()).hexdigest() + '.sqlite'))
+        store = Outbox(private_archive(base / (sha256(scope.encode()).hexdigest() + '.sqlite')))
     except (sqlite3.Error, OSError):
-        LOG.warning('DSH reports disabled: check local store and exclusive ownership')
+        LOG.warning('DSH reports disabled: check private directory ACL and exclusive ownership')
         yield None
         return
     service = Reports(tools, store)

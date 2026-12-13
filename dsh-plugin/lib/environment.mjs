@@ -7,7 +7,8 @@ import {
 } from 'node:fs';
 import { isIP } from 'node:net';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { checkWindowsStorage } from './windows-storage.mjs';
 
 export const basePath = '/api/qi/v1/dsh';
 export const healthPath = `${basePath}/health`;
@@ -64,9 +65,10 @@ function validatedToken(value) {
 
 export function readTokenFile(path) {
   const info = lstatSync(path);
-  if (!info.isFile() || (process.platform !== 'win32' && (info.mode & 0o077) !== 0)) {
+  if (!info.isFile() || info.nlink !== 1 || (process.platform !== 'win32' && (info.mode & 0o077) !== 0)) {
     throw new Error('insecure token file');
   }
+  checkWindowsStorage(dirname(path), { file: path });
   return validatedToken(readFileSync(path, 'utf8'));
 }
 
@@ -82,6 +84,7 @@ export function loadToken(tokenFile, { create = false, env = process.env } = {})
   if (!create) throw new Error('no token configured');
 
   // Publish a complete, exclusive file so simultaneous starts agree on one token.
+  checkWindowsStorage(dirname(tokenFile));
   const temporary = `${tokenFile}.${randomUUID()}.tmp`;
   writeFileSync(temporary, `${randomBytes(32).toString('hex')}\n`, { mode: 0o600, flag: 'wx' });
   try {
@@ -101,6 +104,7 @@ export function loadToken(tokenFile, { create = false, env = process.env } = {})
 }
 
 export function prepareStorage(paths) {
-  mkdirSync(paths.dataDir, { recursive: true, mode: 0o700 });
+  if (process.platform === 'win32') checkWindowsStorage(paths.dataDir, { create: true });
+  else mkdirSync(paths.dataDir, { recursive: true, mode: 0o700 });
   probeStorage(paths.dataDir);
 }

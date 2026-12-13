@@ -15,7 +15,7 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         for options in ([], ['--moss']):
             output = StringIO()
             with (patch.dict(os.environ, {'QI_DSH_API_TOKEN': 'test-only-secret'}, clear=True),
-                  patch('sys.argv', ['m4_check', *options]), patch('m4_check.connect') as connect,
+                  patch('sys.argv', ['m4_check', *options]), patch('moss_connection.connect') as connect,
                   redirect_stdout(output)):
                 self.assertEqual(await main(), 1)
                 connect.assert_not_called()
@@ -24,7 +24,7 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_shared_token_never_sent_to_moss(self):
         with (patch.dict(os.environ, {'MOSS_API_KEY': 'same', 'QI_DSH_API_TOKEN': 'same'}),
-              patch('m4_check.connect') as connect):
+              patch('moss_connection.connect') as connect):
             with self.assertRaisesRegex(CheckFailed, '独立配置'):
                 await check_moss(False)
             connect.assert_not_called()

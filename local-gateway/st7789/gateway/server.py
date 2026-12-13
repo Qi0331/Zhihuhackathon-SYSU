@@ -15,7 +15,7 @@ import sys
 import threading
 import wave
 
-from websockets.asyncio.client import connect
+from moss_connection import MossConnector, MossRejected
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
@@ -24,7 +24,6 @@ from mock_moss import MockMoss
 from q11 import serve_q11
 
 LOG = logging.getLogger('xiaoqi-moss')
-ENDPOINT = 'wss://api.mosi.cn/v1/realtime?model=moss-live-1.0'
 HERE = Path(__file__).resolve().parent
 
 
@@ -182,6 +181,7 @@ async def run(args) -> None:
         threading.Thread(target=local_api.serve_forever, daemon=True, name="qi-local-page").start()
         LOG.info("Local page: http://127.0.0.1:%d/", local_api.server_port)
     semaphore = asyncio.Semaphore(1)
+    connector = MossConnector()
 
     async def handler(device):
         auth = device.request.headers.get('Authorization', '')
@@ -207,12 +207,15 @@ async def run(args) -> None:
                     finally:
                         await mock.close()
                 else:
-                    async with connect(ENDPOINT, additional_headers={'Authorization': 'Bearer ' + key},
-                                       max_size=2 * 1024 * 1024, max_queue=16, compression=None,
-                                       open_timeout=15, ping_interval=20, ping_timeout=20) as moss:
+                    async with connector.session(key, device=device, max_size=2 * 1024 * 1024,
+                                                 max_queue=16, ping_interval=20, ping_timeout=20) as moss:
                         await relay(device, moss, args.instructions, memory=memory, dsh=dsh, reports=reports,
                                     reminders=reminder_service, scheduler=reminder_scheduler,
                                     knowledge=knowledge, echo_mode=getattr(args, "echo_control", "auto"))
+            except MossRejected as exc:
+                LOG.warning('MOSS unavailable %s', exc.info)
+                with contextlib.suppress(ConnectionClosed):
+                    await device.send(json.dumps({'type': 'error', 'message': exc.hint}, ensure_ascii=False))
             except ConnectionClosed:
                 LOG.info('Conversation closed')
             except Exception as exc:

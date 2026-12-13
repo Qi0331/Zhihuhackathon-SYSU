@@ -9,15 +9,13 @@ import struct
 import sys
 
 import aiohttp
-from websockets.asyncio.client import connect
-from websockets.exceptions import InvalidStatus
+from moss_connection import MossConnector, MossRejected
 
 from bridge import configure_moss
 from dsh_client import DshError
 from dsh_events import cursor, event_stream
 from dsh_tools import configured_tools, mode
 from q11 import BASE, configuration
-from server import ENDPOINT
 
 
 class CheckFailed(Exception):
@@ -105,13 +103,10 @@ async def check_moss(memory):
     require(all(key != os.environ.get(name, '').strip() for name in
                 ('QI_DSH_API_TOKEN', 'QIMOSS_DEVICE_TOKEN', 'DEEPSEEK_API_KEY')), 'MOSS_API_KEY 必须独立配置')
     try:
-        async with connect(ENDPOINT, additional_headers={'Authorization': 'Bearer ' + key},
-                           compression=None, open_timeout=15, proxy=None) as ws:
+        async with MossConnector().session(key, proxy=None) as ws:
             await configure_moss(ws, '小七工作流自检', memory=memory, dsh=True)
-    except InvalidStatus as error:
-        status = error.response.status_code
-        hint = '检查并发会话、限流和账户额度，稍后复测' if status == 429 else '检查凭证、账户及服务状态'
-        raise CheckFailed(f'MOSS HTTP {status}，{hint}') from None
+    except MossRejected as error:
+        raise CheckFailed(f'{error.hint} {error.info}') from None
 
 
 async def main():

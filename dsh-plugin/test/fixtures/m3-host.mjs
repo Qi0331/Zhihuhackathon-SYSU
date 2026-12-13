@@ -83,10 +83,11 @@ export function apply(ctx) {
     return 'denied';
   }, { global: true, prepend: true });
 
+  let credential;
   async function request(path, method = 'GET', body) {
     const { tokenFile } = environmentPaths();
     const origin = await until(() => existsSync(tokenFile) && ctx.webServer.getOrigin(), 'plugin did not start');
-    const { token } = loadToken(tokenFile);
+    const { token } = credential ??= loadToken(tokenFile);
     const response = await fetch(`${origin}${basePath}${path}`, {
       method, redirect: 'error', signal: timeout(), headers: { Authorization: `Bearer ${token}`,
         ...(body && { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() }) },

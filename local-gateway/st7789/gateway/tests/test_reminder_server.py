@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+from contextlib import closing
 import json
 import logging
 import socket
@@ -74,7 +75,7 @@ class ReminderServerTests(unittest.IsolatedAsyncioTestCase):
                                 seen_end = True
                     self.assertTrue(seen_audio, "device should receive reminder audio")
                     for _ in range(50):
-                        with sqlite3.connect(db_path) as db:
+                        with closing(sqlite3.connect(db_path)) as db:
                             status = db.execute(
                                 "SELECT status FROM reminders WHERE id=?", (reminder.id,)).fetchone()[0]
                         if status == "delivered":

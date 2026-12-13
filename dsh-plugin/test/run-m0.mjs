@@ -14,7 +14,7 @@ const { values } = parseArgs({ options: { 'desktop-exe': { type: 'string' }, bun
   m1: { type: 'boolean' }, m2: { type: 'boolean' }, m3: { type: 'boolean' }, q11: { type: 'boolean' },
   m4: { type: 'boolean' }, voice: { type: 'boolean' }, 'work-model': { type: 'boolean' }, progress: { type: 'boolean' },
   dialogue: { type: 'boolean' }, 'scripted-moss': { type: 'boolean' },
-  flash: { type: 'boolean' }, rewrite: { type: 'boolean' }, python: { type: 'string' }, 'check-permissions': { type: 'boolean' } } });
+  flash: { type: 'boolean' }, rewrite: { type: 'boolean' }, python: { type: 'string' }, 'check-permissions': { type: 'boolean' }, 'check-protected': { type: 'boolean' } } });
 const live = values['work-model'];
 const scripted = values['scripted-moss'];
 assert.ok(!scripted || values.dialogue, '--scripted-moss requires --dialogue');
@@ -38,7 +38,7 @@ const pluginDir = fileURLToPath(new URL('../', import.meta.url));
 const work = join(pluginDir, '.m0-work');
 await mkdir(work, { recursive: true });
 const root = await mkdtemp(join(work, 'run-'));
-const checkAccess = values['check-permissions'];
+const checkAccess = values['check-permissions'] || values['check-protected'];
 if (checkAccess) assert.ok(values.q11 && /^qi-access-[a-f0-9]{24}$/.test(process.env.QI_TEST_ACCESS), 'Use run-q11.py');
 const isolatedCwd = live || progress ? join(root, 'workspace') : checkAccess ? join(dirname(process.env.QI_TEST_Q11_FILE), 'workspace') : undefined;
 if (isolatedCwd) await mkdir(isolatedCwd);
@@ -246,6 +246,7 @@ try {
       report[stage] = await readM3(stage);
     }
     if (values.q11) assert.equal(report.initial.sameAgentAfterRecovery && report.restart.deletionVisible, true);
+    if (checkAccess) report.permissionProfile = values['check-protected'] ? 'protected' : 'default';
     await writeFile(join(root, 'm3-report.json'), `${JSON.stringify(report, null, 2)}\n`);
     if (checkAccess && ['inherited', 'restricted'].some((key) => report.initial.permissions?.[key] !== 'isolated')) {
       process.exitCode = 1;

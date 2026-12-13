@@ -4,6 +4,10 @@
 
 固件由硬件组交付，电脑端网关通过局域网连接板子。[固件源码与板型配置](../../firmware/README.md)
 
+## 私有目录与连接限流
+
+首次使用个人记忆建议在 Windows 上使用 Python 3.13 和新的专用目录。旧目录 ACL 检查失败时应先核对权限，不会自动迁移存档。收到 MOSS 429 时网关会有限重试，等待超过预算会提示稍后再试。见[权限检查、重试和验证记录](../../docs/dsh-plugin/34-storage-and-moss-handshake.md)。
+
 ## DSH 工作流工具
 
 [M4-7 至 M4-9 完整复跑、自检与上板清单](../../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含首次安装两份 Python 依赖的命令。启动前运行 `python -B local-gateway/st7789/gateway/m4_check.py --audio`（仓库根目录，先配置测试实例并绑定）。默认只检查本机，`--moss` 另建真实会话，可能计费。握手间歇返回 429，默认文件隔离未通过。[阶段 4](../../docs/dsh-plugin/27-voice-comparison.md)在软件网关取得了真实 MOSS 音频，模拟设备回执与听者复述单独记录，实体设备仍待验。
@@ -57,7 +61,7 @@ node dsh-plugin/test/run-m0.mjs --m4 --voice --work-model --desktop-exe $exe --b
 
 ## 个人记忆
 
-如需让绑定的 DSH 会话查询同一份记忆，请按 [Q11 记忆查询](../../dsh-plugin/README.md#q11-记忆查询) 配置独立回环地址和专用凭证文件。未配置时不监听。Q11 的检索只在本地执行，设备 WebSocket 不提供该接口。可单独启用[工作经历候选审核](../../dsh-plugin/README.md#工作经历候选审核)，仅本机控制台可确认。[软件验收](../../docs/dsh-plugin/17-m3-experience-and-delivery.md)只用隔离合成存档，默认文件权限未通过。下文的 DeepSeek 查询增强仅适用于语音侧。
+如需让绑定的 DSH 会话查询同一份记忆，请按 [Q11 记忆查询](../../dsh-plugin/README.md#q11-记忆查询) 配置独立回环地址和专用凭证文件。未配置时不监听。Q11 的检索只在本地执行，设备 WebSocket 不提供该接口。可单独启用[工作经历候选审核](../../dsh-plugin/README.md#工作经历候选审核)，仅本机控制台可确认。[软件验收](../../docs/dsh-plugin/17-m3-experience-and-delivery.md)只用隔离合成存档，默认继承目录仍不可用于个人资料，受限目录已通过仿真复验。下文的 DeepSeek 查询增强仅适用于语音侧。
 
 在已经配置好本地环境的测试电脑上，运行 `.\start-gateway.ps1 -Memory local`（普通语音入口继续使用 MOSS Key）。看到 `Qi Mem ready (local)` 后，让小七依次听下面几句。每句等它答完再说。
 
