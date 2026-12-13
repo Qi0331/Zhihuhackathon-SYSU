@@ -62,7 +62,7 @@ function validatedToken(value) {
   return token;
 }
 
-function readTokenFile(path) {
+export function readTokenFile(path) {
   const info = lstatSync(path);
   if (!info.isFile() || (process.platform !== 'win32' && (info.mode & 0o077) !== 0)) {
     throw new Error('insecure token file');

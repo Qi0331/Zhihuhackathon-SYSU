@@ -10,9 +10,11 @@ import { parseArgs } from 'node:util';
 import { environmentPaths, healthPath, loadToken, loopbackOrigin } from '../lib/environment.mjs';
 
 const { values } = parseArgs({ options: { 'desktop-exe': { type: 'string' }, bundle: { type: 'string' },
-  m1: { type: 'boolean' }, m2: { type: 'boolean' } } });
+  m1: { type: 'boolean' }, m2: { type: 'boolean' }, m3: { type: 'boolean' }, q11: { type: 'boolean' },
+  'check-permissions': { type: 'boolean' } } });
 const integration = values.m2 || values.m1;
 assert.ok(values['desktop-exe'] && values.bundle, 'Usage: node test/run-m0.mjs --desktop-exe <path> --bundle <tgz>');
+assert.ok(!(values.m3 && integration), 'Choose either --m2 or --m3');
 const executable = resolve(values['desktop-exe']);
 const bundle = resolve(values.bundle);
 assert.ok(existsSync(executable) && existsSync(bundle), 'The DSH executable and bundle archive must exist');
@@ -21,7 +23,11 @@ const pluginDir = fileURLToPath(new URL('../', import.meta.url));
 const work = join(pluginDir, '.m0-work');
 await mkdir(work, { recursive: true });
 const root = await mkdtemp(join(work, 'run-'));
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(DSH_|QI_DSH_|DEEPSEEK_)/i.test(key)));
+const checkAccess = values['check-permissions'];
+if (checkAccess) assert.ok(values.q11 && /^qi-access-[a-f0-9]{24}$/.test(process.env.QI_TEST_ACCESS), 'Use run-q11.py');
+const isolatedCwd = checkAccess ? join(dirname(process.env.QI_TEST_Q11_FILE), 'workspace') : undefined;
+if (isolatedCwd) await mkdir(isolatedCwd);
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(DSH_|QI_DSH_|QI_Q11_|DEEPSEEK_|MOSS_|QIMOSS_)/i.test(key)));
 Object.assign(env, {
   ELECTRON_RUN_AS_NODE: '1',
   DSH_HOME: join(root, 'home'),
@@ -29,13 +35,19 @@ Object.assign(env, {
   QI_DSH_M0_ROOT: root,
   PNPM_HOME: join(root, 'pnpm'),
 });
+if (values.m3) Object.assign(env, { QI_DSH_M3_STAGE: 'initial', QI_DSH_KNOWLEDGE_MEMORY: 'stub' });
+if (values.q11) {
+  assert.ok(values.m3 && process.env.QI_TEST_Q11_FILE && process.env.QI_TEST_Q11_ORIGIN, 'Use run-q11.py');
+  Object.assign(env, { QI_DSH_KNOWLEDGE_MEMORY: 'q11', QI_Q11_TOKEN_FILE: process.env.QI_TEST_Q11_FILE,
+    QI_Q11_ORIGIN: process.env.QI_TEST_Q11_ORIGIN });
+}
 const cli = join(dirname(executable), 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js');
 const dshArgs = ['--expose-internals', cli];
 const profile = ['--profile', 'qi-m0'];
 const redact = (line) => line.replace(/([?&]token=)[^&\s]+/g, '$1[redacted]');
 
 function start(command, args, onLine = () => {}) {
-  const child = spawn(command, args, { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(command, args, { env, cwd: isolatedCwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const lines = [];
   for (const stream of [child.stdout, child.stderr]) {
     createInterface({ input: stream }).on('line', (raw) => {
@@ -65,23 +77,25 @@ async function execute(command, args, label) {
 }
 
 const version = await execute(executable, [...dshArgs, '--version'], 'DSH version');
-assert.ok(version.includes('0.2.1-rc.3'), 'This probe targets desktop DSH 0.2.1-rc.3');
+assert.ok(version.includes('0.2.1-rc.3') || version.includes('0.2.2-rc.5'), 'Unexpected desktop DSH version');
+env.QI_DSH_TEST_VERSION = version.find((line) => line.startsWith('0.2.'));
 await execute(executable, [...dshArgs, ...profile, '--from-default-profile', 'web', '--dump-config'], 'Initialize isolated profile');
 await execute(executable, [...dshArgs, 'plugin', ...profile, 'add', bundle,
   '--store-dir', '.pnpm-store', '--node-linker', 'hoisted', '--ignore-scripts', '--offline'], 'Install bundle');
 const patch = join(root, 'native.patch.yml');
+const fixture = values.m3 ? 'm3-host.mjs' : integration ? 'm1-host.mjs' : 'native-contract.mjs';
 await writeFile(patch, JSON.stringify([
   { id: 'agent-default-model', config: { provider: 'qi-m0-fixture', model: 'fixture' } },
   { id: 'session-title-llm', disabled: true },
   { id: 'session-query-sqlite', config: { path: ':memory:', openAt: 'first-search' } },
-  { id: 'tools', config: { mode: 'native' } },
-  ...(integration ? [{ id: 'api-remotes', disabled: true }] : []),
+  ...(version.includes('0.2.1-rc.3') ? [{ id: 'tools', config: { mode: 'native' } }] : []),
+  ...(integration || values.m3 ? [{ id: 'api-remotes', disabled: true }] : []),
   { insert: [
     { id: 'qi-m0-timed-questions', name: '@deepseek-ai/dsh-agent-preset', config: {
       id: 'qi-m0-timed-questions',
       plugins: [{ id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user', config: { mode: 'timed' } }],
     } },
-    { id: 'qi-dsh-contract-fixture', name: join(pluginDir, 'test/fixtures', integration ? 'm1-host.mjs' : 'native-contract.mjs').replaceAll('\\', '/') },
+    { id: 'qi-dsh-contract-fixture', name: join(pluginDir, 'test/fixtures', fixture).replaceAll('\\', '/') },
   ] },
 ]));
 
@@ -124,6 +138,14 @@ async function ready() {
   return { origin, token: loadToken(tokenFile, { env }).token };
 }
 
+async function readM3(stage) {
+  const path = join(root, `m3-${stage}.json`);
+  await waitFor(() => existsSync(path), `M3 fixture did not finish ${stage}`, 90_000);
+  const result = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(result.failure, undefined, result.failure);
+  return result;
+}
+
 launch();
 try {
   const { token } = await ready();
@@ -147,7 +169,22 @@ try {
   const doctor = await execute(process.execPath, [join(pluginDir, 'bin/doctor.mjs'), '--origin', origin], 'Doctor');
   console.log(doctor.join('\n'));
   let report;
-  if (integration) {
+  if (values.m3) {
+    report = { initial: await readM3('initial') };
+    for (const stage of ['restart', 'unconfigured']) {
+      await stopHost();
+      env.QI_DSH_M3_STAGE = stage;
+      if (stage === 'unconfigured') delete env.QI_DSH_KNOWLEDGE_MEMORY;
+      launch();
+      await ready();
+      report[stage] = await readM3(stage);
+    }
+    if (values.q11) assert.equal(report.initial.sameAgentAfterRecovery && report.restart.deletionVisible, true);
+    await writeFile(join(root, 'm3-report.json'), `${JSON.stringify(report, null, 2)}\n`);
+    if (checkAccess && ['inherited', 'restricted'].some((key) => report.initial.permissions?.[key] !== 'isolated')) {
+      process.exitCode = 1;
+    }
+  } else if (integration) {
     const { verifyM1 } = await import('./fixtures/m1-check.mjs');
     report = await verifyM1({ root, origin, token, async restart(whileStopped) {
       await stopHost();

@@ -6,8 +6,8 @@
 |---|---|---|
 | 本地语音网关 ↔ 小七 DSH 插件 | [接口规范 V1.0.2](LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md) | 设计已确认，M2 的本机 HTTP/SSE 回归已通过。线上 `api_version` 仍为 `1.0`，009 的实际语音与设备验收待执行 |
 | ESP32-S3 ↔ 本地语音网关 | 待制定 | 未冻结 |
-| 本地语音网关 ↔ 个人知识库 / Qi Mem | 待制定 | 未冻结 |
-| 小七 DSH 插件 ↔ 知识与记忆服务 | 待制定 | 已确认服务在外部进程，插件只保留接口；通信方式与操作未冻结。 [插件设计 04 §13](../dsh-plugin/04-module-design.md#13-知识与记忆授权) |
+| 本地语音网关 ↔ 个人知识库 / Qi Mem | 网关内部接入 | Python 网关已集成 Qi Mem 内核。Q11 复用同一实例，资料库内部接口待制定 |
+| 小七 DSH 插件 ↔ 知识与记忆服务 | [Q11 V1.0](DSH_KNOWLEDGE_MEMORY_Q11.md) | 设计已确认。Python 网关提供本机 HTTP + JSON，独立 Bearer Token，先接记忆查询。[本机记忆查询与真实模型调用记录](../dsh-plugin/14-q11-validation.md)，使用隔离合成存档。[检索与隔离复验](../dsh-plugin/16-m3-retrieval-and-isolation.md)发现默认继承权限下仿真文件可读，个人数据暂不启用。[经历候选](../dsh-plugin/17-m3-experience-and-delivery.md)已完成本机软件回归，需显式开启本机审核。实际语音、资料库和跨组联审待验收 |
 | 本地语音网关 ↔ MOSS-Live | 以官方接口与专项适配为依据 | 版本与实现需验证 |
 
 V1.0.1 与 V1.0.2 已于 2026-12-06 确认并合订到规范正文。Q20 会话活动详情对外开放仍是候选。 [M2 验证](../dsh-plugin/11-m2-host-validation.md)

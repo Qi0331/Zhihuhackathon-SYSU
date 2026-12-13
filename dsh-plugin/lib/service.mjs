@@ -55,7 +55,8 @@ function acceptedView(task) {
   return { task_id: task.task_id, session_id: task.session_id, binding_version: task.binding_version_at_submit, status: 'accepted' };
 }
 
-export function createService({ store, controller, workspaceController = () => undefined, allowCwd = false, followerOptions, streamOptions }) {
+export function createService({ store, controller, workspaceController = () => undefined, allowCwd = false,
+  onBindingChange, followerOptions, streamOptions }) {
   const streams = eventStreams(store, streamOptions);
   let command = Promise.resolve();
   let searchProbe;
@@ -239,6 +240,7 @@ export function createService({ store, controller, workspaceController = () => u
       store.saveRequest(key, { ...entry, response: { data } });
       return data;
     });
+    onBindingChange?.();
     followers.reconcile();
     return data;
   }
@@ -288,6 +290,7 @@ export function createService({ store, controller, workspaceController = () => u
         store.saveRequest(key, { ...entry, response: { data } });
         return data;
       });
+      if (bound) onBindingChange?.();
       followers.reconcile();
       return result;
     }
