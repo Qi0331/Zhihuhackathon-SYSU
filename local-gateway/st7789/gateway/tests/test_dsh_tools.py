@@ -222,7 +222,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def test_noise_then_approval_without_extending_deadline(self):
         task = await self.voice_request()
         deadline = self.bridge.approval.expires
-        for index, text in enumerate(['', '嗯。', '是否执行？']):
+        for index, text in enumerate(['', '嗯。', '是否执行？', '嗯嗯', '确认执']):
             await self.event('input.speech.started')
             await self.event('input.speech.stopped')
             await self.event('input.transcript.done', turn=f'noise{index}', text=text)

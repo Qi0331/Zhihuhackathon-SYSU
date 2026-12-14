@@ -129,7 +129,15 @@ class DesktopVoiceApproval:
                 approved = (phrase in ('确认执行', '同意执行') and self.bridge.listening
                             and time.monotonic() < self.expires)
                 if not approved:
-                    self.count('voice_negative' if re.search(r'不|拒绝|取消|停止|算了', phrase) else 'voice_unrecognized')
+                    if re.search(r'不|拒绝|取消|停|算了|别|作废|放弃|不要|否决|换|改成|再来|重新|新建|提交|再建|绑定|去做', phrase):
+                        self.count('voice_negative')
+                    else:
+                        # An unclear fragment is neither consent nor refusal. No
+                        # write and no renewal of the original deadline.
+                        self.count('voice_unrecognized')
+                        self.answer_turn = None
+                        self.early_answer = None
+                        return True
                 if self.bridge.user_speaking:
                     self.early_answer = approved
                 else:
