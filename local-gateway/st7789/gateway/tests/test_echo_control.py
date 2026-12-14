@@ -65,6 +65,16 @@ class EchoTests(unittest.TestCase):
         result = self.filtered(mixed)
         self.assertLess(rms(result - self.voice), 0.35 * rms(self.reflection))
 
+    def test_duplex_rejects_echo_and_preserves_close_barge_in(self):
+        self.assertEqual(self.control.duplex(pcm(self.echo)), bytes(len(self.echo) * 2))
+        independent = pcm(self.voice * 3)
+        self.assertEqual(self.control.duplex(independent), independent)
+        combined = np.frombuffer(self.control.duplex(pcm(self.echo + self.voice * 3)), dtype='<i2')
+        self.assertGreater(rms(combined), rms(self.voice))
+        self.time += 1
+        faint = pcm(self.voice / 10)
+        self.assertEqual(self.control.duplex(faint), faint)
+
     def test_independent_voice_is_bit_exact(self):
         self.assertEqual(self.control.capture(pcm(self.voice)), pcm(self.voice))
 

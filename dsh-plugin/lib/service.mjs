@@ -56,12 +56,13 @@ function acceptedView(task) {
 }
 
 export function createService({ store, controller, workspaceController = () => undefined, allowCwd = false,
-  onBindingChange, followerOptions, streamOptions, lab }) {
+  desktop, onBindingChange, followerOptions, streamOptions, lab }) {
   const streams = eventStreams(store, streamOptions);
   let command = Promise.resolve();
   let searchProbe;
   let inFlightGuidance;
   let closed = false;
+  let reportManual = true;
   let maintenanceFailed = false;
 
   function emit(type, sessionId, task, summary, seq, importance) {
@@ -69,6 +70,7 @@ export function createService({ store, controller, workspaceController = () => u
     const reporting = store.reporting();
     const needsUser = type === 'task.needs_user';
     const hasTask = task && type.startsWith('task.');
+    if (desktop && !reportManual && needsUser && !hasTask) return;
     store.append({
       type, occurred_at: now(), session_id: sessionId, task_id: hasTask ? task.task_id : null,
       level: importance ? 'L1' : needsUser ? 'L2' : null,
@@ -111,7 +113,10 @@ export function createService({ store, controller, workspaceController = () => u
     try {
       const result = await api().list({}, signal);
       if (!Array.isArray(result?.items)) throw new ApiError('DSH_UNAVAILABLE');
-      return result.items;
+      if (!desktop) return result.items;
+      const { items, archivedSessionIds } = await readWorkspaces();
+      const allowed = new Set(items.flatMap(row => row.sessionIds));
+      return result.items.filter(row => allowed.has(row.sessionId) && !archivedSessionIds.includes(row.sessionId));
     } catch (error) { throw nativeError(error); }
   }
 
@@ -178,6 +183,10 @@ export function createService({ store, controller, workspaceController = () => u
       const { value } = await stream.next();
       if (value?.type !== 'baseline' || !Array.isArray(value.value?.items) || !Array.isArray(value.value.archivedSessionIds)) {
         throw new ApiError('DSH_UNAVAILABLE');
+      }
+      if (desktop) {
+        if (!desktop.workspace) throw new ApiError('DSH_UNAVAILABLE');
+        return { ...value.value, items: value.value.items.filter(row => row.workspaceId === desktop.workspace) };
       }
       return value.value;
     } catch (error) { throw nativeError(error); }
@@ -289,7 +298,7 @@ export function createService({ store, controller, workspaceController = () => u
       }
     }
     if (closed) throw new ApiError('DSH_UNAVAILABLE');
-    const attached = !body.workspace_id || !existing || (await readWorkspaces().catch(() => ({ items: [] }))).items.some((item) =>
+    const attached = !body.workspace_id || (!desktop && !existing) || (await readWorkspaces().catch(() => ({ items: [] }))).items.some((item) =>
       item.workspaceId === body.workspace_id && item.sessionIds.includes(sessionId));
     if (closed) throw new ApiError('DSH_UNAVAILABLE');
     return finishCreation(canBind && attached);
@@ -508,6 +517,20 @@ export function createService({ store, controller, workspaceController = () => u
 
   return {
     streams,
+    manual(enabled) { reportManual = enabled; },
+    focus(sid) {
+      return serialize(async () => {
+        if (!desktop) throw new ApiError('CAPABILITY_UNAVAILABLE');
+        const previous = store.binding();
+        const target = sid && (await list()).some(row => row.sessionId === sid && !row.parentSessionId) ? sid : null;
+        if (closed) throw new ApiError('DSH_UNAVAILABLE');
+        if (previous.session_id !== target) {
+          store.transaction(() => setBinding(target, previous));
+          followers.reconcile();
+        }
+        return target;
+      });
+    },
     observeQuestion: (request) => followers.observe(request),
     async status() {
       try {
@@ -562,9 +585,10 @@ export function createService({ store, controller, workspaceController = () => u
           const found = await search(filter);
           const visible = new Map(items.map((item) => [item.sessionId, item]));
           const matches = [...new Set(found.items.map((item) => item.sessionId))].flatMap((id) => visible.get(id) ?? []);
-          return { items: matches.slice(0, limit).map(view), has_more: found.hasMore || matches.length > limit };
+          return { items: matches.slice(0, limit).map(view), has_more: (!desktop && found.hasMore) || matches.length > limit };
         }
         case 'POST /sessions':
+          if (desktop) requireInput(!!desktop.workspace && body?.workspace_id === desktop.workspace);
           fields(body, ['workspace_id', 'cwd', 'bind_after_create', 'expected_binding_version']);
           requireInput((body.cwd === undefined || (allowCwd && id(body.cwd) && isAbsolute(body.cwd) && body.workspace_id === undefined)) &&
             (body.workspace_id === undefined || id(body.workspace_id)) &&

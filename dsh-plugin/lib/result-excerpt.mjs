@@ -56,6 +56,9 @@ function excerpt(content, progress) {
   }
   const text = parts.join('').replace(/\r\n?/g, '\n');
   if (/[\p{Cf}\u0000-\u0008\u000b-\u001f]/u.test(text) || instruction.test(text.replace(/[\s*_]/g, ''))) return;
+  // A standalone short integer can be the entire answer. Never extract a
+  // number from a sentence, a code block, a padded string or a longer code.
+  if (!progress && /^(?:0|-?[1-9]\d{0,2})$/.test(text.trim())) return `结果是${text.trim()}。`;
   const sentences = new Set();
   let fence;
   let evidence = false;

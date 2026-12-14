@@ -4,10 +4,14 @@ import http.client
 import json
 import os
 import uuid
+import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, urlencode
+from urllib.parse import urlsplit, urlencode, quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'st7789/gateway'))
+from desktop_runtime import discover
 
 WEB = Path(__file__).parent / "web"
 DEFAULT_STORE = Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi/memory/board.json"
@@ -82,7 +86,12 @@ def gateway(port):
         h = read_local(f"http://127.0.0.1:{port}", "/health")
         if h.get("ok") is not True or h.get("protocol") != 1:
             raise ValueError()
-        return {k: h.get(k) for k in ("ok", "mode", "device", "voice", "memory")}
+        result = {k: h.get(k) for k in ("ok", "mode", "device", "voice", "memory", "desktop", "reports")}
+        metrics = h.get('metrics') or {}
+        if (result['desktop'] and result['voice'] and metrics.get('approval_create') is True
+                and metrics.get('approval') in ('reading_back', 'waiting_answer')):
+            result['create_prompt'] = metrics['approval']
+        return result
     except (OSError, ValueError, AttributeError, http.client.HTTPException):
         return {"ok": False}
 
@@ -110,6 +119,13 @@ def sessions():
     origin = os.getenv("QI_DSH_ORIGIN")
     token = os.getenv("QI_DSH_API_TOKEN")
     allowed = {v.strip() for v in os.getenv('QI_WORKSPACE_IDS', '').split(',') if v.strip()}
+    desktop = os.getenv('QI_DSH_DESKTOP') == '1'
+    if desktop:
+        try:
+            origin, token, workspace, instance = discover()
+            allowed = {workspace}
+        except (ValueError, KeyError, TypeError, OSError):
+            return {'status': 'unavailable'}
     if not origin or not token or not allowed:
         return {"status": "unconfigured"}
     def get(route):
@@ -122,11 +138,23 @@ def sessions():
                 if row.get('workspace_id') == wid and row.get('session_id')]
         if binding.get('bound') and binding.get('session_id') not in {r['session_id'] for r in rows}:
             return {'status': 'restricted'}
+        if desktop and binding["bound"]:
+            sid = binding["session_id"]
+            detail = get("sessions/" + quote(sid, safe=""))
+            if detail.get("workspace_id") not in allowed or detail.get("session_id") != sid:
+                return {"status": "restricted"}
+            for row in rows:
+                if row["session_id"] == sid:
+                    for key in ("pending_input", "blank", "running"):
+                        if type(detail.get(key)) is bool:
+                            row[key] = detail[key]
         tasks = get("tasks")["items"] if binding["bound"] else []
+        if desktop and discover()[3] != instance:
+            return {'status': 'changing'}
         if binding != get("binding"):
             return {"status": "changing"}
         return {"status": "ok", "bound": binding.get("session_id"),
-                "items": [{k: r.get(k) for k in ("session_id", "title", "updated_at", "running")} for r in rows],
+                "items": [{k: r.get(k) for k in ("session_id", "title", "updated_at", "running", "pending_input", "blank")} for r in rows],
                 "tasks": [{k: t.get(k) for k in ("task_id", "status", "result_summary", "updated_at")}
                           for t in tasks if t.get("session_id") == binding.get("session_id")]}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):

@@ -168,6 +168,13 @@ $("local").onclick = () => {
   localMode=!localMode;$("local").setAttribute("aria-pressed",String(localMode));drawGraph();
 };
 $("topics").onchange=drawGraph;
+function sessionState(session) {
+  if (session.pending_input === true) return "等待你在 DSH 处理";
+  if (session.running === true) return "运行中";
+  if (session.blank === true) return "空白会话";
+  if (session.running === false) return "空闲";
+  return "状态未知";
+}
 function showSessions() {
   const list = $("sessionList"), tasks = $("tasks");
   list.replaceChildren(); tasks.replaceChildren();
@@ -177,21 +184,38 @@ function showSessions() {
   }
   const term = $("sessionSearch").value.trim().toLowerCase();
   for (const s of dsh.items.filter(s => (s.title || s.session_id).toLowerCase().includes(term))) {
-    list.append(row(s.title || s.session_id,s.session_id === dsh.bound ? "当前绑定" : s.running ? "运行中" : "空闲"));
+    list.append(row(s.title || s.session_id,(s.session_id === dsh.bound ? "当前绑定 · " : "") + sessionState(s)));
   }
   if (!list.children.length) list.textContent = term ? "没有匹配会话" : "暂无会话";
   for (const t of dsh.tasks) tasks.append(row(t.result_summary || t.task_id,taskStates[t.status] || "状态未知"));
-  if (!tasks.children.length) tasks.textContent = dsh.bound ? "暂无已记录任务" : "尚未绑定会话";
+  if (!tasks.children.length) {
+    tasks.textContent = dsh.bound ? "小七还没有在这个会话提交任务" : "尚未绑定会话";
+    if (device.desktop && dsh.bound) {
+      tasks.append(element("p", "桌面直接发起的工作，请在 DSH 对应会话查看结果。等小七复述完，再说一次“确认执行”。说“取消”或超时都不会发出任务。", "muted"));
+    }
+  }
+}
+function showApproval(state) {
+  const line = $("createPrompt");
+  line.style.display = state ? "flex" : "none";
+  line.hidden = !state;
+  line.textContent = state === "waiting_answer"
+    ? "小七正在等你确认 · 在验收工作区新建并绑定一个会话？请对小七说“确认执行”或“取消”。"
+    : state === "reading_back" ? "即将新建并绑定一个验收会话，等小七复述结束后再回答。" : "";
 }
 function render() {
+  showApproval(device.create_prompt);
   const current = dsh.items?.find(s => s.session_id === dsh.bound);
   text("current",dsh.status === "ok" ? current?.title || dsh.bound || "尚未绑定会话" : "等待连接 DSH");
   const attention = dsh.tasks?.find(t => t.status === "waiting_user");
-  text("taskLine",attention ? "有任务等待你决定" : dsh.status === "ok" ? "本次读取到 "+dsh.tasks.length+" 个绑定任务" : "连接本机插件后，这里会显示当前任务与进展。");
+  text("taskLine", attention || current?.pending_input ? "请在 DSH 查看待处理事项" :
+    current ? "桌面会话" + sessionState(current) + " · 小七提交 " + dsh.tasks.length + " 个任务" :
+    dsh.status === "ok" ? "尚未绑定会话" : "连接本机插件后，这里会显示当前任务与进展。");
   const primary = mem.notes.filter(n => n.role === "Primary");
   text("count",["ok","empty"].includes(mem.status) ? primary.length : "—");
   text("latest",primary[0]?.title || memoryEmpty());
-  const pairs = [["板端网关",device.ok ? "在线" : "无法连接"],
+  const pairs = [["桌面语音联动",device.desktop ? (device.reports ? "已连接" : "等待事件流") : "未接入桌面"],
+    ["板端网关",device.ok ? "在线" : "无法连接"],
     ["小七设备",!device.ok ? "状态未知" : device.device == null ? "当前网关未上报" : device.device ? "已连接" : "未连接"],
     ["MOSS 语音",device.mode === "mock" ? "离线测试" : device.voice == null ? "状态未知" : device.voice ? "会话已建立" : "未建立"],
     ["DSH 插件",dshStates[dsh.status] || "读取中"],

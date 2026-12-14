@@ -14,6 +14,7 @@ from dsh_client import DshClient, DshError
 DEFINITIONS = json.loads(Path(__file__).with_name('dsh_tools.json').read_text(encoding='utf-8'))
 TOOLS = {item['name']: item for item in DEFINITIONS}
 INSTRUCTIONS = """
+qi_list_tasks 的 items 只包含小七提交的任务。桌面直接发起的工作看 session_state，pending_input 为真请用户在 DSH 处理，空闲不能证明完成。询问具体成果时读取当前会话交接摘要，不臆测。
 涉及 DSH 工作时用 qi_ 工具。先查询绑定及版本，按用户明确指定的目标操作，写操作需在电脑确认。
 切换后根据交接摘要说明状态。accepted 只表示受理，cancel_requested 只表示请求取消。
 提交前不要宣称已受理。qi_submit_task 返回 accepted 后，只用一句短话确认一次，已经说过就结束本轮。不要复述任务、再次查询或重提。进展和结果由系统主动播报。用户另行询问时再查。
@@ -122,6 +123,14 @@ async def _prompt(name, args, binding):
 
 def configured_tools(device_token):
     env = os.environ
+    if env.get('QI_DSH_DESKTOP') == '1':
+        from desktop_runtime import DesktopClient
+        client = DesktopClient((device_token, env.get('MOSS_API_KEY', ''), env.get('DEEPSEEK_API_KEY', '')))
+        tools = DshTools(client, {client.workspace}, None)
+        tools.confirm = tools.desktop_confirm
+        tools.voice_approval = True
+        tools.local_prompt = True
+        return tools
     client = DshClient(env.get('QI_DSH_ORIGIN', ''), env.get('QI_DSH_API_TOKEN', ''),
                        (device_token, env.get('MOSS_API_KEY', ''), env.get('DEEPSEEK_API_KEY', '')))
     allowed = {value.strip() for value in env.get('QI_WORKSPACE_IDS', '').split(',') if value.strip()}
@@ -137,6 +146,30 @@ class DshTools:
         self.allowed = frozenset(allowed)
         self.confirm = confirm
         self.lock = asyncio.Lock()
+
+    async def desktop_confirm(self, name, args, binding):
+        from desktop_confirm import ask
+        stats = getattr(self, 'stats', {})
+        def count(status):
+            key = 'confirm_' + status
+            stats[key] = stats.get(key, 0) + 1
+        count('requested')
+        try:
+            approved = await ask(name, args, binding, self.client.workspace)
+        except asyncio.CancelledError:
+            count('cancelled')
+            print('操作因语音、连接变化或撤回而失效，未发送。', flush=True)
+            raise
+        except TimeoutError:
+            count('expired')
+            print('确认超时，未发送。', flush=True)
+            raise
+        except OSError:
+            count('unavailable')
+            raise DshError('PERMISSION_DENIED') from None
+        count('approved' if approved else 'denied')
+        print('已确认，正在复核会话。' if approved else '已拒绝，未发送。', flush=True)
+        return approved
 
     async def binding(self):
         data = pick(await self.http('GET', '/binding'), BINDING)
@@ -194,12 +227,15 @@ class DshTools:
                     return {'bound': True, 'binding_version': before['binding_version'], 'restricted': True}
             return before
         check(sid, 'NO_BOUND_SESSION')
-        await self.session(sid)
+        session = await self.session(sid)
         if name == 'qi_handover_summary':
             check(sid == args['session_id'], 'PERMISSION_DENIED')
             data = await self.summary(sid)
         elif name == 'qi_list_tasks':
             data = {'items': [self.task(row, sid) for row in items(await self.http('GET', '/tasks'))]}
+            state = {k: session[k] for k in ('running', 'pending_input', 'blank') if type(session.get(k)) is bool}
+            if state:
+                data['session_state'] = state
         else:
             tid = args['task_id']
             data = self.task(await self.http('GET', '/tasks/' + segment(tid)), sid, tid)
@@ -222,6 +258,10 @@ class DshTools:
         return {'visible_tasks': len(tasks['items'])}
 
     async def write(self, name, args, key, current, handover):
+        from desktop_runtime import DesktopClient
+        desktop = isinstance(self.client, DesktopClient)
+        if desktop:
+            _, self.client.instance = await asyncio.to_thread(self.client.endpoint)
         before = await self.binding()
         sid = before['session_id']
         if 'expected_binding_version' in args:
@@ -233,12 +273,16 @@ class DshTools:
             await self.session(target)
         if 'task_id' in args:
             await self.read('qi_get_task', {'task_id': args['task_id']})
+        if desktop and scoped and name != 'qi_bind_session':
+            check((await self.http('GET', '/sync')).get('desktop_focused') is True, 'PERMISSION_DENIED')
         method, path, body = command(name, args)
         check(current(), 'CALL_ABORTED')
         check(await self.confirm(name, args.copy(), before.copy()) is True, 'PERMISSION_DENIED')
         if scoped:
             await self.session(target)
         check(await self.binding() == before, 'BINDING_VERSION_CONFLICT')
+        if desktop and scoped and name != 'qi_bind_session':
+            check((await self.http('GET', '/sync')).get('desktop_focused') is True, 'PERMISSION_DENIED')
         check(current(), 'CALL_ABORTED')
         try:
             raw = await self.http(method, path, body, key)
