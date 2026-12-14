@@ -146,6 +146,8 @@ bool MossProtocol::OpenAudioChannel() {
     cJSON_AddBoolToObject(root, "aec", codec->input_reference());
     cJSON_AddNumberToObject(root, "input_rate", 16000);
     cJSON_AddNumberToObject(root, "output_rate", 24000);
+    // The decode queue accepts 40 packets. Reserve space for cancellation.
+    cJSON_AddNumberToObject(root, "playback_window", 24);
     auto* json = cJSON_PrintUnformatted(root);
     bool sent = SendText(json); cJSON_free(json); cJSON_Delete(root);
     auto bits = sent ? xEventGroupWaitBits(events_, kReady | kFailed, pdFALSE, pdFALSE, pdMS_TO_TICKS(60000)) : 0;

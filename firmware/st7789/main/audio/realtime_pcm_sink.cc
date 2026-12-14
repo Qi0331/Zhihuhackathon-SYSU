@@ -50,7 +50,9 @@ bool RealtimePcmSink::Write(const int16_t* pcm, size_t samples, uint32_t epoch, 
             portEXIT_CRITICAL(&mux_);
             if (!valid || fault_) return false;
             if (sent) break;
-            vTaskDelay(pdMS_TO_TICKS(5));
+            // At 100 Hz pdMS_TO_TICKS(5) is zero and starves lower-priority
+            // network tasks while the FIFO is full.
+            vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS(5)));
         }
         offset += b.samples;
     } while (offset < samples);
@@ -61,6 +63,8 @@ void RealtimePcmSink::Flush(uint32_t epoch, bool report, bool reset) {
     portENTER_CRITICAL(&mux_);
     // Ignore late stops for a previous reply; never stop a newer epoch.
     if (epoch && epoch != epoch_) { portEXIT_CRITICAL(&mux_); return; }
+    const unsigned gaps = gap_count_, silence = missing_, played = played_;
+    priming_ = gap_ = gap_count_ = missing_ = played_ = 0;
     ++generation_;
     xQueueReset(blocks_);
     for (auto& d : dma_) {
@@ -74,12 +78,16 @@ void RealtimePcmSink::Flush(uint32_t epoch, bool report, bool reset) {
     if (xQueueSend(events_, &event, 0) != pdTRUE) fault_ = true;
     epoch_ = 0;
     portEXIT_CRITICAL(&mux_);
+    if (played) {
+        ESP_LOGI("QiPcmSink", "audio_ms=%u gaps=%u gap_ms=%u", played * 5, gaps, silence * 5);
+    }
 }
 
 void RealtimePcmSink::Begin(uint32_t epoch) {
     Flush(0, false, true);
     portENTER_CRITICAL(&mux_);
     epoch_ = epoch;
+    priming_ = 12;  // Up to 60 ms, bounded even for one short final frame.
     portEXIT_CRITICAL(&mux_);
 }
 
@@ -125,15 +133,34 @@ bool RealtimePcmSink::OnSent(i2s_chan_handle_t, i2s_event_data_t* event, void* a
             if (xQueueSendFromISR(self->events_, &receipt, &wake) != pdTRUE) self->fault_ = true;
         }
         current->block = {};
-        Block next;
-        if (xQueueReceiveFromISR(self->blocks_, &next, &wake) == pdTRUE &&
-            next.generation == self->generation_ && (next.epoch ? next.epoch == self->epoch_ : self->epoch_ == 0)) {
-            if (event->size == kSamples * sizeof(int16_t)) {
-                memcpy(event->dma_buf, next.pcm, next.samples * sizeof(int16_t));
-                current->block = next;
-            } else {
-                // A format mismatch must fail visibly, never acknowledge unheard audio.
-                self->fault_ = true;
+        const auto available = uxQueueMessagesWaitingFromISR(self->blocks_);
+        // Buffer the first burst, then smooth short starvation. Always drain
+        // the tail on timeout, even when the gateway is waiting for receipts.
+        if (available && self->priming_ && available < 12) {
+            --self->priming_;
+        } else if (!available && self->epoch_ && self->played_) {
+            ++self->gap_;
+            self->priming_ = 12;
+        } else if (available) {
+            self->priming_ = 0;
+            Block next;
+            if (xQueueReceiveFromISR(self->blocks_, &next, &wake) == pdTRUE &&
+                next.generation == self->generation_ && (next.epoch ? next.epoch == self->epoch_ : self->epoch_ == 0)) {
+                if (event->size == kSamples * sizeof(int16_t)) {
+                    if (next.epoch) {
+                        if (self->gap_) {
+                            ++self->gap_count_;
+                            self->missing_ += self->gap_;
+                            self->gap_ = 0;
+                        }
+                        ++self->played_;
+                    }
+                    memcpy(event->dma_buf, next.pcm, next.samples * sizeof(int16_t));
+                    current->block = next;
+                } else {
+                    // A format mismatch must fail visibly, never acknowledge unheard audio.
+                    self->fault_ = true;
+                }
             }
         }
     }

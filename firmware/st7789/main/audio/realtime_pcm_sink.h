@@ -32,19 +32,21 @@ public:
     void AfterReconfigure();
 
 private:
-    struct Block {
+    struct BlockInfo {
         uint32_t epoch = 0, frame = 0, generation = 0;
         uint16_t samples = 0;
         bool final = false;
+    };
+    struct Block : BlockInfo {
         int16_t pcm[kSamples] = {};
     };
     struct Dma {
         void* buffer = nullptr;
         size_t size = 0;
-        Block block;
+        BlockInfo block;
     };
     struct Event {
-        Block block;
+        BlockInfo block;
         bool stop = false, reset = false, failed = false;
     };
     static bool OnSent(i2s_chan_handle_t, i2s_event_data_t*, void*);
@@ -56,6 +58,8 @@ private:
     i2s_chan_handle_t channel_ = nullptr;
     Dma dma_[6];
     uint32_t epoch_ = 0, generation_ = 1;
+    // All counters below are protected by mux_. One DMA period is 5 ms.
+    unsigned priming_ = 0, gap_ = 0, gap_count_ = 0, missing_ = 0, played_ = 0;
     bool reconfiguring_ = false;
     std::atomic<bool> fault_{false};
     Callback callback_;
