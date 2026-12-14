@@ -14,6 +14,10 @@ SH1106 SPI OLED：SCK12、MOSI13、RES15、DC14、CS11、VCC3V3、GND。GPIO21 �
 
 在 ESP-IDF 5.5.6 PowerShell 中进入本目录，保留 sdkconfig 后运行 `idf.py build`。组件管理器按依赖锁定文件获取组件。默认烧录 APP 地址为 0x20000，16MB Flash，DIO/80MHz。
 
+修改播放队列结构或从另一个目录同步源码时，使用一个新的构建目录，例如 `idf.py -B build-receipt build`。避免在编译过程中替换头文件。烧录前运行 `python scripts/check_pcm_layout.py build-receipt/esp-idf/main`，检查四个模块中的播放对象大小和回调偏移是否一致。检查依赖 ESP32-S3 工具链的 readelf 和对象文件调试信息。
+
+如果屏幕显示说话中，音频却在首批帧后停止，应核对网关是否收到第一条有效播放回执。只发出 24 帧且未收到回执时，设备最多能播约 480 毫秒。不要用提前确认播放绕过故障。
+
 本次开发不自动刷写设备。完整接入包提供 APP 和合并 BIN；需要保留原 Wi-Fi 配置时只写 APP，合并文件的填充区域可能覆盖 NVS。
 
 ## 网关与录放音

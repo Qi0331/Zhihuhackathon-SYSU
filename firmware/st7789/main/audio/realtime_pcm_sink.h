@@ -24,7 +24,7 @@ public:
     RealtimePcmSink();
     ~RealtimePcmSink();
     void Attach(i2s_chan_handle_t channel);
-    void SetCallback(Callback cb) { callback_ = std::move(cb); }
+    void SetCallback(Callback cb);
     bool Write(const int16_t* pcm, size_t samples, uint32_t epoch = 0, uint32_t frame = 0);
     void Begin(uint32_t epoch);
     void Stop(uint32_t epoch, bool report = true);

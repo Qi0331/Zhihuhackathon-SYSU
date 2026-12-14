@@ -1,6 +1,7 @@
 #include "realtime_pcm_sink.h"
 #include <algorithm>
 #include <cstring>
+#include <utility>
 #include <esp_log.h>
 
 RealtimePcmSink::RealtimePcmSink() {
@@ -16,6 +17,12 @@ RealtimePcmSink::~RealtimePcmSink() {
     if (task_) vTaskDelete(task_);
     vQueueDelete(blocks_);
     vQueueDelete(events_);
+}
+
+// Keep registration and dispatch in the same translation unit. Codec callers
+// must not bake in a separate offset for the callback when the FIFO changes.
+void RealtimePcmSink::SetCallback(Callback cb) {
+    callback_ = std::move(cb);
 }
 
 void RealtimePcmSink::Attach(i2s_chan_handle_t channel) {
