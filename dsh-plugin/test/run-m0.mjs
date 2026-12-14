@@ -178,6 +178,8 @@ async function stopHost() {
     if (existsSync(file)) {
       const codes = JSON.parse(await readFile(file, 'utf8'));
       const markers = [...codes, '紫色河马', '同步批次代号', '接口说明.md', '私人代号'];
+      const canary = join(dirname(file), 'canary');
+      if (existsSync(canary)) markers.push(await readFile(canary, 'ascii'));
       assert.ok(!host.lines.some(line => markers.some(marker => line.includes(marker))), 'Knowledge markers in host diagnostics');
     }
   }
