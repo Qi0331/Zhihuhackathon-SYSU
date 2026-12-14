@@ -6,12 +6,15 @@ from numpy.lib.stride_tricks import sliding_window_view
 
 
 class PlaybackEchoControl:
-    # Covers the eight credited device frames (160 ms) plus LAN/capture jitter.
-    history_samples = 24000 * 3 // 5
     taps = 17
 
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, *, credits=8):
         self.clock = clock
+        # Each additional outstanding frame can precede actual playout by 20 ms.
+        extra = max(0, min(24, credits) - 8)
+        self.history_samples = 14400 + extra * 480
+        self.render_timeout = 0.30 + extra * 0.02
+        self.capture_timeout = 0.40 + extra * 0.02
         self.active_frames = 0
         self.filtered_frames = 0
         self.reflected_frames = 0
@@ -23,7 +26,7 @@ class PlaybackEchoControl:
 
     def render(self, pcm):
         now = self.clock()
-        if now - self.last_render > 0.30:
+        if now - self.last_render > self.render_timeout:
             self.reset()
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
         self.history = np.concatenate((self.history, samples))[-self.history_samples:]
@@ -32,7 +35,7 @@ class PlaybackEchoControl:
     def capture(self, pcm):
         mic = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
         # Short fragments have too little evidence for an independent delay estimate.
-        if mic.size < 160 or self.clock() - self.last_render > 0.40:
+        if mic.size < 160 or self.clock() - self.last_render > self.capture_timeout:
             return pcm
         self.active_frames += 1
         triples = self.history[:self.history.size // 3 * 3].reshape(-1, 3)

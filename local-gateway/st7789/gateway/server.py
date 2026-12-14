@@ -45,6 +45,12 @@ def local_addresses() -> list[str]:
     return sorted(values)
 
 
+def playback_window(hello):
+    """Only opt-in devices with a larger receive queue may accept extra frames."""
+    requested = hello.get('playback_window')
+    return requested if type(requested) is int and 8 <= requested <= 24 else 8
+
+
 async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None,
                 echo_mode='auto', memory=None, reminders=None, scheduler=None, knowledge=None,
                 dsh=None, reports=None, lab=False, voice_ready=None) -> None:
@@ -54,17 +60,18 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
         raise ProtocolError('Firmware must use Qi PCM protocol v1, input 16 kHz, output 24 kHz')
     session_id = await configure_moss(moss, instructions, memory=memory is not None,
                                       reminders=reminders is not None, knowledge=knowledge is not None, dsh=dsh is not None)
+    credits = playback_window(hello)
     echo = None
     if echo_mode == 'auto' and hello.get('aec') is False:
         from echo_control import PlaybackEchoControl
-        echo = PlaybackEchoControl()
+        echo = PlaybackEchoControl(credits=credits)
     LOG.info('Gateway playback echo control: %s', 'active' if echo else 'bypass')
-    bridge = Bridge(device.send, moss.send, echo_control=echo, memory=memory, reminders=reminders,
+    bridge = Bridge(device.send, moss.send, credits=credits, echo_control=echo, memory=memory, reminders=reminders,
                     knowledge=knowledge, dsh=dsh, voice_id=session_id)
     if scheduler:
         scheduler.attach_bridge(bridge)
     await bridge.device_json({'type': 'hello', 'version': 1, 'session_id': session_id})
-    LOG.info('Device connected; AEC reference configured: %s', bool(hello.get('aec')))
+    LOG.info('Device connected; AEC reference configured: %s; playback window: %d', bool(hello.get('aec')), credits)
     if voice_ready is not None:
         voice_ready.set()
     activity = {'last_receipt': asyncio.get_running_loop().time()}

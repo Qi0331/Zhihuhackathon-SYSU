@@ -32,6 +32,40 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     def cloud_json(self):
         return [json.loads(msg) for msg in self.cloud if isinstance(msg, str)]
 
+    async def test_jitter_window_delays_ack_without_faking_playback(self):
+        self.bridge.credits = 24
+        await self.audio(30 * 480)
+        await self.event('response.audio.done')
+        self.assertEqual(len(self.frames()), 24)
+        self.assertEqual(self.cloud_json(), [])
+        for i in range(30):
+            (_, epoch, frame), _ = self.frames()[i]
+            await self.bridge.on_device(json.dumps(dict(type="playback.frame", epoch=epoch,
+                                                        frame=frame, samples=480)))
+            await asyncio.sleep(0)
+            self.assertLessEqual(len(self.bridge.inflight), 24)
+            if i < 29:
+                self.assertEqual(self.cloud_json(), [])
+        self.assertEqual([x["action"] for x in self.cloud_json()],
+                         ["playback.chunk.completed", "playback.completed"])
+
+    async def test_interruption_drops_full_window_and_ignores_late_receipts(self):
+        self.bridge.credits = 24
+        await self.audio(30 * 480)
+        (_, epoch, frame), _ = self.frames()[0]
+        await self.event('response.interrupted')
+        await self.bridge.on_device(json.dumps(dict(type="playback.stopped", epoch=epoch,
+                                                    frame=frame, samples=120)))
+        await self.bridge.on_device(json.dumps(dict(type="playback.frame", epoch=epoch,
+                                                    frame=frame, samples=480)))
+        await asyncio.sleep(0)
+        self.assertEqual(len(self.frames()), 24)
+        self.assertFalse(self.bridge.inflight or self.bridge.pending)
+        self.assertEqual(self.cloud_json()[-1]['played_audio_ms'], 5)
+        await self.audio(480, run="b")
+        self.assertEqual(len(self.frames()), 25)
+        self.assertNotEqual(self.frames()[-1][0][1], epoch)
+
     async def test_personal_document_tool_returns_only_source_excerpt(self):
         class FakeKnowledge:
             def search(self, owner, query, *, top_k):
