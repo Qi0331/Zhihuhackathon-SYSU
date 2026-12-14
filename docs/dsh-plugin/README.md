@@ -1,6 +1,6 @@
 # 小七 DSH 插件设计文档
 
-> 2026-12-13 · M2、M3 替身及 Q11 真实模型记忆查询已有本机验证。[经历候选及软件交付](17-m3-experience-and-delivery.md)已完成本机回归。板端语音和个人资料检索暂缓，见 [M3 剩余任务与验收计划](15-m3-completion-plan.md)。
+> 2026-12-14 · M2、M3 替身及 Q11 真实模型记忆查询已有本机验证。[经历候选及软件交付](17-m3-experience-and-delivery.md)已完成本机回归。M3-3 暂缓，M3-5 已完成 [K0 / K1 验证](37-knowledge-spaces-k0-k1.md)，见 [M3 剩余任务与验收计划](15-m3-completion-plan.md)。
 > 产品基线：[产品架构 V1.1](../PRODUCT_ARCHITECTURE_V1.1.md)｜外部接口：[本地语音网关—DSH 插件接口规范 V1.0.2](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)
 > 本目录记录小七 DSH 插件的内部设计、M0 至 M4 的验证范围及[原生说明语音汇报计划](23-native-progress-voice-plan.md)。安装和复跑命令见 [插件工程](../../dsh-plugin/README.md)。
 
@@ -48,6 +48,9 @@
 | [32　纯软件语音对话与写码汇报](32-software-dialogue.md) | 合成语音输入、真实 MOSS 工具调用、真实 DSH 写码测试、主动播报 | 产物与回执通过，含代码答复的汇报丢失结论，复测遇 429 |
 | [33　Flash 摘要与 MOSS 提交回复](33-flash-integration.md) | 按需启用 V2.2，已移除关键词筛选、生成后的事实比对和固定提交语音 | 真实 MOSS 复测中提交确认、完成汇报各一次，未上板 |
 | [34　文件隔离与 MOSS 握手复验](34-storage-and-moss-handshake.md) | 私有目录、旧数据检查和握手重试 | DSH 合成数据与本地 429 回归通过，日常 ACL、真实云端和实板待验 |
+| [35 个人知识库与项目知识空间设计](35-knowledge-spaces-design.md) | 空间归类、工作区授权与本人查询 | 方案 B 已选定，跨模块待联审 |
+| [36 知识空间实施计划](36-knowledge-spaces-plan.md) | M3-5 分阶段接入、隔离与回退 | K2–K4 待实施 |
+| [37 K0 / K1 本机验证](37-knowledge-spaces-k0-k1.md) | 真实资料库对照、迁移、权限与版本 | 仅合成资料，Q11 资料查询仍关闭 |
 
 ## 本目录不做的事
 

@@ -11,7 +11,7 @@
 | 风险 | [当前技术风险](03-technical-risks.md) | 待研究事项，不是排期 |
 | 音频 | [音频验证方法](audio-test-reference.md) | 候选实验参考，不是验收承诺 |
 | 知乎 | [CLI 与 API](05-zhihu-s3-open-platform-api-inventory.md) / [原始资料索引](zhihu-platform/README.md) | 历史接口快照，实际调用待验证 |
-| 个人智能 | [知识库与长期记忆](06-knowledge-base-and-personal-memory-architecture.md) / [Meta Muse 与开源参考](07-meta-muse-and-open-source-agent-references.md) | 远端 main 已包含板端网关使用的 Qi Mem 内核。[DSH 接入 Q11](../protocols/DSH_KNOWLEDGE_MEMORY_Q11.md) 已复用网关内实例，[本机记忆查询已验证](../dsh-plugin/14-q11-validation.md) |
+| 个人智能 | [知识库与长期记忆](06-knowledge-base-and-personal-memory-architecture.md) / [Meta Muse 与开源参考](07-meta-muse-and-open-source-agent-references.md) | [Q11](../protocols/DSH_KNOWLEDGE_MEMORY_Q11.md) 已复用网关内 Qi Mem，[本机记忆查询已验证](../dsh-plugin/14-q11-validation.md)。资料库按[项目知识空间方案 B](../dsh-plugin/35-knowledge-spaces-design.md)完成 K0 / K1 本机验证，跨模块接入待联审，暂不优化检索 |
 
 本地语音网关与 DSH 插件的外部 API 契约已单独整理为 [接口规范 V1.0](../protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md)，当前为设计已确认、实现与联合验收待验证。插件内部设计草案见 [DSH 插件设计文档](../dsh-plugin/README.md)。
 
