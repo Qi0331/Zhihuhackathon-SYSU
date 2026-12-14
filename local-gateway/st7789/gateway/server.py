@@ -45,26 +45,36 @@ def local_addresses() -> list[str]:
     return sorted(values)
 
 
+def playback_window(hello):
+    """Only opt-in devices with a larger receive queue may accept extra frames."""
+    requested = hello.get('playback_window')
+    return requested if type(requested) is int and 8 <= requested <= 24 else 8
+
+
 async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None,
                 echo_mode='auto', memory=None, reminders=None, scheduler=None, knowledge=None,
-                dsh=None, reports=None, lab=False) -> None:
+                dsh=None, reports=None, lab=False, voice_ready=None) -> None:
     hello = json.loads(await asyncio.wait_for(device.recv(), timeout=10))
     if (not isinstance(hello, dict) or hello.get('type') != 'hello' or hello.get('version') != 1 or
             hello.get('input_rate') != 16000 or hello.get('output_rate') != 24000):
         raise ProtocolError('Firmware must use Qi PCM protocol v1, input 16 kHz, output 24 kHz')
     session_id = await configure_moss(moss, instructions, memory=memory is not None,
                                       reminders=reminders is not None, knowledge=knowledge is not None, dsh=dsh is not None)
+    credits = playback_window(hello)
     echo = None
     if echo_mode == 'auto' and hello.get('aec') is False:
         from echo_control import PlaybackEchoControl
-        echo = PlaybackEchoControl()
+        echo = PlaybackEchoControl(credits=credits)
     LOG.info('Gateway playback echo control: %s', 'active' if echo else 'bypass')
-    bridge = Bridge(device.send, moss.send, echo_control=echo, memory=memory, reminders=reminders,
+    bridge = Bridge(device.send, moss.send, credits=credits, echo_control=echo, memory=memory, reminders=reminders,
+                    timed_captions=hello.get("timed_captions") is True,
                     knowledge=knowledge, dsh=dsh, voice_id=session_id)
     if scheduler:
         scheduler.attach_bridge(bridge)
     await bridge.device_json({'type': 'hello', 'version': 1, 'session_id': session_id})
-    LOG.info('Device connected; AEC reference configured: %s', bool(hello.get('aec')))
+    LOG.info('Device connected; AEC reference configured: %s; playback window: %d', bool(hello.get('aec')), credits)
+    if voice_ready is not None:
+        voice_ready.set()
     activity = {'last_receipt': asyncio.get_running_loop().time()}
 
     async def from_device():
@@ -104,6 +114,8 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
         for task in done:
             task.result()
     finally:
+        if voice_ready is not None:
+            voice_ready.clear()
         if scheduler:
             scheduler.detach_bridge(bridge)
         bridge.listening = False
@@ -181,6 +193,7 @@ async def run(args) -> None:
         threading.Thread(target=local_api.serve_forever, daemon=True, name="qi-local-page").start()
         LOG.info("Local page: http://127.0.0.1:%d/", local_api.server_port)
     semaphore = asyncio.Semaphore(1)
+    voice_ready = asyncio.Event()
     connector = MossConnector()
 
     async def handler(device):
@@ -210,6 +223,7 @@ async def run(args) -> None:
                     async with connector.session(key, device=device, max_size=2 * 1024 * 1024,
                                                  max_queue=16, ping_interval=20, ping_timeout=20) as moss:
                         await relay(device, moss, args.instructions, memory=memory, dsh=dsh, reports=reports,
+                                    voice_ready=voice_ready,
                                     reminders=reminder_service, scheduler=reminder_scheduler,
                                     knowledge=knowledge, echo_mode=getattr(args, "echo_control", "auto"))
             except MossRejected as exc:
@@ -230,7 +244,11 @@ async def run(args) -> None:
 
     async def process_request(connection, request):
         if request.path == '/health':
-            return connection.respond(200, json.dumps({'ok': True, 'mode': 'mock' if args.mock else 'moss', 'protocol': 1}))
+            health = {'ok': True, 'mode': 'mock' if args.mock else 'moss', 'protocol': 1}
+            if connection.remote_address[0] in ('127.0.0.1', '::1'):
+                health.update(memory=getattr(args, 'memory', None) or 'off',
+                              device=semaphore.locked(), voice=voice_ready.is_set())
+            return connection.respond(200, json.dumps(health))
         if request.path not in ('/', '/device'):
             return connection.respond(404, 'Not found\n')
         return None

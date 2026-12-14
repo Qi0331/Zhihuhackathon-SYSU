@@ -17,6 +17,22 @@ def rms(values):
 
 
 class EchoTests(unittest.TestCase):
+    def test_playback_window_is_bounded_and_legacy_safe(self):
+        from server import playback_window
+        self.assertEqual(playback_window({}), 8)
+        for value in (True, 0, -1, 25, 100000, "24", 24.0, [], None):
+            self.assertEqual(playback_window({"playback_window": value}), 8)
+        self.assertEqual(playback_window({"playback_window": 24}), 24)
+
+    def test_larger_window_keeps_delayed_reference_and_expires(self):
+        self.control = PlaybackEchoControl(clock=lambda: self.time, credits=24)
+        self.control.render(self.render)
+        self.control.render(bytes(16 * 960))
+        self.time += 0.50
+        self.assertLess(rms(self.filtered(self.echo)), 0.25 * rms(self.echo))
+        self.time += 0.30
+        self.assertEqual(self.control.capture(pcm(self.echo)), pcm(self.echo))
+
     def setUp(self):
         rng = np.random.default_rng(7)
         # Sample the same band-limited continuous waveform on two independent clocks.

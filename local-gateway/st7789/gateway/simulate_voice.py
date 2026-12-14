@@ -192,8 +192,20 @@ async def run(root, profile, tools, reports, memory):
         await moss.emit('response.audio.started', ids)
         await moss.emit('response.interrupted', ids)
         await until(lambda: any(r['action'] == 'playback.stopped' for r in moss.receipts))
-        await moss.emit('output.transcript.done', {'text': '普通对话'})
+        # A late transcript must not revive the interrupted reply. Start a new
+        # audio turn before expecting a new caption and its playback receipt.
+        await moss.emit('output.transcript.done', dict(**ids, text='已打断'))
+        fresh = dict(run_id='chat-next', turn_id='chat-next-turn')
+        moss.speech[fresh['run_id']] = '普通对话'
+        await moss.emit('response.audio.started', fresh)
+        await moss.emit('response.audio.context', dict(**fresh, chunk_id='one'))
+        await moss.emit('output.transcript.done', dict(**fresh, text='普通对话'))
+        await moss.queue.put(b'\x01\x00' * 480)
+        await moss.emit('response.audio.done', fresh)
         await until(lambda: '普通对话' in moss.captions)
+        await moss.heard_by_simulator('普通对话', mark)
+        assert '已打断' not in moss.captions and moss.played[mark:] == ['普通对话']
+        mark = len(moss.played)
         await moss.user('我喜欢喝什么茶？')
         await until(lambda: any('乌龙茶' in s for s in moss.captions))
         assert (await call('qi_get_task', task_id=active['task_id']))['status'] == 'running'
@@ -428,7 +440,9 @@ async def main():
         return name in ('qi_submit_task', 'qi_set_reporting_mode', 'qi_guide_task', 'qi_bind_session')
 
     tools = DshTools(client, {profile['workspaceId']}, fixture_only)
-    memory = PersonalMemory(memory_root(), root / 'synthetic.json')
+    # Node creates the run directory with inherited permissions. Let Python
+    # create a private directory for the synthetic archive on Windows too.
+    memory = PersonalMemory(memory_root(), root / 'memory' / 'synthetic.json')
     with memory.owner:
         memory.execute(('save', '我喜欢喝乌龙茶'))
         async with reporting(tools, root / 'reports') as reports:

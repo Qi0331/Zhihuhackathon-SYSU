@@ -133,6 +133,25 @@ class DeepSeekGovernanceTests(unittest.TestCase):
         self.assertIn("1 条待确认", result["status"])
         self.assertEqual(self.memory.execute(("recall", "星河蓝"))["matches"], [])
 
+    def test_confirmed_view_respects_policy_and_deletion(self):
+        self.memory.execute(("observe", "我喜欢星河蓝"))
+        self.assertEqual(self.memory.list_confirmed(), [])
+        self.memory.confirm_candidate(self.memory.list_candidates()[0].id)
+        row, = self.memory.list_confirmed()
+        self.assertEqual(set(row), {"id", "kind", "content", "created_at"})
+        runtime = self.memory.runtime
+        runtime.governance.update_policy(runtime.user_id, blocked_kinds=[row["kind"]])
+        self.assertEqual(self.memory.list_confirmed(), [])
+        self.assertEqual(self.memory.execute(("recent", ""))["matches"], [])
+        runtime.governance.update_policy(runtime.user_id, blocked_kinds=[])
+        self.assertEqual(self.memory.execute(("forget", "星河蓝"))["status"], "已删除")
+        self.assertEqual(self.memory.list_confirmed(), [])
+
+    def test_rejected_never_published(self):
+        self.memory.execute(("observe", "我喜欢星河蓝"))
+        self.memory.reject_candidate(self.memory.list_candidates()[0].id)
+        self.assertEqual(self.memory.list_confirmed(), [])
+
     def test_detection_failure_is_distinct_from_empty(self):
         for self.mode in ("bad_id", "missing", "timeout", "empty"):
             with self.subTest(mode=self.mode):

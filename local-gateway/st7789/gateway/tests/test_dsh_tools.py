@@ -231,6 +231,8 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('reply', await call('qi_submit_task', SUBMIT))
         self.assertTrue((await call('qi_list_tasks', {}))['ok'])
         self.confirm.return_value = True
+        self.assertEqual((await call('qi_submit_task', SUBMIT))['code'], 'DUPLICATE_SUBMISSION')
+        await speak('请重新提交一次')
         receipt = await call('qi_submit_task', SUBMIT)
         self.assertEqual(receipt['data']['status'], 'accepted')
         before = len(self.plugin.sent)
@@ -244,6 +246,18 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.upstream), before_ack)
         await speak('刚才那个任务怎么样了？')
         self.assertTrue((await call('qi_list_tasks', {}))['ok'])
+
+    async def test_second_submit_with_new_id_same_turn_is_blocked(self):
+        await self.event('input.speech.started')
+        await self.event('input.speech.stopped')
+        await self.event('input.transcript.done', text='合成任务')
+        for call in ('first', 'second'):
+            await self.event('response.function_call_arguments.done', call_id=call,
+                             name='qi_submit_task', arguments=SUBMIT)
+            await asyncio.gather(*self.bridge.dsh_calls.values())
+        self.assertEqual(self.confirm.await_count, 1)
+        self.assertEqual(len([row for row in self.plugin.sent if row[3]]), 1)
+        self.assertIn('DUPLICATE_SUBMISSION', self.upstream[-1]['item']['output'])
 
     async def test_offline_dsh_does_not_disable_chat(self):
         async def disconnect(reader, writer):

@@ -73,7 +73,7 @@ class GovernedVoiceMemory:
                 return {"matches": [{"text": row.get("answer_text") or row.get("read_view") or row.get("content", ""),
                                       "source": "已确认记忆"} for row in rows]}
             if op == "recent":
-                rows = self.runtime.list_memories()
+                rows = self._visible()
                 return {"matches": [{"text": row.content, "source": "已确认记忆"} for row in rows[-3:]]}
             if op in {"forget", "correct"}:
                 rows = [row for row in self.runtime.list_memories() if str(arg) in row.content]
@@ -85,6 +85,20 @@ class GovernedVoiceMemory:
                 self.runtime.correct(rows[0].id, str(rest[0]))
                 return {"status": "已纠正"}
             return {"status": "不支持的记忆操作"}
+
+    def _visible(self):
+        blocked = self.runtime.governance.get_policy(self.runtime.user_id).blocked_kinds
+        return [row for row in self.runtime.list_memories() if row.kind not in blocked]
+
+    def list_confirmed(self):
+        """Read only active/reviewable facts. Never export episodes or evidence."""
+        if not self.lock.acquire(timeout=0.5):
+            raise TimeoutError("Memory busy")
+        try:
+            return [{"id": row.id, "content": row.content, "kind": row.kind.value,
+                     "created_at": row.created_at} for row in reversed(self._visible())]
+        finally:
+            self.lock.release()
 
     def list_candidates(self):
         with self.lock:
