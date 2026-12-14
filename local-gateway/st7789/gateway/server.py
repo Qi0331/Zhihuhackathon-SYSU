@@ -22,6 +22,7 @@ from websockets.exceptions import ConnectionClosed
 from bridge import Bridge, ProtocolError, configure_moss
 from mock_moss import MockMoss
 from q11 import serve_q11
+from knowledge_access import configured_host, management_token
 
 LOG = logging.getLogger('xiaoqi-moss')
 HERE = Path(__file__).resolve().parent
@@ -110,12 +111,12 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
         if bridge.output:
             bridge.output.close()
         tasks.extend(bridge.dsh_calls.values())
-        tasks.extend(bridge.memory_tasks - bridge.memory_writes)
+        tasks.extend(bridge.memory_tasks - bridge.memory_writes - bridge.knowledge_reads)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         # Finish authorized commands even if the device disconnects immediately after speaking.
-        await asyncio.gather(*bridge.memory_writes, return_exceptions=True)
+        await asyncio.gather(*bridge.memory_writes, *bridge.knowledge_reads, return_exceptions=True)
         if echo:
             LOG.info('Echo control: filtered %d of %d capture frames with recent playback; secondary path used on %d',
                      echo.filtered_frames, echo.active_frames, echo.reflected_frames)
@@ -134,6 +135,9 @@ def open_knowledge(store):
     except PermissionError:
         LOG.warning("资料库已停用：无法确认存储权限，请检查专用目录和文件，或选择新的私有目录。")
         return None
+    except Exception as exc:
+        LOG.warning("资料库初始化失败，已停用资料功能 (%s)", type(exc).__name__)
+        return None
     LOG.info("Personal knowledge ready")
     return knowledge
 
@@ -144,8 +148,11 @@ async def run(args) -> None:
         from experience_console import run_review
         from personal_memory import PersonalMemory, memory_root
         memory = PersonalMemory(memory_root(), args.memory_store)
-        with memory.owner:
-            await run_review(memory, os.environ.get("QIMOSS_DEVICE_TOKEN", "").strip())
+        with memory.owner, contextlib.ExitStack() as stack:
+            knowledge = open_knowledge(args.knowledge_store) if getattr(args, "knowledge", False) else None
+            if knowledge is not None:
+                stack.callback(knowledge.close)
+            await run_review(memory, os.environ.get("QIMOSS_DEVICE_TOKEN", "").strip(), knowledge)
         return
     token = read_token(args.token_file)
     dsh = None
@@ -181,15 +188,7 @@ async def run(args) -> None:
             memory=PersonalMemoryLookup(memory) if memory else None)
         reminder_task = asyncio.create_task(reminder_scheduler.run())
         LOG.info("Reminders ready: %s", reminder_store.path)
-    knowledge = open_knowledge(args.knowledge_store) if getattr(args, "knowledge", False) else None
-    local_api = None
-    if knowledge is not None or reminder_service is not None or getattr(memory, "governed", False):
-        from local_api import create_local_api
-        local_api = create_local_api(knowledge, reminder_service,
-                                     candidates=memory if getattr(memory, "governed", False) else None,
-                                     port=getattr(args, "local_api_port", 8766))
-        threading.Thread(target=local_api.serve_forever, daemon=True, name="qi-local-page").start()
-        LOG.info("Local page: http://127.0.0.1:%d/", local_api.server_port)
+    knowledge = local_api = None
     semaphore = asyncio.Semaphore(1)
     connector = MossConnector()
 
@@ -246,13 +245,23 @@ async def run(args) -> None:
         return None
 
     try:
+        knowledge = open_knowledge(args.knowledge_store) if getattr(args, "knowledge", False) else None
+        if knowledge is not None or reminder_service is not None or getattr(memory, "governed", False):
+            from local_api import create_local_api
+            local_api = create_local_api(knowledge, reminder_service,
+                                         candidates=memory if getattr(memory, "governed", False) else None,
+                                         admin_token=management_token(device_token=token) if knowledge else None,
+                                         host=configured_host(device_token=token) if knowledge else None,
+                                         port=getattr(args, "local_api_port", 8766))
+            threading.Thread(target=local_api.serve_forever, daemon=True, name="qi-local-page").start()
+            LOG.info("Local page: http://127.0.0.1:%d/", local_api.server_port)
         if dsh:
             from dsh_events import reporting
         with memory.owner if memory else contextlib.nullcontext():
             async with (reporting(dsh) if dsh else contextlib.nullcontext() as reports,
                         serve(handler, args.host, args.port, max_size=4096, max_queue=16,
                              compression=None, ping_interval=20, ping_timeout=20, process_request=process_request),
-                        contextlib.nullcontext() if review else serve_q11(memory, token)):
+                        contextlib.nullcontext() if review else serve_q11(memory, token, knowledge=knowledge)):
                 LOG.info('Mode: %s', 'OFFLINE TONE TEST (no AI)' if args.mock else 'MOSS-Live')
                 for addr in local_addresses():
                     LOG.info('Gateway address: ws://%s:%d/device', addr, args.port)
@@ -260,7 +269,7 @@ async def run(args) -> None:
                 LOG.info('Keep this window open during conversations. Ctrl+C exits.')
                 if review:
                     from experience_console import run_review
-                    await run_review(memory, token)
+                    await run_review(memory, token, knowledge)
                 else:
                     await asyncio.Future()
     finally:

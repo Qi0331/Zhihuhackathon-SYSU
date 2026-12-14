@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import json
 import struct
 import unittest
@@ -59,6 +60,51 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         await self.bridge.knowledge_call('knowledge-2', 0, json.dumps({'query': '不存在的资料'}))
         self.assertEqual(json.loads(self.cloud_json()[-1]['item']['output']),
                          {'sources': [], 'has_evidence': False})
+
+    async def test_document_drop_on_interruption_cancel_and_voice_turn(self):
+        for action in ("response.interrupted", "response.function_call.cancel_requested",
+                       "input.speech.started", "disconnect"):
+            entered, release = threading.Event(), threading.Event()
+
+            class Book:
+                def search(self, owner, query, *, top_k):
+                    entered.set()
+                    release.wait(2)
+                    return [dict(document_id="one", chunk_id="two", title="note", location={}, content="private")]
+
+            self.bridge.knowledge = Book()
+            self.bridge.listening = True
+            self.bridge.user_speaking = False
+            await self.event("response.function_call_arguments.done", name=KNOWLEDGE_TOOL["name"],
+                             call_id=action, arguments=json.dumps({"query": "secret"}))
+            self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+            if action == "disconnect":
+                self.bridge.listening = False
+            else:
+                await self.event(action, call_id=action)
+            release.set()
+            await asyncio.gather(*self.bridge.memory_tasks)
+            self.assertFalse(self.cloud_json())
+            self.bridge.listening = True
+            self.bridge.user_speaking = False
+            await self.event("response.function_call_arguments.done", name=KNOWLEDGE_TOOL["name"],
+                             call_id=action, arguments=json.dumps({"query": "secret"}))
+            self.assertFalse(self.bridge.knowledge_reads)
+
+    async def test_personal_evidence_cannot_be_forwarded_as_generated_instructions(self):
+        from unittest.mock import AsyncMock
+        self.bridge.dsh = AsyncMock()
+        self.bridge.documents_disclosed = True
+        self.bridge.listening = True
+        self.bridge.voice_id = "speech"
+        await self.event("input.speech.started")
+        await self.event("input.speech.stopped")
+        await self.event("input.transcript.done", text="请乙使用笔记")
+        await self.event("response.function_call_arguments.done", name="qi_submit_task", call_id="task",
+                         arguments=json.dumps({"instruction": "private summary", "expected_binding_version": 1}))
+        await asyncio.gather(*self.bridge.dsh_calls.values())
+        self.bridge.dsh.invoke.assert_not_awaited()
+        self.assertIn("PERMISSION_DENIED", self.cloud_json()[-1]["item"]["output"])
 
     async def acknowledge(self, epoch, frame, samples):
         await self.bridge.on_device(json.dumps({'type': 'playback.frame', 'epoch': epoch,

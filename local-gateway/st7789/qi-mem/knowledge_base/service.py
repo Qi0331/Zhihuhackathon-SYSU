@@ -261,6 +261,15 @@ class KnowledgeBase:
             raise ValueError("资料路径无效或文件超过 5 MB")
         return self.ingest_bytes(owner_id, source.name, source.read_bytes(), title=title)
 
+    def management_snapshot(self, owner_id: str) -> dict:
+        with self._access():
+            return {**self.spaces.snapshot(owner_id), "documents": self.list_documents(owner_id)}
+
+    @contextmanager
+    def management_edit(self, owner_id: str, expected: int):
+        with self._access():
+            yield self.spaces.revision(owner_id) == expected
+
     def list_documents(self, owner_id: str) -> list[dict[str, Any]]:
         with self._access():
             rows = self.db.execute(

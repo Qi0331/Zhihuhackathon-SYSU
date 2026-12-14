@@ -11,7 +11,7 @@ import { parseArgs, parseEnv } from 'node:util';
 import { environmentPaths, healthPath, loadToken, loopbackOrigin } from '../lib/environment.mjs';
 
 const { values } = parseArgs({ options: { 'desktop-exe': { type: 'string' }, bundle: { type: 'string' },
-  m1: { type: 'boolean' }, m2: { type: 'boolean' }, m3: { type: 'boolean' }, q11: { type: 'boolean' },
+  spaces: { type: 'boolean' }, m1: { type: 'boolean' }, m2: { type: 'boolean' }, m3: { type: 'boolean' }, q11: { type: 'boolean' },
   m4: { type: 'boolean' }, voice: { type: 'boolean' }, 'work-model': { type: 'boolean' }, progress: { type: 'boolean' },
   dialogue: { type: 'boolean' }, 'scripted-moss': { type: 'boolean' },
   flash: { type: 'boolean' }, rewrite: { type: 'boolean' }, python: { type: 'string' }, 'check-permissions': { type: 'boolean' }, 'check-protected': { type: 'boolean' } } });
@@ -72,6 +72,11 @@ if (values.dialogue && !scripted) {
     join(pluginDir, 'test/fixtures/voice-render.ps1'), root, '-Dialogue'],
     { windowsHide: true, env, input: JSON.stringify([{ id: 'request', text }]), timeout: 20000 });
   assert.equal(voice.status, 0, 'Windows Chinese speech synthesis failed');
+}
+if (values.spaces) {
+  assert.ok(values.q11 && !checkAccess && process.env.QI_TEST_Q11_FILE, 'Use run-knowledge.py');
+  env.QI_KNOWLEDGE_SPACES = '1';
+  env.QI_DSH_DATA_DIR = join(dirname(process.env.QI_TEST_Q11_FILE), 'host');
 }
 if (values.q11) {
   assert.ok(values.m3 && process.env.QI_TEST_Q11_FILE && process.env.QI_TEST_Q11_ORIGIN, 'Use run-q11.py');
@@ -167,7 +172,7 @@ function launch() {
 async function stopHost() {
   if (!ended) host.child.kill();
   await host.closed;
-  if (!live && !progress) await writeFile(join(root, `host-${launchNumber}.log`), `${host.lines.join('\n')}\n`);
+  if (!live && !progress && !values.spaces) await writeFile(join(root, `host-${launchNumber}.log`), `${host.lines.join('\n')}\n`);
 }
 
 async function waitFor(check, description, timeout = 30000) {
@@ -235,6 +240,9 @@ try {
     const results = JSON.parse(await readFile(file, 'utf8'));
     assert.ok(Array.isArray(results) && results.length === 6, 'Incomplete isolated rewrite trial');
     report = { samples: results.length, candidates: results.filter(row => row.candidate).length };
+  } else if (values.spaces) {
+    report = await readM3('initial');
+    assert.ok(report.scoped && report.revoked);
   } else if (values.m3) {
     report = { initial: await readM3('initial') };
     for (const stage of ['restart', 'unconfigured']) {

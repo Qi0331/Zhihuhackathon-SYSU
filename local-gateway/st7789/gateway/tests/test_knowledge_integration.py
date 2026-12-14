@@ -67,6 +67,8 @@ class RealKnowledgeTests(unittest.TestCase):
         conn = HTTPConnection("127.0.0.1", self.port if direct else self.proxy, timeout=30)
         path = ("" if direct else "/api/space") + "/api/knowledge" + suffix
         headers = {"Content-Type": "application/json", "X-Qi-Workbench": "1"}
+        headers["Authorization"] = "Bearer " + self.admin
+        headers["If-Match"] = str(self.kb.spaces.revision("local-user"))
         try:
             conn.request(method, path, json.dumps(upload) if upload else None, headers)
             response = conn.getresponse()
@@ -100,9 +102,11 @@ class RealKnowledgeTests(unittest.TestCase):
 
         kb = self.kb = KnowledgeBase(root, model_name=MODEL)
         self.addCleanup(kb.close)
-        self.port = self.serve(create_local_api(kb, None, port=0))
+        self.admin = secrets.token_hex(32)
+        self.port = self.serve(create_local_api(kb, None, port=0, admin_token=self.admin))
         proxy = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         proxy.space_port = self.port
+        proxy.admin_token = self.admin
         self.proxy = self.serve(proxy)
 
         def upload(name, raw):

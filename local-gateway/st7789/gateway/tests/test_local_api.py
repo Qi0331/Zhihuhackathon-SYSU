@@ -1,5 +1,7 @@
 """本机 HTTP 入口验收：资料 CRUD 与提醒确认不能绕过服务层。"""
 import base64
+from contextlib import nullcontext
+import secrets
 import json
 import tempfile
 import threading
@@ -17,6 +19,9 @@ from reminders import ReminderService, ReminderStore
 class FakeKnowledge:
     def __init__(self):
         self.items = {}
+
+    def management_edit(self, owner, revision):
+        return nullcontext(True)
 
     def list_documents(self, owner):
         return [dict(row, content=None) for row in self.items.values()]
@@ -67,7 +72,9 @@ class LocalApiTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.store = ReminderStore(Path(self.temp.name) / "reminders.db")
         self.candidates = FakeCandidates()
-        self.api = create_local_api(FakeKnowledge(), ReminderService(self.store), candidates=self.candidates, port=0)
+        self.token = secrets.token_hex(32)
+        self.api = create_local_api(FakeKnowledge(), ReminderService(self.store), candidates=self.candidates,
+                                    port=0, admin_token=self.token)
         self.thread = threading.Thread(target=self.api.serve_forever, daemon=True)
         self.thread.start()
         self.base = f"http://127.0.0.1:{self.api.server_port}"
@@ -80,7 +87,7 @@ class LocalApiTests(unittest.TestCase):
         self.temp.cleanup()
 
     def call(self, method, path, body=None, origin=None):
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + self.token, "If-Match": "0"}
         if origin:
             headers["Origin"] = origin
         req = Request(self.base + path, data=json.dumps(body).encode() if body is not None else None,

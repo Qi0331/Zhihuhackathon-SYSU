@@ -67,7 +67,8 @@ export function apply(ctx) {
     store = openStore(paths.dataDir);
     const warn = (message) => ctx.logger?.warn(message);
     const client = createKnowledgeMemoryClient(process.env.QI_DSH_KNOWLEDGE_MEMORY, { controlToken: token, warn });
-    knowledgeTools = createKnowledgeMemoryTools({ client, binding: store.binding, agents: () => ctx.get('agents'), warn });
+    knowledgeTools = createKnowledgeMemoryTools({ client, binding: store.binding,
+      workspace: id => service?.knowledgeWorkspace(id), agents: () => ctx.get('agents'), warn });
     const summarize = process.env.QI_DSH_FLASH_SUMMARY === '1'
       ? flashSummary(request => ctx.get('llm').stream(request), {
         observe: ({ decision, ms }) => {

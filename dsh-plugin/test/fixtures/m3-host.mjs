@@ -366,7 +366,45 @@ export function apply(ctx) {
     };
   }
 
+  async function checkSpaces() {
+    const dir = dirname(process.env.QI_TEST_Q11_FILE);
+    const ids = [];
+    for (const label of ['A', 'B']) {
+      const path = join(cwd, label);
+      await mkdir(path, { recursive: true });
+      const { workspace } = await ctx.get('workspaceController').create({ path });
+      ids.push(workspace.workspaceId);
+    }
+    await request('/workspaces');
+    await save(join(dir, 'workspaces'), { ids, origin: ctx.webServer.getOrigin() });
+    const ready = join(dir, 'granted');
+    await until(() => existsSync(ready), 'missing grants');
+    const codes = JSON.parse(await readFile(ready, 'utf8'));
+    topic = '同步批次代号';
+    let previous;
+    for (const [i, workspace_id] of ids.entries()) {
+      const created = await request('/sessions', 'POST', { workspace_id,
+        expected_binding_version: (await request('/binding')).binding_version });
+      assert.ok(created.bound);
+      const { agent } = await api.resolveAgent(created.session_id);
+      await until(() => agent.ctx.tools.get(knowledge, agent), 'no scoped tool');
+      if (previous) assert.ok(!previous.ctx.tools.get(knowledge, previous));
+      const result = await turn(created.session_id, [knowledge]);
+      const hit = result.calls.find(c => c.name === knowledge);
+      assert.ok(hit && !hit.failed && hit.text.includes(codes[i]) && !hit.text.includes(codes[1-i]));
+      assert.ok(hit.text.includes('接口说明.md') && hit.text.includes('第 1–2 行'));
+      previous = agent;
+    }
+    await save(join(dir, 'revoke'), true);
+    await until(() => !previous.ctx.tools.get(knowledge, previous), 'grant did not expire');
+    const last = await turn(previous.session.id, [knowledge]);
+    assert.ok(last.offers.every(names => !names.includes(knowledge)));
+    assert.ok(last.calls.every(c => codes.every(code => !c.text.includes(code))));
+    return { scoped: true, switched: true, provenance: true, revoked: true };
+  }
+
   async function validate() {
+    if (process.env.QI_KNOWLEDGE_SPACES === '1' && process.env.QI_TEST_SPACES === '1') return checkSpaces();
     const identities = join(root, 'm3-sessions.json');
     if (stage !== 'initial') {
       const { a } = JSON.parse(await readFile(identities, 'utf8'));

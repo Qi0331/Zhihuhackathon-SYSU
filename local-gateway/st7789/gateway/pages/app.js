@@ -12,64 +12,12 @@ const api = async (path, options = {}) => {
   if (!response.ok || result.error) throw new Error(result.error || result.message || '请求失败');
   return result;
 };
-const fileBody = (file, title = '') => new Promise((resolve, reject) => {
-  if (!file || file.size > 5 * 1024 * 1024) { reject(new Error('请选择不超过 5 MB 的资料')); return; }
-  const reader = new FileReader();
-  reader.onerror = () => reject(new Error('无法读取文件'));
-  reader.onload = () => resolve({ filename: file.name, title: title || undefined, data_base64: String(reader.result).split(',')[1] });
-  reader.readAsDataURL(file);
-});
 const request = (method, path, body) => api(path, { method, body: body ? JSON.stringify(body) : undefined });
-const locationText = (place) => place.page ? `第 ${place.page} 页` : place.paragraph ? `第 ${place.paragraph} 段` : `第 ${place.start_line}–${place.end_line} 行`;
-
 document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach((item) => { item.classList.toggle('active', item === tab); item.setAttribute('aria-selected', String(item === tab)); });
   document.querySelectorAll('.panel').forEach((panel) => panel.classList.toggle('active', panel.id === tab.dataset.tab));
   notice('');
 }));
-
-async function documents() {
-  const box = $('documents'); box.replaceChildren();
-  try {
-    const result = await api('/api/knowledge');
-    if (!result.documents.length) { box.append(node('p', '还没有资料。上传后即可检索原文。', 'meta')); return; }
-    for (const document of result.documents) {
-      const card = node('article', '', 'item');
-      const head = node('div', '', 'item-head');
-      head.append(node('strong', document.title), node('span', `v${document.version} · ${document.media_type}`, 'meta'));
-      const actions = node('div', '', 'actions');
-      const view = node('button', '查看原文');
-      view.onclick = async () => { try { const detail = await api(`/api/knowledge/${encodeURIComponent(document.document_id)}`); const text = node('p', detail.content); card.querySelector('.document-content')?.remove(); text.className = 'document-content'; card.append(text); } catch (error) { notice(error.message); } };
-      const replace = node('button', '替换文件');
-      replace.onclick = () => { const picker = node('input'); picker.type = 'file'; picker.accept = '.txt,.md,.markdown,.pdf,.docx'; picker.onchange = async () => { try { const body = await fileBody(picker.files[0]); await request('PUT', `/api/knowledge/${encodeURIComponent(document.document_id)}`, body); notice('资料已替换，旧索引已更新。'); await documents(); } catch (error) { notice(error.message); } }; picker.click(); };
-      const remove = node('button', '删除', 'danger');
-      remove.onclick = async () => { if (!confirm(`删除“${document.title}”及其检索索引？`)) return; try { await request('DELETE', `/api/knowledge/${encodeURIComponent(document.document_id)}`); notice('资料已删除。'); await documents(); } catch (error) { notice(error.message); } };
-      actions.append(view, replace, remove); card.append(head, actions); box.append(card);
-    }
-  } catch (error) { box.append(node('p', error.message, 'meta')); }
-}
-
-$('upload-form').addEventListener('submit', async (event) => {
-  event.preventDefault(); const button = event.submitter; button.disabled = true;
-  try {
-    const body = await fileBody($('upload-file').files[0], $('upload-title').value.trim());
-    await request('POST', '/api/knowledge', body);
-    $('upload-form').reset(); notice('资料已导入并建立索引。'); await documents();
-  } catch (error) { notice(error.message); } finally { button.disabled = false; }
-});
-
-$('search-form').addEventListener('submit', async (event) => {
-  event.preventDefault(); const box = $('search-results'); box.replaceChildren();
-  try {
-    const result = await api(`/api/knowledge/search?q=${encodeURIComponent($('search-query').value.trim())}`);
-    if (!result.results.length) { box.append(node('p', '没有找到足够的原文证据。', 'meta')); return; }
-    for (const row of result.results) {
-      const card = node('div', '', 'result');
-      card.append(node('div', row.content), node('div', `${row.title} · ${locationText(row.location)} · ${row.chunk_id}`, 'meta'));
-      box.append(card);
-    }
-  } catch (error) { notice(error.message); }
-});
 
 function dueAt(local) {
   const date = new Date(local);
@@ -137,7 +85,7 @@ async function candidates() {
   } catch (error) { box.append(node('p', error.message, 'meta')); }
 }
 
-$('refresh-docs').onclick = documents;
+
 $('refresh-reminders').onclick = reminders;
 async function init() {
   try {
@@ -145,6 +93,6 @@ async function init() {
     $('connection').textContent = '本地网关已连接';
     $('footer-status').textContent = `资料库${status.knowledge ? '已启用' : '未启用'} · 提醒${status.reminders ? '已启用' : '未启用'}`;
   } catch { $('connection').textContent = '本地网关未连接'; }
-  await Promise.all([documents(), reminders(), candidates()]);
+  await Promise.all([reminders(), candidates()]);
 }
 init();
