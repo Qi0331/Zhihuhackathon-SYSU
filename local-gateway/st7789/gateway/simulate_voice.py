@@ -428,7 +428,9 @@ async def main():
         return name in ('qi_submit_task', 'qi_set_reporting_mode', 'qi_guide_task', 'qi_bind_session')
 
     tools = DshTools(client, {profile['workspaceId']}, fixture_only)
-    memory = PersonalMemory(memory_root(), root / 'synthetic.json')
+    # Node creates the run directory with inherited permissions. Let Python
+    # create a private directory for the synthetic archive on Windows too.
+    memory = PersonalMemory(memory_root(), root / 'memory' / 'synthetic.json')
     with memory.owner:
         memory.execute(('save', '我喜欢喝乌龙茶'))
         async with reporting(tools, root / 'reports') as reports:

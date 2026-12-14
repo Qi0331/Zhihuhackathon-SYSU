@@ -98,6 +98,8 @@ class Bridge:
         self.echo_control = echo_control
         self.reminder_callback = None
         self._reminder_waiting = None
+        self._reminder_attempt = None
+        self._reminder_run = None
         self._reminder_epochs = {}
         self._send_device = send_device
         self._send_moss = send_moss
@@ -127,29 +129,31 @@ class Bridge:
     def clear_reminder_waiting(self, event_id=None):
         if event_id is None or self._reminder_waiting == event_id:
             self._reminder_waiting = None
+            self._reminder_attempt = self._reminder_run = None
+        for epoch, event in list(self._reminder_epochs.items()):
+            if event_id is None or event == event_id:
+                del self._reminder_epochs[epoch]
 
     async def speak_commentary(self, event_id, text):
         """Ask MOSS to speak a reminder without a user turn.
 
-        Returns sent as soon as the commentary append is written to MOSS. Device
-        playback is confirmed later by playback receipts; callers must not treat
-        'sent' as 'played'.
+        Each attempt has its own cloud ID. Only matching, fully played audio
+        can acknowledge the persistent reminder event.
         """
         if not self.listening:
             return NotifierResult(False, "offline")
-        if self.user_speaking:
+        if self.user_speaking or self.waiting_for_reply or self.pending or self._reminder_epochs:
             return NotifierResult(False, "busy")
         if self.inflight or self._reminder_waiting or (self.output and not self.output.idle()):
             return NotifierResult(False, "busy")
         self._reminder_waiting = event_id
+        self._reminder_attempt = 'qi.reminder.' + secrets.token_hex(16)
         try:
-            await self.moss_json({"action": "session.commentary.append",
-                                  "event_id": event_id,
-                                  "content": text[:2000],
-                                  "status": "in_progress"})
+            await self.moss_json({"action": "response.create", "event_id": self._reminder_attempt,
+                                  "response": {"speech": text[:2000], "interrupt": False}})
             return NotifierResult(True, "sent")
         except Exception:
-            self._reminder_waiting = None
+            self.clear_reminder_waiting(event_id)
             return NotifierResult(False, "error")
 
     def start_reminder_call(self, data):
@@ -435,9 +439,10 @@ class Bridge:
         if blocked:
             reply.stop_requested = reply.stopped = True
             return reply
-        if self._reminder_waiting:
+        if self._reminder_waiting and key == self._reminder_run:
             self._reminder_epochs[reply.epoch] = self._reminder_waiting
             self._reminder_waiting = None
+            self._reminder_attempt = self._reminder_run = None
         await self.device_json({'type': 'audio.start', 'epoch': reply.epoch})
         if self.listening and not self.user_speaking:
             self.waiting_for_reply = False
@@ -479,8 +484,11 @@ class Bridge:
         data = event.get('data') or {}
         if not isinstance(data, dict):
             raise ProtocolError('MOSS event data must be an object')
-        if self.output and action == 'response.created':
-            self.output.created(data)
+        if action == 'response.created':
+            if self._reminder_attempt and data.get('client_event_id') == self._reminder_attempt:
+                self._reminder_run = self._identity(data)
+            if self.output:
+                self.output.created(data)
         elif action == 'response.function_call_arguments.done':
             if self.reminders and data.get('name') == REMINDER_TOOL['name']:
                 self.start_reminder_call(data)
@@ -601,7 +609,8 @@ class Bridge:
             await self.device_json({'type': 'audio.end', 'epoch': reply.epoch})
             event = self._reminder_epochs.pop(reply.epoch, None)
             if event and self.reminder_callback:
-                await self.reminder_callback(event, "delivered")
+                played = any(chunk.played_samples > 0 for chunk in reply.chunks)
+                await self.reminder_callback(event, "delivered" if played else "failed")
             if self.listening:
                 await self.show_icon((self.scene_icon or 'thinking') if self.waiting_for_reply else 'microphone')
 

@@ -37,13 +37,10 @@ class MockMoss:
                 self.receipts.append(event)
                 if action in ('playback.completed', 'playback.stopped'):
                     self.talking = False
-            elif action == 'session.commentary.append':
-                # Simulate MOSS accepting a proactive commentary and rendering it
-                # as a short audio reply (no user speech required).
+            elif action == 'response.create' and event.get('response', {}).get('speech'):
                 self.commentary_receipts.append(event)
-                await self.emit('session.commentary.appended', {'client_event_id': event.get('event_id')})
                 if self.generator is None:
-                    self.generator = asyncio.create_task(self.answer(chunks=1))
+                    self.generator = asyncio.create_task(self.answer(chunks=1, event_id=event['event_id']))
             return
         if not self.listening:
             return
@@ -72,11 +69,13 @@ class MockMoss:
     async def emit(self, action, data):
         await self.queue.put(json.dumps({'action': action, 'data': data}, ensure_ascii=False))
 
-    async def answer(self, chunks=30):
+    async def answer(self, chunks=30, event_id=None):
         self.run += 1
         self.talking = True
         ids = {'run_id': str(self.run), 'turn_id': str(self.run)}
         try:
+            if event_id:
+                await self.emit('response.created', {**ids, 'client_event_id': event_id})
             await self.emit('response.audio.started', ids)
             await self.emit('output.transcript.updated', {**ids, 'text': '本地测试音；现在说话可测试打断。此模式没有语音识别。'})
             for chunk in range(chunks):

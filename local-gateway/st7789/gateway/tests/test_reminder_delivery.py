@@ -59,8 +59,11 @@ class ReminderDeliveryTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick(NOW + timedelta(minutes=2))
         self.assertEqual(self.store.get(reminder.id).status, STATUS_SENT)
         self.assertEqual(len(self.mock.commentary_receipts), 1)
-        self.assertEqual(self.mock.commentary_receipts[0]["event_id"], reminder.event_id)
-        self.assertIn("开会", self.mock.commentary_receipts[0]["content"])
+        request = self.mock.commentary_receipts[0]
+        self.assertNotEqual(request["event_id"], reminder.event_id)
+        self.assertEqual(request["action"], "response.create")
+        self.assertIn("开会", request["response"]["speech"])
+        self.assertFalse(request["response"]["interrupt"])
 
         await self.drain_moss()
         # The bridge deliberately sends at most `credits` frames before receipts;
@@ -85,6 +88,47 @@ class ReminderDeliveryTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.05)
         self.assertEqual(self.store.get(reminder.id).status, STATUS_DELIVERED)
         self.assertIsNotNone(self.store.get(reminder.id).delivered_at)
+
+    async def test_unrelated_audio_and_late_attempt_cannot_confirm_retry(self):
+        async def emit(action, run, **kwargs):
+            await self.bridge.on_moss(json.dumps({"action": action, "data": {
+                "run_id": run, "turn_id": run, **kwargs}}))
+
+        reminder = self.service.create("开会", (NOW + timedelta(minutes=1)).isoformat(), confirmed=True)
+        await self.scheduler.tick(NOW + timedelta(minutes=2))
+        first = self.bridge._reminder_attempt
+        await self.scheduler.tick(NOW + timedelta(minutes=4))
+        await self.scheduler.tick(NOW + timedelta(minutes=5))
+        second = self.bridge._reminder_attempt
+        self.assertTrue(second)
+        self.assertNotEqual(first, second)
+        for run, tag in (("chat", "ordinary"), ("old", first)):
+            await emit("response.created", run, client_event_id=tag)
+            await emit("response.audio.started", run)
+            self.assertEqual(self.bridge._reminder_epochs, {})
+            await emit("response.audio.done", run)
+            self.assertEqual(self.store.get(reminder.id).status, STATUS_SENT)
+        await emit("response.created", "new", client_event_id=second)
+        await emit("response.audio.started", "new")
+        await emit("response.audio.done", "new")
+        self.assertEqual(self.store.get(reminder.id).status, STATUS_RETRY)
+
+    async def test_empty_pcm_cannot_deliver(self):
+        reminder = self.service.create("开会", (NOW + timedelta(minutes=1)).isoformat(), confirmed=True)
+        await self.scheduler.tick(NOW + timedelta(minutes=2))
+        ids = {"run_id": "r", "turn_id": "t"}
+        for action, data in [
+            ("response.created", dict(ids, client_event_id=self.bridge._reminder_attempt)),
+            ("response.audio.context", dict(ids, chunk_id="empty")),
+        ]:
+            await self.bridge.on_moss(json.dumps({"action": action, "data": data}))
+        await self.bridge.on_moss(b"")
+        await self.bridge.on_moss(json.dumps({"action": "response.audio.done", "data": ids}))
+        await asyncio.sleep(0.01)
+        frame, = self.bridge.inflight.values()
+        await self.bridge.on_device(json.dumps(dict(type="playback.frame", epoch=frame.reply.epoch,
+                                                    frame=frame.frame_id, samples=0)))
+        self.assertEqual(self.store.get(reminder.id).status, STATUS_RETRY)
 
     async def test_reminder_tool_creates_pending_confirmation(self):
         due = (datetime.now().astimezone() + timedelta(minutes=1)).isoformat()
