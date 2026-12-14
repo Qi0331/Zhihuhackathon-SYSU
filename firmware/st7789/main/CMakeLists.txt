@@ -897,8 +897,12 @@ if(CONFIG_IDF_TARGET_ESP32S3)
     list(APPEND SOURCES "boards/common/esp32_camera.cc")
 endif()
 
+if(CONFIG_QI_DISPLAY_ST7789_240X320)
+    file(GLOB QI_PET_GIFS "${CMAKE_CURRENT_SOURCE_DIR}/assets/qi_pets/kanshan_*.gif")
+endif()
+
 idf_component_register(SRCS ${SOURCES}
-                    EMBED_FILES ${LANG_SOUNDS} ${COMMON_SOUNDS}
+                    EMBED_FILES ${QI_PET_GIFS} ${LANG_SOUNDS} ${COMMON_SOUNDS}
                     INCLUDE_DIRS ${INCLUDE_DIRS}
                     WHOLE_ARCHIVE
                     PRIV_REQUIRES

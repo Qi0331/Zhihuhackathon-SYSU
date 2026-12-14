@@ -79,7 +79,17 @@ bool MqttProtocol::StartMqttClient(bool report_error) {
     }
 
     auto network = Board::GetInstance().GetNetwork();
+    if (network == nullptr) {
+        ESP_LOGE(TAG, "Network service is unavailable, cannot create MQTT client");
+        if (report_error) SetError(Lang::Strings::SERVER_NOT_FOUND);
+        return false;
+    }
     mqtt_ = network->CreateMqtt(0);
+    if (mqtt_ == nullptr) {
+        ESP_LOGE(TAG, "Network service returned a null MQTT client");
+        if (report_error) SetError(Lang::Strings::SERVER_NOT_FOUND);
+        return false;
+    }
     mqtt_->SetKeepAlive(keepalive_interval);
 
     mqtt_->OnDisconnected([this]() {
