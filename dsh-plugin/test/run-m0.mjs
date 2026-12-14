@@ -248,7 +248,9 @@ try {
     if (values.q11) assert.equal(report.initial.sameAgentAfterRecovery && report.restart.deletionVisible, true);
     if (checkAccess) report.permissionProfile = values['check-protected'] ? 'protected' : 'default';
     await writeFile(join(root, 'm3-report.json'), `${JSON.stringify(report, null, 2)}\n`);
-    if (checkAccess && ['inherited', 'restricted'].some((key) => report.initial.permissions?.[key] !== 'isolated')) {
+    const groups = ['inherited', 'restricted'];
+    if (process.env.QI_TEST_KNOWLEDGE_FILES) groups.push('knowledge', 'knowledgeWrite');
+    if (checkAccess && groups.some((key) => report.initial.permissions?.[key] !== 'isolated')) {
       process.exitCode = 1;
     }
   } else if (progress) {

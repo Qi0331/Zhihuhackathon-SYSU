@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import tempfile
 import threading
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
+
+# The bundled gateway also owns the ACL policy used by Q11. Standalone
+# qi-mem callers may not have the gateway directory on their module path.
+_gateway = str(Path(__file__).resolve().parents[2] / "gateway")
+sys.path.insert(0, _gateway)
+try:
+    from private_storage import UnsafeStorage, private_directory, private_file, private_tree
+finally:
+    sys.path.remove(_gateway)
 
 from .index import KnowledgeIndex
 from .spaces import KnowledgeSpaces, Workspace, identity, invalidate
@@ -95,11 +106,20 @@ class KnowledgeBase:
         self, root: str | Path, *, model_name: str = r"D:\a-mem\models\all-MiniLM-L6-v2",
         index: Any | None = None,
     ) -> None:
-        self.root = Path(root)
-        self.files_dir = self.root / "files"
-        self.files_dir.mkdir(parents=True, exist_ok=True)
+        self.root = private_tree(root, create=True)
+        self.files_dir = private_directory(self.root / "files")
+        if index is None:
+            private_directory(self.root / "chroma")
         self._lock = threading.RLock()
         self.db = sqlite3.connect(self.root / "knowledge.sqlite3", check_same_thread=False)
+        self.index = index
+        try:
+            self._initialize(model_name)
+        except BaseException:
+            self.close()
+            raise
+
+    def _initialize(self, model_name: str) -> None:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.execute("PRAGMA journal_mode = WAL")
@@ -123,15 +143,38 @@ class KnowledgeBase:
             CREATE INDEX IF NOT EXISTS idx_documents_owner ON documents(owner_id, status);
             CREATE INDEX IF NOT EXISTS idx_chunks_document ON chunks(document_id, version);
         """)
-        self.spaces = KnowledgeSpaces(self.db, self._lock)
-        self.index = index if index is not None else KnowledgeIndex(self.root / "chroma", model_name)
+        self.spaces = KnowledgeSpaces(self.db, self._access)
+        if self.index is None:
+            self.index = KnowledgeIndex(self.root / "chroma", model_name)
         self.reconcile()
+        private_tree(self.root)
+
+    @contextmanager
+    def _access(self):
+        with self._lock:
+            private_tree(self.root)
+            yield
 
     def close(self) -> None:
         with self._lock:
             self.db.close()
             if isinstance(self.index, KnowledgeIndex):
                 self.index.close()
+
+    def _source(self, row: sqlite3.Row) -> Path:
+        # SQLite metadata must never turn read/replace/delete into arbitrary file access.
+        key = row["document_id"]
+        if not re.fullmatch(r"[a-f0-9]{32}", key) or type(row["version"]) is not int:
+            raise UnsafeStorage()
+        expected = f"files/{key}-v{row['version']}.bin"
+        if row["source_path"] != expected:
+            raise UnsafeStorage()
+        source = self.root / expected
+        try:
+            return private_file(source)
+        except FileNotFoundError:
+            # Preserve the existing missing-file recovery path.
+            return source
 
     def _write_file(self, document_id: str, version: int, data: bytes) -> str:
         relative = f"files/{document_id}-v{version}.bin"
@@ -140,10 +183,12 @@ class KnowledgeBase:
         try:
             with tempfile.NamedTemporaryFile(dir=self.files_dir, delete=False) as handle:
                 staged = handle.name
+                private_file(staged)
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(staged, target)
+            private_file(target)
             return relative
         finally:
             if staged and Path(staged).exists():
@@ -186,7 +231,7 @@ class KnowledgeBase:
         document_id = uuid4().hex
         chunks = _chunk_text(parsed, document_id=document_id, owner_id=owner, version=1)
         digest = hashlib.sha256(data).hexdigest()
-        with self._lock:
+        with self._access():
             relative = self._write_file(document_id, 1, data)
             now = _now()
             try:
@@ -217,7 +262,7 @@ class KnowledgeBase:
         return self.ingest_bytes(owner_id, source.name, source.read_bytes(), title=title)
 
     def list_documents(self, owner_id: str) -> list[dict[str, Any]]:
-        with self._lock:
+        with self._access():
             rows = self.db.execute(
                 "SELECT * FROM documents WHERE owner_id=? AND status='ready' ORDER BY created_at, document_id",
                 (_owner(owner_id),),
@@ -225,16 +270,17 @@ class KnowledgeBase:
             return [self._document(row) for row in rows]
 
     def get_document(self, owner_id: str, document_id: str) -> dict[str, Any]:
-        with self._lock:
+        with self._access():
             row = self._ready(owner_id, document_id)
-            raw = (self.root / row["source_path"]).read_bytes()
+            raw = self._source(row).read_bytes()
             if hashlib.sha256(raw).hexdigest() != row["sha256"]:
                 raise OSError("资料原文件校验失败")
             return {**self._document(row), "content": parse_document(row["filename"], raw).text}
 
     def delete_document(self, owner_id: str, document_id: str) -> None:
-        with self._lock:
+        with self._access():
             row = self._ready(owner_id, document_id)
+            source = self._source(row)
             chunk_ids = [item[0] for item in self.db.execute(
                 "SELECT chunk_id FROM chunks WHERE document_id=?", (document_id,),
             )]
@@ -244,13 +290,14 @@ class KnowledgeBase:
             self.index.delete(chunk_ids)
             with self.db:
                 self.db.execute("DELETE FROM documents WHERE document_id=?", (document_id,))
-            (self.root / row["source_path"]).unlink(missing_ok=True)
+            source.unlink(missing_ok=True)
 
     def replace_bytes(self, owner_id: str, document_id: str, filename: str, data: bytes, *, title: str | None = None) -> dict[str, Any]:
         owner = _owner(owner_id)
         parsed = parse_document(filename, data)
-        with self._lock:
+        with self._access():
             old = self._ready(owner, document_id)
+            source = self._source(old)
             version = old["version"] + 1
             label = str(title).strip() if title is not None else old["title"]
             if not label:
@@ -287,7 +334,7 @@ class KnowledgeBase:
                 self.index.delete(old_ids)
             except Exception:
                 pass
-            (self.root / old["source_path"]).unlink(missing_ok=True)
+            source.unlink(missing_ok=True)
             return self._document(self._ready(owner, document_id))
 
     def replace_file(self, owner_id: str, document_id: str, path: str | Path, *, title: str | None = None) -> dict[str, Any]:
@@ -301,7 +348,7 @@ class KnowledgeBase:
         question = str(query).strip()
         if not question or top_k < 1:
             raise ValueError("检索问题不能为空，top_k 必须大于零")
-        with self._lock:
+        with self._access():
             if document_id is not None:
                 self._ready(owner, document_id)
             candidates = self.index.search(question, owner, document_id)
@@ -347,7 +394,9 @@ class KnowledgeBase:
             if not terms or overlap * 5 < len(terms) * 3:
                 continue
             try:
-                raw = (self.root / row["source_path"]).read_bytes()
+                raw = self._source(row).read_bytes()
+            except UnsafeStorage:
+                raise
             except OSError:
                 continue
             if hashlib.sha256(raw).hexdigest() != row["sha256"]:
@@ -381,7 +430,9 @@ class KnowledgeBase:
     def reconcile(self) -> None:
         """启动时清理中断操作，并以 SQLite 生效 Chunk 重建缺失索引。"""
 
-        with self._lock:
+        with self._access():
+            for row in self.db.execute("SELECT document_id, version, source_path FROM documents"):
+                self._source(row)
             with self.db:
                 self.db.execute("DELETE FROM documents WHERE status!='ready'")
                 self.db.execute(

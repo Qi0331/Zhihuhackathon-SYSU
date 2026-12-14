@@ -111,3 +111,42 @@ def private_archive(path):
         if os.path.normcase(sibling.name).startswith(prefixes):
             _check(sibling, False)
     return path
+
+
+def private_tree(path, *, create=False):
+    """Validate a dedicated store before any engine opens or cleans up its files."""
+    root = Path(path).absolute()
+    try:
+        if ".." in root.parts:
+            raise UnsafeStorage()
+        # Do not resolve through a symlink/junction and then validate its target.
+        for parent in reversed(root.parents):
+            try:
+                info = parent.lstat()
+            except FileNotFoundError:
+                break
+            if not stat.S_ISDIR(info.st_mode) or (
+                os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            ):
+                raise UnsafeStorage()
+
+        private_directory(root, create=create)
+        pending = [root]
+        while pending:
+            for child in pending.pop().iterdir():
+                info = child.lstat()
+                is_dir = stat.S_ISDIR(info.st_mode)
+                # Chroma may create nested POSIX directories with 0755. A 0700
+                # root blocks traversal. Never accept writable foreign entries.
+                if os.name != "nt" and is_dir:
+                    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                        raise UnsafeStorage()
+                else:
+                    _check(child, is_dir)
+                if is_dir:
+                    pending.append(child)
+        return root
+    except UnsafeStorage:
+        raise
+    except OSError:
+        raise UnsafeStorage() from None

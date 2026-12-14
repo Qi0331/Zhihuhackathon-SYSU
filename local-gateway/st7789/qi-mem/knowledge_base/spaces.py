@@ -5,7 +5,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 import sqlite3
-import threading
 from uuid import uuid4
 
 
@@ -75,22 +74,25 @@ def invalidate(db: sqlite3.Connection, owner: str) -> None:
 class KnowledgeSpaces:
     """Management and authorization share the document store's lock and transactions."""
 
-    def __init__(self, db: sqlite3.Connection, lock: threading.RLock):
+    def __init__(self, db: sqlite3.Connection, access):
         migrate(db)
         self._db = db
-        self._lock = lock
+        self._access = access
 
     def revision(self, owner: str) -> int:
-        with self._lock:
-            row = self._db.execute("SELECT revision FROM knowledge_revisions WHERE owner_id=?",
-                                   (identity(owner),)).fetchone()
-            return row[0] if row else 0
+        with self._access():
+            return self._revision(owner)
+
+    def _revision(self, owner: str) -> int:
+        row = self._db.execute("SELECT revision FROM knowledge_revisions WHERE owner_id=?",
+                               (identity(owner),)).fetchone()
+        return row[0] if row else 0
 
     @contextmanager
     def _edit(self, owner, expected):
-        with self._lock, self._db:
+        with self._access(), self._db:
             self._db.execute("BEGIN IMMEDIATE")
-            current = self.revision(owner)
+            current = self._revision(owner)
             if expected is not None and (type(expected) is not int or expected != current):
                 raise RevisionConflict("资料授权已变更，请重新核对")
             before = self._db.total_changes
@@ -105,9 +107,9 @@ class KnowledgeSpaces:
 
     def snapshot(self, owner: str) -> dict:
         """Owner-only management view, including all paths to shared documents."""
-        with self._lock, self._db:
+        with self._access(), self._db:
             self._db.execute("BEGIN")
-            revision = self.revision(owner)
+            revision = self._revision(owner)
             spaces = [dict(row) for row in self._db.execute(
                 "SELECT space_id, name FROM knowledge_spaces WHERE owner_id=? ORDER BY name, space_id", (owner,))]
             members = [dict(row) for row in self._db.execute("""
@@ -179,9 +181,9 @@ class KnowledgeSpaces:
         """Resolve only live, current versions. Never infer owner access from missing context."""
         if not isinstance(workspace, Workspace):
             raise PermissionError("无资料访问权限")
-        with self._lock, self._db:
+        with self._access(), self._db:
             self._db.execute("BEGIN")
-            revision = self.revision(owner)
+            revision = self._revision(owner)
             versions = dict(self._db.execute("""
                 SELECT DISTINCT d.document_id, d.version
                 FROM workspace_grants g JOIN knowledge_spaces s USING(owner_id, space_id)

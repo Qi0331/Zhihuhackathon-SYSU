@@ -181,7 +181,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--worker"]:
     case = RealKnowledgeTests()
     try:
         store = Path(sys.argv[2]) / "synthetic"
-        store.mkdir()
+        # KnowledgeBase must create the private root, even under an ordinary parent.
         case.exercise(store)
     finally:
         case.doCleanups()

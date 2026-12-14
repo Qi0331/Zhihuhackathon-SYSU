@@ -121,6 +121,23 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
                      echo.filtered_frames, echo.active_frames, echo.reflected_frames)
 
 
+def open_knowledge(store):
+    from private_storage import private_tree
+
+    try:
+        directory = private_tree(store, create=True)
+        root = Path(os.environ.get("QI_MEM_ROOT") or HERE.parent / "qi-mem")
+        sys.path.insert(0, str(root.resolve()))
+        from knowledge_base import KnowledgeBase
+        knowledge = KnowledgeBase(directory, model_name=os.environ.get(
+            "QI_KNOWLEDGE_MODEL", r"D:\a-mem\models\all-MiniLM-L6-v2"))
+    except PermissionError:
+        LOG.warning("资料库已停用：无法确认存储权限，请检查专用目录和文件，或选择新的私有目录。")
+        return None
+    LOG.info("Personal knowledge ready")
+    return knowledge
+
+
 async def run(args) -> None:
     review = getattr(args, "review_experiences", False)
     if getattr(args, "q11_only", False):
@@ -164,14 +181,7 @@ async def run(args) -> None:
             memory=PersonalMemoryLookup(memory) if memory else None)
         reminder_task = asyncio.create_task(reminder_scheduler.run())
         LOG.info("Reminders ready: %s", reminder_store.path)
-    knowledge = None
-    if getattr(args, "knowledge", False):
-        root = Path(os.environ.get("QI_MEM_ROOT") or HERE.parent / "qi-mem")
-        sys.path.insert(0, str(root.resolve()))
-        from knowledge_base import KnowledgeBase
-        knowledge = KnowledgeBase(args.knowledge_store,
-                                  model_name=os.environ.get("QI_KNOWLEDGE_MODEL", r"D:\a-mem\models\all-MiniLM-L6-v2"))
-        LOG.info("Personal knowledge ready: %s", args.knowledge_store)
+    knowledge = open_knowledge(args.knowledge_store) if getattr(args, "knowledge", False) else None
     local_api = None
     if knowledge is not None or reminder_service is not None or getattr(memory, "governed", False):
         from local_api import create_local_api

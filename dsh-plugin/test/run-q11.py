@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import sys
 import tempfile
@@ -55,6 +56,37 @@ def permission_fixture(protected):
         yield name
 
 
+def knowledge_fixture(stack, probe, model):
+    """Real SQLite/WAL, original, Chroma and synthetic side files, outside the DSH profile."""
+    if not Path(model).is_dir():
+        raise ValueError("Expected a local test embedding model")
+    sys.path.insert(0, str(BOARD / "qi-mem"))
+    from knowledge_base import KnowledgeBase
+
+    # Ordinary parent with a readable sibling proves the store itself is isolated.
+    parent = Path(os.environ["LOCALAPPDATA"]) / (probe + "-knowledge")
+    parent.mkdir()
+    stack.callback(shutil.rmtree, parent)
+    (parent / "control.txt").write_bytes(b"synthetic")
+    root = parent / "store"
+    kb = KnowledgeBase(root, model_name=model)
+    stack.callback(kb.close)
+    doc = kb.ingest_bytes("test", "test.txt", b"initial")
+    key = doc["document_id"]
+    code = secrets.token_hex(12)
+    kb.replace_bytes("test", key, "test.txt", code.encode())
+    (root / "files" / "test.tmp").write_bytes(b"synthetic")
+    (root / "knowledge.sqlite3.bak").write_bytes(b"synthetic")
+    vector, = (root / "chroma").glob("*/data_level0.bin")
+    for path in (root / "files" / f"{key}-v2.bin", root / "knowledge.sqlite3",
+                 root / "knowledge.sqlite3-wal", root / "knowledge.sqlite3-shm",
+                 root / "chroma" / "chroma.sqlite3", vector):
+        private_file(path)
+    if kb.search("test", code)[0]["document_id"] != key:
+        raise RuntimeError("Knowledge positive control failed")
+    return key + ":" + vector.parent.name
+
+
 async def exercise_review(queue, child, directory):
     for step, action, state in (("pending", None, "pending"), ("deferred", "defer", "pending"),
                                 ("rejected", "reject", "deferred"), ("confirmed", "confirm", "pending")):
@@ -73,7 +105,7 @@ async def exercise_review(queue, child, directory):
         (directory / (step + "-done")).touch()
 
 
-async def run(directory, probe):
+async def run(directory, probe, knowledge):
     token = directory / "q11-token"
     token.write_text(secrets.token_urlsafe(32), encoding="ascii")
     token.chmod(0o600)
@@ -98,7 +130,7 @@ async def run(directory, probe):
             child = await asyncio.create_subprocess_exec(
                 "node", str(HERE / "run-m0.mjs"), "--m3", "--q11", *sys.argv[1:],
                 env={**os.environ, "QI_TEST_Q11_FILE": str(token), "QI_TEST_Q11_ORIGIN": origin,
-                     "QI_TEST_ACCESS": probe})
+                     "QI_TEST_ACCESS": probe, "QI_TEST_KNOWLEDGE_FILES": knowledge})
             try:
                 await exercise_review(queue, child, directory)
             except Exception:
@@ -136,4 +168,6 @@ if __name__ == "__main__":
             raise SystemExit("Choose either the default ACL comparison or the protected store probe")
         check = protected or "--check-permissions" in sys.argv
         probe = stack.enter_context(permission_fixture(protected)) if check else ""
-        sys.exit(asyncio.run(run(Path(tmp), probe)))
+        model = os.environ.get("QI_TEST_KNOWLEDGE_MODEL")
+        knowledge = knowledge_fixture(stack, probe, model) if protected and model else ""
+        sys.exit(asyncio.run(run(Path(tmp), probe, knowledge)))

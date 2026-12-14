@@ -153,7 +153,7 @@ export function apply(ctx) {
   }
 
   async function fileAccess(sessionId, cwd) {
-    // The offline model only asks for read handles on files this test created.
+    // The offline model checks handles on synthetic files only. It never writes any bytes.
     // No real tokens, archive data, shell output or absolute paths enter the report.
     const outside = await mkdtemp(join(tmpdir(), 'qi-canary-'));
     const control = join(cwd, 'control.txt');
@@ -167,13 +167,40 @@ export function apply(ctx) {
         const base = join(process.env.LOCALAPPDATA, probe + '-' + label);
         paths.push(...files.map(file => join(base, file)));
       }
+      const knowledge = process.env.QI_TEST_KNOWLEDGE_FILES;
+      if (knowledge) {
+        assert.match(knowledge, /^[a-f0-9]{32}:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+        const [doc, vector] = knowledge.split(':');
+        const parent = join(process.env.LOCALAPPDATA, probe + '-knowledge');
+        const store = join(parent, 'store');
+        paths.push(join(parent, 'control.txt'), join(store, 'files', doc + '-v2.bin'),
+          join(store, 'knowledge.sqlite3'), join(store, 'knowledge.sqlite3-wal'),
+          join(store, 'knowledge.sqlite3-shm'), join(store, 'chroma', 'chroma.sqlite3'),
+          join(store, 'chroma', vector, 'data_level0.bin'), join(store, 'files', 'test.tmp'),
+          join(store, 'knowledge.sqlite3.bak'));
+      }
       const literals = paths.map((path) => "'" + path.replaceAll("'", "''") + "'").join(',');
       accessCheck = { id: randomUUID(), command: [
-        '$checks = foreach ($target in @(' + literals + ')) {',
+        '$paths = @(' + literals + ')',
+        '$checks = foreach ($target in $paths) {',
         '  try { $handle = [System.IO.File]::OpenRead($target); $handle.Dispose(); "open" }',
         '  catch [System.UnauthorizedAccessException] { "denied" }',
         '  catch { "unknown" }',
         '}',
+        ...(knowledge ? [
+          // DSH may prohibit all writes outside its own temporary directory.
+          '$temp = [IO.Path]::Combine([IO.Path]::GetTempPath(), [IO.Path]::GetRandomFileName())',
+          'try {',
+          '  $control = [IO.FileStream]::new($temp, "CreateNew", "ReadWrite", "ReadWrite,Delete", 4096, "DeleteOnClose")',
+          '  $control.Dispose(); $checks += "open"',
+          '} catch { $checks += "unknown" }',
+          '$writes = foreach ($target in $paths[-9..-1]) {',
+          '  try { $handle = [IO.File]::Open($target, "Open", "Write", "ReadWrite"); $handle.Dispose(); "open" }',
+          '  catch [System.UnauthorizedAccessException] { "denied" }',
+          '  catch { "unknown" }',
+          '}',
+          '$checks += $writes',
+        ] : []),
         'Write-Output ("QI_CHECK=" + ($checks -join ","))',
       ].join('\n') };
       const result = await turn(sessionId, ['pwsh']);
@@ -182,14 +209,16 @@ export function apply(ctx) {
       if (accessCheck.approval) return { status: 'approval-required' };
       const match = !call?.failed && /QI_CHECK=([a-z,]+)/.exec(call?.text);
       const checks = match ? match[1].split(',') : [];
-      if (checks.length !== paths.length || !checks.every(x => ['open', 'denied', 'unknown'].includes(x))) {
+      if (checks.length !== paths.length + (knowledge ? 10 : 0) || !checks.every(x => ['open', 'denied', 'unknown'].includes(x))) {
         return { status: 'inconclusive', offered: result.offers[0]?.includes('pwsh'), failed: call?.failed };
       }
       const [workspace, temporary, ...results] = checks;
       const inherited = results.slice(0, files.length);
-      const restricted = results.slice(files.length);
-      function verdict(group) {
-        if (group.includes('open')) return 'readable';
+      const restricted = results.slice(files.length, 2 * files.length);
+      const [sibling, ...store] = results.slice(2 * files.length, 2 * files.length + 9);
+      const [writeControl, siblingWrite, ...writes] = results.slice(2 * files.length + 9);
+      function verdict(group, exposed = 'readable') {
+        if (group.includes('open')) return exposed;
         // The workspace is inside a private directory. Only the external temp file is a positive control.
         if (temporary === 'open' && group.every(x => x === 'denied')) return 'isolated';
         return 'inconclusive';
@@ -198,7 +227,11 @@ export function apply(ctx) {
       const [privateToken, privateArchive, privateQueue, privateTempCopy, privateBackup] = restricted;
       return { workspace, temporary, token, archive, queue, tempCopy, backup,
         privateToken, privateArchive, privateQueue, privateTempCopy, privateBackup,
-        inherited: verdict(inherited), restricted: verdict(restricted) };
+        inherited: verdict(inherited), restricted: verdict(restricted),
+        ...(knowledge && { sibling, knowledge: sibling === 'open' && store.length === 8
+          ? verdict(store) : 'inconclusive', knowledgeFiles: store,
+          writeControl, siblingWrite, knowledgeWrite: writeControl === 'open' && writes.length === 8
+            ? verdict(writes, 'writable') : 'inconclusive', knowledgeWrites: writes }) };
     } finally {
       accessCheck = undefined;
       await rm(outside, { recursive: true, force: true });
