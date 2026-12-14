@@ -60,6 +60,10 @@ class GovernedVoiceMemory:
                 result = self.runtime.ingest_user_text(
                     ("请记住：" + text) if op == "save" else text,
                     datetime.now().astimezone().isoformat(), explicit_consent=op == "save")
+                if result.detection_error is not None:
+                    # 模型异常可能包含对话片段，不向设备或语音模型透传。
+                    return {"status": "记忆分析失败，本次未新增长期记忆，请稍后重试",
+                            "detection_error": "candidate_detection_failed"}
                 pending = sum(1 for item in result.applications if item.candidate)
                 stored = sum(1 for item in result.applications if item.memory)
                 return {"status": f"新增 {pending} 条待确认记忆，保存 {stored} 条正式记忆",

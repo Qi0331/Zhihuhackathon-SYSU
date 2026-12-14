@@ -245,8 +245,12 @@ class ROAMController:
         return text
 
     def _complete_json(self, stage: str, prompt: str, schema: Dict[str, Any]) -> str:
-        """创新点 1：结构约束只用于显式选择的原子事实任务。"""
+        """为显式请求结构化输出的阶段提供字段约束。"""
 
+        if self.provider == "deepseek":
+            # json_object 只约束最外层类型，字段、枚举和证据要求需要随提示发送。
+            spec = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
+            prompt += "\n只返回符合以下 JSON Schema 的 JSON 对象，包含全部必填字段。\n" + spec
         return self._complete(stage, prompt, response_schema=schema)
 
     def _complete(

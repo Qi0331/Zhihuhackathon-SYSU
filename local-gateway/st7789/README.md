@@ -92,6 +92,17 @@ node dsh-plugin/test/run-m0.mjs --m4 --voice --work-model --desktop-exe $exe --b
 
 建议用测试事实验收，例如说“我以前喝咖啡，现在改喝乌龙茶，今晚想早点睡”。检查保留的事实及时间含义，重启后问“按我现在的口味点一杯”。再说一句带“别记”的偏好，复核存档。2026-12-06，测试者按板端指南启用 DeepSeek 后反馈本轮可用。另有 40 项本地自动化测试通过，模型相关用例使用真实 Qi Mem 核心和模拟模型响应。抽取准确率、实际用量和端到端延迟尚无量化数据。
 
+### 待确认记忆与 DeepSeek
+
+`-Memory governed` 使用独立的治理存档。默认模型服务为本机 Ollama。要使用 DeepSeek，在同一个 PowerShell 窗口中运行以下命令，并按隐藏提示输入凭证。
+
+```powershell
+$env:QI_MEMORY_PROVIDER = "deepseek"
+.\start-gateway.ps1 -Memory governed -Reminders
+```
+
+此模式默认使用 `deepseek-flash`，可通过 `QI_MEMORY_MODEL` 调整。进入分析的转写、原子事实和用于去重的已有确认记忆可能发送给 DeepSeek。测试请使用合成数据。普通自述需要确认后才能查到，明确要求保存的用户事实可直接入库。候选分析失败时，原始证据可能已在本机保存，不能据此认定已新增长期记忆。验收时应重新打开存档并查询测试偏好。
+
 ### 新电脑准备
 
 1. 在 Windows 安装 Python 3.13（64 位）。下载[正式仓库 main ZIP](https://github.com/Qi0331/Zhihuhackathon-SYSU/archive/refs/heads/main.zip)，完整解压，在 `local-gateway/st7789` 文件夹打开 PowerShell。Qi Mem 源码已包含在 [qi-mem/](qi-mem/README.md)。
