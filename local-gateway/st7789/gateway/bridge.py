@@ -363,7 +363,7 @@ class Bridge:
             if task is not preserve:
                 task.cancel()
 
-    def start_dsh(self, data):
+    def start_dsh(self, data, *, direct=False):
         from dsh_client import DshError
         from dsh_tools import TOOLS
         call_id, name = data.get('call_id'), data.get('name')
@@ -397,6 +397,8 @@ class Bridge:
                         if self.approval and (self.approval.answer_turn == turn or self.approval.owner):
                             raise DshError('DUPLICATE_SUBMISSION')
                         await asyncio.wait_for(ready.wait(), 3)
+                        if self.approval and self.approval.owns_turn() and not direct:
+                            raise DshError('DUPLICATE_SUBMISSION')
                         if not turn or not self.final_text or self.user_speaking or not current():
                             raise TimeoutError()
                     if name == 'qi_submit_task':
@@ -404,6 +406,8 @@ class Bridge:
                         if self.submit_attempt == turn:
                             raise DshError('DUPLICATE_SUBMISSION')
                         self.submit_attempt = turn
+                        if direct:
+                            args['expected_binding_version'] = (await self.dsh.binding())['binding_version']
                     control = self.output.control if self.output else None
                     if control and name == 'qi_cancel_task':
                         result = await control.cancel_prompt(args, call_id, current)
@@ -423,6 +427,20 @@ class Bridge:
             except (ValueError, RecursionError):
                 result = {'ok': False, 'code': 'INVALID_ARGUMENT'}
             if current():
+                if direct:
+                    if result.get('ok'):
+                        notice = '任务已受理，完成后汇报'
+                    elif result.get('code') in ('CALL_ABORTED', 'CONFIRMATION_EXPIRED'):
+                        notice = '确认取消或超时，未提交'
+                    else:
+                        notice = '请核对桌面任务，暂勿重复提交'
+                    await self.device_json(dict(type='tts', state='sentence_start', text=notice))
+                    if not result.get('ok') and getattr(self.dsh, 'local_prompt', False):
+                        from desktop_voice import prompt_audio
+                        pcm = await asyncio.to_thread(prompt_audio, notice)
+                        if pcm and current() and self.output.idle():
+                            await self.output.speak(notice, self.approval.version, pcm=pcm)
+                    return
                 if self.approval and result.get('code') in ('CALL_ABORTED', 'CONFIRMATION_EXPIRED'):
                     result.update(retryable=False, message='没有收到有效确认，操作未发送。不要重试，不是权限错误。')
                 output = json.dumps(result, ensure_ascii=False)
@@ -511,7 +529,10 @@ class Bridge:
         if key in self.replies:
             return self.replies[key]
         blocked = (self.output and key in self.output.blocked) or (
-            self.approval and self.approval.owner and not self._reminder_waiting and
+            self.output and self.output.active and self.output.active.key and
+            self.output.active.run and self.output.active.run[1] == 'local' and self.output.active.run != key
+        ) or (
+            self.approval and (self.approval.owner or self.approval.owns_turn()) and not self._reminder_waiting and
             (not self.output.active or self.output.active.run != key))
 
         if not blocked:
@@ -553,7 +574,16 @@ class Bridge:
             return
         reply.local = True
         reply.caption = text
-        self.enqueue_pcm(reply, 'local', pcm)
+        # Feed long instructions in bounded chunks. Never authorize a prefix.
+        size = 2 * FRAME_SAMPLES * min(self.max_pending_frames, 50)
+        for pos in range(0, len(pcm), size):
+            while len(self.pending) + size // (2 * FRAME_SAMPLES) > self.max_pending_frames:
+                if reply.stop_requested:
+                    return
+                await asyncio.sleep(.02)
+            if reply.stop_requested:
+                return
+            self.enqueue_pcm(reply, str(pos), pcm[pos:pos + size])
         reply.done = True
 
     def enqueue_pcm(self, reply, chunk_id, message):
@@ -654,11 +684,12 @@ class Bridge:
             self.memory_result = None
             self.memory_notice = False
             self.user_speaking = True
-            if aborted:
+            if aborted and not aborted.startswith('local-'):
                 await self.moss_json({'action': 'conversation.item.create', 'item': {
                     'type': 'function_call_output', 'call_id': aborted,
                     'output': json.dumps({'ok': False, 'code': 'CALL_ABORTED', 'retryable': False,
                                           'message': '确认被打断，操作未发送，请勿自动重试。'}, ensure_ascii=False)}})
+            if aborted:
                 await self.device_json({'type': 'tts', 'state': 'sentence_start', 'text': '确认被打断，未发送操作'})
             if self.output:
                 await self.output.interrupt()
@@ -711,6 +742,7 @@ class Bridge:
                 stop = self.listening and stop_phrase(text, final=final)
                 reply = self.caption_reply
                 if stop and reply and not reply.completed and not reply.stop_requested:
+                    self.count_playback('stop_phrase')
                     await self._stop(reply)
                     logging.getLogger(__name__).info("Explicit speech interruption")
                 if stop and action == 'input.transcript.done' and not re.search(r'[，。！、,.!]\s*\w', text):
@@ -726,6 +758,11 @@ class Bridge:
             # Do not forward arbitrary upstream error bodies or credentials.
             raise ProtocolError('MOSS closed or rejected the session; check API access and account status')
         # Speech activity is an OLED signal, not an instruction to stop playback.
+
+    def count_playback(self, key):
+        stats = getattr(self.dsh, 'stats', None)
+        if isinstance(stats, dict):
+            stats[key] = stats.get(key, 0) + 1
 
     async def _stop(self, reply: Reply) -> None:
         if reply.stop_requested or reply.completed:
@@ -748,6 +785,8 @@ class Bridge:
         if (reply.done and not reply.stop_requested and not reply.completed and
                 all(c.acknowledged for c in reply.chunks)):
             reply.completed = True
+            if reply.played:
+                self.count_playback('playback_completed')
             if self.output:
                 self.output.finish(reply, True)
             if not reply.local:
@@ -793,6 +832,8 @@ class Bridge:
                 if self.approval and self.approval.mute_echo():
                     # A readback cannot authorize itself. Preserve the capture clock.
                     await self._send_moss(bytes(len(message)))
+                elif self.approval and self.echo_control:
+                    await self._send_moss(self.echo_control.duplex(message))
                 else:
                     await self._send_moss(self.echo_control.capture(message) if self.echo_control else message)
             return
@@ -808,6 +849,8 @@ class Bridge:
                 self.listening = enabled
                 if (self.memory or self.dsh) and not enabled:
                     self.invalidate_calls()
+                    if self.approval:
+                        self.approval.discard()
                     self.user_speaking = False
                     if self.output and self.output.control:
                         self.output.control.reset()
@@ -859,6 +902,7 @@ class Bridge:
             elif samples:
                 raise ProtocolError('Partial samples require a frame identifier')
             reply.stopped = True
+            self.count_playback('playback_stopped')
             if not reply.local:
                 await self.moss_json({'action': 'playback.stopped', 'run_id': reply.run_id,
                                       'turn_id': reply.turn_id, 'played_audio_ms': played * 1000 / RATE})
@@ -897,6 +941,7 @@ async def configure_moss(ws, instructions: str, memory=False, reminders=False, k
         instructions += workflow
         if getattr(dsh, 'voice_approval', False):
             instructions += ('\n桌面语音确认模式覆盖电脑确认说明。派单时先重新获取绑定版本，调用一次工具后静候结果。'
+                             '听到给当前工作会话提交任务，由网关接管，不要自行计算、回答或重复派单。'
                              '网关会复述操作并等待用户说确认执行。不要自己要求确认或说出口令。'
                              '新建并绑定仅调用一次 qi_create_session。收到 created 和 bound 均为真才能说已创建并绑定。'
                              '工具等待期间不要播报正在建。CALL_ABORTED 表示未发送，请简短说明确认被打断。'

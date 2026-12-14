@@ -119,7 +119,65 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.confirm.assert_not_called()
         self.assertFalse(any(entry[3] for entry in self.plugin.sent))
 
-    async def voice_request(self, played=True, name='qi_submit_task', args=SUBMIT):
+    def test_explicit_delegation_only(self):
+        from desktop_voice import submission
+        self.assertEqual(submission('小七，请给当前工作会话提交任务，计算二加三。'), '计算二加三')
+        for text in ('二加三', '不要给当前工作会话提交任务，计算二加三',
+                     '如果给当前工作会话提交任务，算二加三', '给当前工作会话提交任务，',
+                     '给当前工作会话提交任务可以吗？', '给当前工作会话提交任务，取消'):
+            self.assertIsNone(submission(text))
+
+    async def test_direct_submit_ignores_competing_model_and_requires_approval(self):
+        task = await self.voice_request(direct=True)
+        self.assertFalse(any(r[3] for r in self.plugin.sent))
+        await self.event('response.audio.started', run_id='guess', turn_id='t')
+        self.assertTrue(self.bridge.replies['guess', 't'].stopped)
+        self.assertEqual(await self.voice_reply(task), 1)
+        writes = [r for r in self.plugin.sent if r[3]]
+        self.assertEqual(writes[0][2]['instruction'], '计算二加三')
+        self.assertFalse(any(r.get('item', {}).get('call_id') == 'local-1' for r in self.upstream))
+
+    async def test_delegation_split_at_pauses(self):
+        from desktop_voice import DesktopVoiceApproval
+        from dsh_voice import SpeechOutput
+        b = self.bridge
+        b.approval = DesktopVoiceApproval(b)
+        b.output = SpeechOutput(b, Mock())
+        b.start_dsh = Mock()
+
+        async def utter(index, words):
+            await self.event('input.speech.started', turn=str(index))
+            await self.event('input.speech.stopped')
+            await self.event('input.transcript.done', turn=str(index), text=words)
+
+        await utter(1, '请给当前工作会话提交任务。')
+        await utter(2, '计算六乘九。')
+        await utter(3, '只回复中文结果。')
+        b.start_dsh.assert_not_called()
+        await asyncio.sleep(1.3)
+        b.start_dsh.assert_called_once()
+        self.assertEqual(b.start_dsh.call_args.args[0]['arguments']['instruction'], '计算六乘九，只回复中文结果')
+        await utter(4, '给当前工作会话提交任务')
+        await utter(5, '下一项')
+        await b.output.changed(2)
+        self.assertIsNone(b.approval.command)
+        self.assertIsNone(b.approval.timer)
+        await utter(6, '给当前工作会话提交任务')
+        b.approval.fragments_until = 1
+        await utter(7, '这是普通闲聊')
+        self.assertFalse(b.approval.owns_turn())
+        b.start_dsh.assert_called_once()
+
+    async def test_direct_deny(self):
+        task = await self.voice_request(direct=True)
+        self.assertEqual(await self.voice_reply(task, '不要'), 0)
+
+    async def test_direct_switch(self):
+        task = await self.voice_request(direct=True)
+        self.plugin.binding['binding_version'] += 1
+        self.assertEqual(await self.voice_reply(task), 0)
+
+    async def voice_request(self, played=True, name='qi_submit_task', args=SUBMIT, direct=False):
         from desktop_voice import DesktopVoiceApproval
         from dsh_voice import SpeechOutput
         b = self.bridge
@@ -127,10 +185,17 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         b.approval = DesktopVoiceApproval(b)
         self.tools.confirm = b.approval.confirm
         await self.event('input.speech.started', turn='a')
-        await self.event('input.speech.stopped')
-        await self.event('input.transcript.done', turn='a', text='提交合成任务')
-        b.start_dsh(dict(call_id='submit', name=name, arguments=args))
-        task = b.dsh_calls['submit']
+        if direct:
+            await self.event('input.transcript.done', turn='a', text='请给当前工作会话提交任务，计算二加三')
+            self.assertFalse(b.dsh_calls)
+            await self.event('input.speech.stopped')
+            task = b.dsh_calls[f'local-{b.speech_turn}']
+            b.start_dsh(dict(call_id='race', name=name, arguments=args))
+        else:
+            await self.event('input.speech.stopped')
+            await self.event('input.transcript.done', turn='a', text='提交合成任务')
+            b.start_dsh(dict(call_id='submit', name=name, arguments=args))
+            task = b.dsh_calls['submit']
         for _ in range(100):
             await asyncio.sleep(.005)
             if b.output.active:
@@ -183,12 +248,20 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.voice_reply(task), 0)
 
     async def test_local_prompt_uses_board_ack_without_cloud_audio(self):
+        await self.local_prompt('qi_create_session', {'workspace_id': 'public', 'expected_binding_version': 1})
+
+    async def test_submit_uses_the_exact_local_prompt(self):
+        await self.local_prompt('qi_submit_task', SUBMIT)
+
+    async def local_prompt(self, name, args):
         from unittest.mock import patch
-        self.tools.local_create_prompt = True
-        self.plugin.response = dict(created=True, bound=True, binding_version=2, session_id='new')
-        with patch('desktop_voice.creation_audio', return_value=bytes(480)):
-            task = await self.voice_request(False, name='qi_create_session',
-                                            args={'workspace_id': 'public', 'expected_binding_version': 1})
+        from desktop_voice import describe
+        self.tools.local_prompt = True
+        if name == 'qi_create_session':
+            self.plugin.response = dict(created=True, bound=True, binding_version=2, session_id='new')
+        with patch('desktop_voice.prompt_audio', return_value=bytes(480)) as synth:
+            task = await self.voice_request(False, name=name, args=args)
+            synth.assert_called_once_with(describe(name, args))
             b = self.bridge
             sender = asyncio.create_task(b.sender())
             try:
@@ -238,6 +311,25 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         await self.event('input.speech.stopped')
         await asyncio.wait_for(task, 1)
         self.assertEqual(len([r for r in self.plugin.sent if r[3]]), 1)
+
+    async def test_partial_veto_cannot_be_overridden_by_final_yes(self):
+        task = await self.voice_request()
+        await self.event('input.speech.started', turn='b')
+        await self.event('input.transcript.updated', turn='b', text='取消')
+        await self.event('input.speech.stopped')
+        await self.event('input.transcript.done', turn='b', text='确认执行')
+        await task
+        self.assertFalse(any(r[3] for r in self.plugin.sent))
+
+    async def test_new_speech_can_revoke_provisional_yes(self):
+        task = await self.voice_request()
+        await self.event('input.speech.started', turn='b')
+        await self.event('input.speech.stopped')
+        await self.event('input.transcript.done', turn='b', text='确认执行')
+        await asyncio.sleep(.1)
+        await self.event('input.speech.started', turn='c')
+        await asyncio.gather(task, return_exceptions=True)
+        self.assertFalse(any(r[3] for r in self.plugin.sent))
 
     async def test_board_voice_expired(self):
         task = await self.voice_request()

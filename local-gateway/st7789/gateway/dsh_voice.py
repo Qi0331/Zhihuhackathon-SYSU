@@ -57,8 +57,11 @@ class SpeechOutput:
         try:
             if pcm:
                 speech.run = (event, 'local')
-                speech.audio = True
-                self.bridge.approval.count('voice_local_readback')
+                self.mark('accepted')
+                self.audio(speech.run)
+                if self.bridge.approval:
+                    kind = 'voice_local_report' if key else 'voice_local_readback' if prompt else 'voice_local_notice'
+                    self.bridge.approval.count(kind)
                 await self.bridge.play_local_prompt(speech.run, text, pcm)
             else:
                 await self.bridge.moss_json({'action': 'response.create', 'event_id': event,
@@ -93,6 +96,8 @@ class SpeechOutput:
 
     async def changed(self, version):
         approval = self.bridge.approval
+        if approval:
+            approval.discard()
         if approval and approval.owner and approval.version != version:
             approval.cancel()
         if self.control:
@@ -140,6 +145,8 @@ class SpeechOutput:
 
     def close(self):
         self.closed = True
+        if self.bridge.approval:
+            self.bridge.approval.discard()
         self.abort()
         if self.control:
             self.control.reset()

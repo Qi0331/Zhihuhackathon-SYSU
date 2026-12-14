@@ -3,11 +3,29 @@ import asyncio
 import re
 import os
 import subprocess
-from functools import lru_cache
 from pathlib import Path
 import time
 
 from dsh_client import DshError
+
+
+DELEGATE = re.compile(
+    r'(?:(?:你好)?小[七琪齐][，, ]*)?(?:请你|请|麻烦你)?(?:给|向|在)当前工作会话'
+    r'[，, ]*提交(?:一个)?任务[，,:：。 ]*(.*)')
+
+
+def submission(text):
+    """Only a complete, explicit delegation to the current work session."""
+    if not isinstance(text, str) or len(text) > 200:
+        return None
+    match = DELEGATE.fullmatch(text.strip())
+    if not match:
+        return None
+    instruction = match[1].strip('，,:：。 ')
+    if (not instruction or len(instruction) > 128 or instruction.endswith(('吗', '么', '?', '？'))
+            or instruction.startswith(('如果', '假如', '取消', '算了', '不要提交', '别提交'))):
+        return None
+    return instruction
 
 
 def describe(name, args):
@@ -51,6 +69,79 @@ class DesktopVoiceApproval:
         self.operation = None
         self.tail_until = 0
         self.early_answer = None
+        self.direct_turn = None
+        self.command = None
+        self.fragments_until = 0
+        self.timer = None
+
+    def discard(self):
+        if self.timer:
+            self.timer.cancel()
+        self.timer = self.command = None
+        self.fragments_until = 0
+
+    def collect(self, text):
+        # VAD may end the turn right after the delegation prefix. Only that
+        # exact prefix opens a bounded continuation, never ordinary dialogue.
+        b = self.bridge
+        if not isinstance(text, str):
+            self.discard()
+            return False
+        match = DELEGATE.fullmatch(text.strip())
+        if match:
+            self.discard()
+            if not match[1]:
+                self.direct_turn = b.speech_turn
+                self.fragments_until = time.monotonic() + 8
+                self.count('direct_prefix')
+                return True
+            instruction = submission(text)
+        elif (time.monotonic() < self.fragments_until and self.direct_turn is not None
+              and self.direct_turn + 1 == b.speech_turn):
+            part = text.strip('，,:：。 ')
+            if not part or re.search(r'取消|算了|停一下|别提交|不要提交|确认执行|同意执行', part):
+                self.discard()
+                return False
+            combined = (self.command + '，' if self.command else '') + part
+            instruction = submission('给当前工作会话提交任务' + combined)
+        else:
+            self.discard()
+            return False
+        if not instruction:
+            self.discard()
+            return False
+        self.direct_turn = b.speech_turn
+        self.command = b.final_text = instruction
+        self.dispatch()
+        return True
+
+    def owns_turn(self):
+        return self.direct_turn is not None and (
+            self.direct_turn == self.bridge.speech_turn or
+            (self.request_turn == self.direct_turn and self.answer_turn == self.bridge.speech_turn))
+
+    def dispatch(self):
+        b = self.bridge
+        if self.direct_turn != b.speech_turn or not self.command or b.user_speaking:
+            return
+        if self.fragments_until:
+            if self.timer:
+                self.timer.cancel()
+            self.timer = asyncio.get_running_loop().call_later(1.2, self.finish_fragments)
+            return
+        instruction, self.command = self.command, None
+        self.count('direct_submit')
+        b.start_dsh(dict(name='qi_submit_task', call_id=f'local-{b.speech_turn}',
+                         arguments={'instruction': instruction}), direct=True)
+
+    def finish_fragments(self):
+        if (not self.bridge.listening or self.bridge.user_speaking
+                or self.direct_turn != self.bridge.speech_turn or time.monotonic() >= self.fragments_until):
+            self.discard()
+            return
+        self.fragments_until = 0
+        self.timer = None
+        self.dispatch()
 
     def state(self, stage):
         self.stage = stage
@@ -84,6 +175,9 @@ class DesktopVoiceApproval:
             self.count('voice_prompt_played')
 
     def next_speech(self, data):
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
         if (not self.owner or self.answer_turn is not None or time.monotonic() >= self.expires
                 or self.bridge.user_speaking or self.bridge.inflight):
             return None
@@ -94,14 +188,27 @@ class DesktopVoiceApproval:
         return self.owner
 
     def stopped(self):
+        self.dispatch()
         if self.early_answer is not None and self.owner and not self.answer.done():
             self.answer.set_result(self.early_answer and time.monotonic() < self.expires)
             self.early_answer = None
 
     def transcript(self, action, data):
         if action == 'input.transcript.updated':
+            if self.owner and self.answer_turn == self.bridge.speech_turn:
+                partial = data.get('text')
+                if isinstance(partial, str) and re.search(r'取消|不要|拒绝|算了|别执行|停止', partial):
+                    # A later optimistic ASR revision cannot override a veto.
+                    self.count('voice_veto')
+                    self.early_answer = False
+                    if self.answer.done():
+                        self.cancel()
+                    else:
+                        self.answer.set_result(False)
+                return True
             return False
         if action == 'input.transcript.revised':
+            self.discard()
             self.cancel()
             return False
         turn = turn_id(data)
@@ -112,6 +219,9 @@ class DesktopVoiceApproval:
         elif not turn:
             self.count('anonymous_transcripts')
         if self.answer_turn != self.bridge.speech_turn:
+            b = self.bridge
+            if fresh and b.speech_turn and not self.owner and not b.transcribed.is_set():
+                return self.collect(data.get('text'))
             return False
         if self.owner and not self.answer.done():
             text = data.get('text')
@@ -173,15 +283,21 @@ class DesktopVoiceApproval:
             self.state('reading_back')
             self.count('voice_readback')
             pcm = None
-            if name == 'qi_create_session' and getattr(b.dsh, 'local_create_prompt', False):
-                pcm = await asyncio.to_thread(creation_audio)
-            async with asyncio.timeout(18):
+            if getattr(b.dsh, 'local_prompt', False):
+                pcm = await asyncio.to_thread(prompt_audio, prompt)
+            # The approval deadline starts only after receipt of the final frame.
+            async with asyncio.timeout(18 + (len(pcm) / 48000 if pcm else 0)):
                 await b.output.speak(prompt, self.version, prompt={'desktop_write': True}, pcm=pcm)
             if not self.expires:
                 self.state('interrupted')
                 raise DshError('CALL_ABORTED')
             async with asyncio.timeout(max(0, self.expires - time.monotonic())):
                 accepted = await self.answer
+                if accepted:
+                    # Let a second speech onset or transcript correction revoke
+                    # a provisional yes before the binding and focus recheck.
+                    await asyncio.sleep(.65)
+                    accepted = b.listening and not b.user_speaking and b.speech_turn == self.answer_turn
             self.state('approved' if accepted else 'denied')
             self.count('voice_approved' if accepted else 'voice_denied')
             if not accepted:
@@ -202,10 +318,9 @@ class DesktopVoiceApproval:
             self.expires = 0
 
 
-@lru_cache(maxsize=1)
-def creation_audio():
-    # Only a fixed public phrase. No command, session content or credential
-    # enters PowerShell. Keep the PCM in RAM and play it on the board.
+def prompt_audio(text):
+    # The command is constant. Send plain text on stdin only, never as
+    # PowerShell code, command-line arguments or SSML. Do not cache user text.
     if os.name != 'nt':
         return None
     script = '''
@@ -220,7 +335,8 @@ try {
         [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,
         [System.Speech.AudioFormat.AudioChannel]::Mono)
     $v.SetOutputToAudioStream($m,$format)
-    $v.Speak('在验收工作区新建并绑定一个会话，是否执行？')
+    $inputText = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)
+    $v.Speak($inputText.ReadToEnd())
     $m.WriteTo([Console]::OpenStandardOutput())
 } finally { $v.Dispose(); $m.Dispose() }
 '''
@@ -229,9 +345,9 @@ try {
     exe = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     try:
         pcm = subprocess.run([str(exe), '-NoProfile', '-NonInteractive', '-Command', script],
-                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             input=text.encode('utf-8'), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              timeout=8, env=env, check=True, creationflags=subprocess.CREATE_NO_WINDOW).stdout
-        if 48000 <= len(pcm) <= 384000 and len(pcm) % 2 == 0 and any(pcm):
+        if 24000 <= len(pcm) <= 48000 * 60 and len(pcm) % 2 == 0 and any(pcm):
             # Lift quiet syllables without clipping the already loud peaks.
             import numpy as np
             samples = np.frombuffer(pcm, dtype='<i2').astype('float32')

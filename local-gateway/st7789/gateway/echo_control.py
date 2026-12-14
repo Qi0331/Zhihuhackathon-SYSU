@@ -15,6 +15,7 @@ class PlaybackEchoControl:
         self.history_samples = 14400 + extra * 480
         self.render_timeout = 0.30 + extra * 0.02
         self.capture_timeout = 0.40 + extra * 0.02
+        self.suppressed = 0
         self.active_frames = 0
         self.filtered_frames = 0
         self.reflected_frames = 0
@@ -88,6 +89,25 @@ class PlaybackEchoControl:
                     self.reflected_frames += 1
         self.filtered_frames += 1
         return np.clip(np.rint(residual), -32768, 32767).astype("<i2").tobytes()
+
+    def duplex(self, pcm):
+        """Reject residual loudspeaker leakage, preserving close independent speech."""
+        clean = self.capture(pcm)
+        if self.clock() - self.last_render > self.capture_timeout or not self.history.size:
+            return clean
+        samples = np.frombuffer(clean, dtype='<i2').astype(np.float32)
+        if not samples.size:
+            return clean
+        # Compare residual power to both the incoming mic and recent playout.
+        # The window covers the actual device queue and the acoustic tail.
+        raw = np.frombuffer(pcm, dtype='<i2').astype(np.float32)
+        mic_power = float(raw @ raw) / raw.size
+        power = float(samples @ samples) / samples.size
+        render_power = float(self.history @ self.history) / self.history.size
+        if power < max(110 ** 2, min(850 ** 2, .085 * render_power)) or power < .14 * mic_power:
+            self.suppressed += 1
+            return bytes(len(pcm))
+        return clean
 
     def _subtract(self, windows, mic):
         fit = np.ascontiguousarray(windows[:mic.size // 2], dtype=np.float64)

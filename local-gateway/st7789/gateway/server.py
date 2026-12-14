@@ -101,12 +101,13 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
                 frame = bridge.inflight.get(event.get('frame'))
             await bridge.on_device(message)
             if stats is not None and echo:
-                stats.update(echo_frames=echo.active_frames, filtered_frames=echo.filtered_frames)
+                stats.update(echo_frames=echo.active_frames, filtered_frames=echo.filtered_frames,
+                             echo_suppressed=echo.suppressed)
             if stats is not None and isinstance(message, str):
                 stats['listening'] = bridge.listening
                 if frame and frame.frame_id not in bridge.inflight:
                     stats['frames'] += 1
-                    if receipt is not None and first is None:
+                    if receipt is not None and first is None and not frame.reply.local:
                         stats['first_receipt_ms'] = round((asyncio.get_running_loop().time() - receipt) * 1000)
                         receipt = None
 
@@ -126,6 +127,8 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
                         stats['speech_during_playback'] += int(bool(bridge.inflight))
                     elif action == 'input.speech.stopped':
                         first = receipt = asyncio.get_running_loop().time()
+                        stats.pop('first_receipt_ms', None)
+                        stats.pop('first_audio_ms', None)
                     elif action == 'response.interrupted':
                         stats['interrupted'] += 1
                 elif first is not None:
@@ -136,6 +139,9 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
     async def watchdog():
         while True:
             await asyncio.sleep(1)
+            if not bridge.inflight:
+                # Local synthesized prompts have no response.audio.started event.
+                activity['last_receipt'] = asyncio.get_running_loop().time()
             if bridge.inflight and asyncio.get_running_loop().time() - activity['last_receipt'] > playback_timeout:
                 raise ProtocolError('Device playback receipts timed out; check speaker/I2S firmware')
 

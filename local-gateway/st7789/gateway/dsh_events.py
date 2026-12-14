@@ -240,6 +240,11 @@ class Reports:
             self.outbox.mark(item['id'], 'obsolete')
             return
         text, prompt = prepared
+        pcm = None
+        if getattr(self.tools, 'local_prompt', False) is True and not prompt:
+            from desktop_voice import prompt_audio
+            # Recheck binding AND idle after synthesis. Never enqueue stale audio.
+            pcm = await asyncio.to_thread(prompt_audio, text)
         binding = await self.tools.binding()
         if binding['session_id'] != item['session'] or binding['binding_version'] != item['version']:
             self.outbox.mark(item['id'], 'obsolete')
@@ -247,7 +252,10 @@ class Reports:
         if output is not self.output or not output.idle():
             return
         self.outbox.attempt(item['id'])
-        await output.speak(text, item['version'], item['id'], prompt)
+        if pcm:
+            await output.speak(text, item['version'], item['id'], prompt, pcm=pcm)
+        else:
+            await output.speak(text, item['version'], item['id'], prompt)
 
     async def dispatch(self, output):
         self.output = output

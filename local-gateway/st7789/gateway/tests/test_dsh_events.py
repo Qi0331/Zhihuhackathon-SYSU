@@ -163,6 +163,21 @@ os._exit(42)
                 self.assertEqual(reports.outbox.counts(), {'pending': 2})
                 self.assertEqual(tools.http.await_count, 2)
 
+    async def test_local_report_rechecks_binding_after_synthesis(self):
+        from unittest.mock import patch
+        tools = SimpleNamespace(binding=AsyncMock(return_value=BOUND), session=AsyncMock(), local_prompt=True)
+        service = Reports(tools, self.box)
+        output = service.output = SimpleNamespace(idle=lambda: True, speak=AsyncMock(), control=None)
+        with patch('desktop_voice.prompt_audio', return_value=bytes(480)):
+            self.box.enqueue(sample('switched'))
+            tools.binding.side_effect = [BOUND, BOUND | dict(binding_version=6)]
+            await service.deliver(output, self.box.pending())
+            output.speak.assert_not_awaited()
+            self.box.enqueue(sample('latest'))
+            tools.binding.side_effect = None
+            await service.deliver(output, self.box.pending())
+            output.speak.assert_awaited_once_with('结果', 4, 'latest', None, pcm=bytes(480))
+
     async def test_binding_change_resolved_l2_and_voice_replacement(self):
         tools = SimpleNamespace(binding=AsyncMock(return_value=BOUND), session=AsyncMock(),
                                 read=AsyncMock(return_value={'status': 'completed'}))
