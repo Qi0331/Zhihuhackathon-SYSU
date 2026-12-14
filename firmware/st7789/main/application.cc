@@ -569,8 +569,10 @@ void Application::InitializeProtocol() {
             return;
         }
         if (!strcmp(type->valuestring, "audio.stop") || !strcmp(type->valuestring, "audio.end")) {
-            Schedule([this, display]() {
-                display->FinishSubtitle();
+            const bool interrupted = !strcmp(type->valuestring, "audio.stop");
+            Schedule([this, display, interrupted]() {
+                if (interrupted) display->ClearChatMessages();
+                else display->FinishSubtitle();
                 if (GetDeviceState() == kDeviceStateSpeaking) SetDeviceState(kDeviceStateListening);
             });
             return;
@@ -598,8 +600,9 @@ void Application::InitializeProtocol() {
                 auto text = cJSON_GetObjectItem(root, "text");
                 if (cJSON_IsString(text)) {
                     ESP_LOGI(TAG, "<< %s", text->valuestring);
-                    Schedule([display, message = std::string(text->valuestring)]() {
-                        display->SetChatMessage("assistant", message.c_str());
+                    const bool synced = cJSON_IsNumber(cJSON_GetObjectItem(root, "epoch"));
+                    Schedule([display, synced, message = std::string(text->valuestring)]() {
+                        display->SetChatMessage(synced ? "caption" : "assistant", message.c_str());
                     });
                 }
             }

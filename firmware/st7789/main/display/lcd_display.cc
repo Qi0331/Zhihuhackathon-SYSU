@@ -1074,6 +1074,19 @@ void LcdDisplay::SetChatMessage(const char* role, const char* content) {
     std::string line = content ? content : "";
     for (char& ch : line) if (ch == '\r' || ch == '\n') ch = ' ';
     const char* speaker = role ? role : "";
+    if (!strcmp(speaker, "caption")) {
+        // The gateway advances this rolling line on real playback receipts.
+        // Avoid a second typewriter timer and keep the newest glyph visible.
+        subtitle_ = {};
+        subtitle_offset_ = 0;
+        lv_label_set_text(chat_message_label_, line.c_str());
+        lv_obj_update_layout(chat_message_label_);
+        int overflow = lv_obj_get_width(chat_message_label_) - lv_obj_get_content_width(bottom_bar_);
+        lv_obj_set_x(chat_message_label_, -std::max(0, overflow));
+        if (!hide_subtitle_ && !line.empty()) lv_obj_remove_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
     subtitle_.mergeWindow(speaker, line);
     if (subtitle_.role != speaker || line != subtitle_.text) {
         subtitle_.receive(speaker, std::move(line));
