@@ -47,7 +47,7 @@ def local_addresses() -> list[str]:
 
 async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None,
                 echo_mode='auto', memory=None, reminders=None, scheduler=None, knowledge=None,
-                dsh=None, reports=None, lab=False) -> None:
+                dsh=None, reports=None, lab=False, voice_ready=None) -> None:
     hello = json.loads(await asyncio.wait_for(device.recv(), timeout=10))
     if (not isinstance(hello, dict) or hello.get('type') != 'hello' or hello.get('version') != 1 or
             hello.get('input_rate') != 16000 or hello.get('output_rate') != 24000):
@@ -65,6 +65,8 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
         scheduler.attach_bridge(bridge)
     await bridge.device_json({'type': 'hello', 'version': 1, 'session_id': session_id})
     LOG.info('Device connected; AEC reference configured: %s', bool(hello.get('aec')))
+    if voice_ready is not None:
+        voice_ready.set()
     activity = {'last_receipt': asyncio.get_running_loop().time()}
 
     async def from_device():
@@ -104,6 +106,8 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
         for task in done:
             task.result()
     finally:
+        if voice_ready is not None:
+            voice_ready.clear()
         if scheduler:
             scheduler.detach_bridge(bridge)
         bridge.listening = False
@@ -181,6 +185,7 @@ async def run(args) -> None:
         threading.Thread(target=local_api.serve_forever, daemon=True, name="qi-local-page").start()
         LOG.info("Local page: http://127.0.0.1:%d/", local_api.server_port)
     semaphore = asyncio.Semaphore(1)
+    voice_ready = asyncio.Event()
     connector = MossConnector()
 
     async def handler(device):
@@ -210,6 +215,7 @@ async def run(args) -> None:
                     async with connector.session(key, device=device, max_size=2 * 1024 * 1024,
                                                  max_queue=16, ping_interval=20, ping_timeout=20) as moss:
                         await relay(device, moss, args.instructions, memory=memory, dsh=dsh, reports=reports,
+                                    voice_ready=voice_ready,
                                     reminders=reminder_service, scheduler=reminder_scheduler,
                                     knowledge=knowledge, echo_mode=getattr(args, "echo_control", "auto"))
             except MossRejected as exc:
@@ -230,7 +236,11 @@ async def run(args) -> None:
 
     async def process_request(connection, request):
         if request.path == '/health':
-            return connection.respond(200, json.dumps({'ok': True, 'mode': 'mock' if args.mock else 'moss', 'protocol': 1}))
+            health = {'ok': True, 'mode': 'mock' if args.mock else 'moss', 'protocol': 1}
+            if connection.remote_address[0] in ('127.0.0.1', '::1'):
+                health.update(memory=getattr(args, 'memory', None) or 'off',
+                              device=semaphore.locked(), voice=voice_ready.is_set())
+            return connection.respond(200, json.dumps(health))
         if request.path not in ('/', '/device'):
             return connection.respond(404, 'Not found\n')
         return None

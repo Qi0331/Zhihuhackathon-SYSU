@@ -87,6 +87,25 @@ def gateway(port):
         return {"ok": False}
 
 
+def current_memories(server):
+    mode = gateway(server.gateway_port).get("memory")
+    if mode in ("local", "deepseek") or (mode is None and server.store is not None):
+        return memories(server.store or DEFAULT_STORE)
+    if mode == "off":
+        return {"status": "off", "notes": []}
+    try:
+        rows = read_local(f"http://127.0.0.1:{server.space_port}", "/api/memories")["memories"]
+        notes = [dict(id=r["id"], title=r["content"], atom=r["content"], category=r["kind"],
+                      role="Primary", time=r["created_at"], source="", history=[], links=[])
+                 for r in rows]
+        if not all(isinstance(n[k], str) for n in notes for k in ("id", "title", "time", "category")):
+            raise ValueError()
+        return {"status": "ok", "notes": notes}
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        # A missing/busy governance service must never expose unrelated old archives.
+        return {"status": "unavailable", "notes": []}
+
+
 def sessions():
     origin = os.getenv("QI_DSH_ORIGIN")
     token = os.getenv("QI_DSH_API_TOKEN")
@@ -123,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/api/space"):
                 return self.proxy_space()
             if self.path == "/api/memory":
-                data = memories(self.server.store)
+                data = current_memories(self.server)
             elif self.path == "/api/gateway":
                 data = gateway(self.server.gateway_port)
             elif self.path == "/api/sessions":
@@ -195,7 +214,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--gateway-port", type=int, default=8765)
-    parser.add_argument("--memory-store", type=Path, default=DEFAULT_STORE)
+    parser.add_argument("--memory-store", type=Path, help="Explicit legacy archive for local or offline use")
     parser.add_argument("--space-port", type=int, default=8766)
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args()
