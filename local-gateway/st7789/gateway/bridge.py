@@ -107,6 +107,7 @@ class Bridge:
         self.voice_id = voice_id
         self.dsh_seen = set()
         self.submitted_turn = None
+        self.submit_attempt = None
         self.dsh_calls = {}
         self.dialogue = MemoryDialogue()
         self.final_text = ""
@@ -378,6 +379,9 @@ class Bridge:
                 args = json.loads(raw) if isinstance(raw, str) else raw
                 if len(self.dsh_calls) > 8:
                     result = {'ok': False, 'code': 'TOOL_BUSY'}
+                elif name == 'qi_submit_task' and self.submit_attempt == turn:
+                    result = {'ok': False, 'code': 'DUPLICATE_SUBMISSION', 'retryable': False}
+                    continue_reply = False
                 elif self.submitted_turn == turn and name in ('qi_get_task', 'qi_list_tasks'):
                     result = {'skipped': True, 'reason': '任务已受理，等待主动汇报。'}
                     continue_reply = False
@@ -386,6 +390,11 @@ class Bridge:
                         await asyncio.wait_for(ready.wait(), 3)
                         if not turn or not self.final_text or self.user_speaking or not current():
                             raise TimeoutError()
+                    if name == 'qi_submit_task':
+                        # Claim before yielding. Distinct call IDs may arrive in the same response.
+                        if self.submit_attempt == turn:
+                            raise DshError('DUPLICATE_SUBMISSION')
+                        self.submit_attempt = turn
                     control = self.output.control if self.output else None
                     if control and name == 'qi_cancel_task':
                         result = await control.cancel_prompt(args, call_id, current)
@@ -594,7 +603,11 @@ class Bridge:
                     if not self.user_speaking:
                         await self.moss_json({'action': 'response.create', 'response': {'call_ids': [call_id]}})
         elif action == 'input.speech.started' and self.listening:
+            if self.dsh_calls:
+                logging.getLogger(__name__).info('DSH invalidated by speech activity, playback=%s',
+                                                 bool(self.inflight))
             self.invalidate_calls()
+            self.final_text = ''
             self.speech_turn += 1
             self.transcribed = asyncio.Event()
             self.memory_result = None

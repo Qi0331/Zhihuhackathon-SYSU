@@ -13,7 +13,7 @@ function row(left, right) {
   return box;
 }
 const taskStates = {running:"运行中",accepted:"已受理",queued:"排队中",waiting_user:"等待你决定",completed:"已完成",failed:"失败",cancel_requested:"已申请取消",cancelled:"已取消",unknown:"状态未知"};
-const dshStates = {ok:"已连接",unconfigured:"尚未配置",unavailable:"无法读取插件",changing:"绑定正在切换",error:"读取失败"};
+const dshStates = {restricted:"请在桌面选择已授权的工作会话",ok:"已连接",unconfigured:"尚未配置",unavailable:"无法读取插件",changing:"绑定正在切换",error:"读取失败"};
 let mem = {status:"loading",notes:[]}, device = {}, dsh = {};
 let selected = null, graph, signature, busy = false;
 const effect = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 400;

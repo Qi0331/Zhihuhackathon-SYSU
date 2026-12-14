@@ -7,7 +7,7 @@ import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 
 WEB = Path(__file__).parent / "web"
 DEFAULT_STORE = Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi/memory/board.json"
@@ -109,14 +109,19 @@ def current_memories(server):
 def sessions():
     origin = os.getenv("QI_DSH_ORIGIN")
     token = os.getenv("QI_DSH_API_TOKEN")
-    if not origin or not token:
+    allowed = {v.strip() for v in os.getenv('QI_WORKSPACE_IDS', '').split(',') if v.strip()}
+    if not origin or not token or not allowed:
         return {"status": "unconfigured"}
     def get(route):
         return read_local(origin, "/api/qi/v1/dsh/" + route,
                           {"Authorization": "Bearer " + token, "X-Request-ID": str(uuid.uuid4())})["data"]
     try:
         binding = get("binding")
-        rows = get("sessions")["items"]
+        rows = [row for wid in sorted(allowed)
+                for row in get('sessions?' + urlencode({'workspace_id': wid}))['items']
+                if row.get('workspace_id') == wid and row.get('session_id')]
+        if binding.get('bound') and binding.get('session_id') not in {r['session_id'] for r in rows}:
+            return {'status': 'restricted'}
         tasks = get("tasks")["items"] if binding["bound"] else []
         if binding != get("binding"):
             return {"status": "changing"}

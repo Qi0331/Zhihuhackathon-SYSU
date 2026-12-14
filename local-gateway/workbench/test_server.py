@@ -53,3 +53,20 @@ class MemoryRouteTests(unittest.TestCase):
             self.assertEqual(self.read()["notes"][0]["id"], "legacy")
         self.mode = "off"
         self.assertEqual(self.read()["notes"], [])
+
+
+class SessionScopeTests(unittest.TestCase):
+    @patch.dict('os.environ', {'QI_DSH_ORIGIN': 'http://127.0.0.1:1', 'QI_DSH_API_TOKEN': 'test',
+                               'QI_WORKSPACE_IDS': 'lab'}, clear=True)
+    @patch('server.read_local')
+    def test_external_binding_and_ignored_workspace_filter(self, read):
+        row = {'session_id': 'other', 'workspace_id': 'private', 'title': 'secret'}
+        binding = {'bound': True, 'session_id': 'other', 'binding_version': 1}
+        read.side_effect = [{'data': binding}, {'data': {'items': [row]}}]
+        self.assertEqual(server.sessions(), {'status': 'restricted'})
+        binding['session_id'] = 'allowed'
+        read.side_effect = [{'data': binding}, {'data': {'items': [row, {'session_id': 'allowed', 'workspace_id': 'lab'}]}},
+                            {'data': {'items': [{'session_id': 'other', 'result_summary': 'secret'}]}}, {'data': binding}]
+        result = server.sessions()
+        self.assertEqual(result['bound'], 'allowed')
+        self.assertNotIn('secret', str(result))
