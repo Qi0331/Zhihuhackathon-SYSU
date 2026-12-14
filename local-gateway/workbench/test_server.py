@@ -56,6 +56,25 @@ class MemoryRouteTests(unittest.TestCase):
 
 
 class SessionScopeTests(unittest.TestCase):
+    @patch.dict('os.environ', {'QI_DSH_DESKTOP': '1'}, clear=True)
+    @patch('server.discover', return_value=('http://127.0.0.1:1', 'fixture', 'lab', 'host'))
+    @patch('server.read_local')
+    def test_manual_desktop_work_is_distinct_from_qi_tasks(self, read, discover):
+        binding = {'bound': True, 'session_id': 'desk', 'binding_version': 3}
+        row = {'session_id': 'desk', 'workspace_id': 'lab', 'running': True}
+        for workspace in ('lab', 'private'):
+            detail = dict(row, workspace_id=workspace, pending_input=True, blank=False, body='secret')
+            read.side_effect = [{'data': item} for item in
+                                (binding, {'items': [row.copy()]}, detail, {'items': []}, binding)]
+            result = server.sessions()
+            self.assertNotIn('secret', str(result))
+            if workspace == 'private':
+                self.assertEqual(result, {'status': 'restricted'})
+            else:
+                self.assertEqual(result['tasks'], [])
+                self.assertIs(result['items'][0]['pending_input'], True)
+                self.assertIs(result['items'][0]['blank'], False)
+
     @patch.dict('os.environ', {'QI_DSH_ORIGIN': 'http://127.0.0.1:1', 'QI_DSH_API_TOKEN': 'test',
                                'QI_WORKSPACE_IDS': 'lab'}, clear=True)
     @patch('server.read_local')

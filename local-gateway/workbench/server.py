@@ -8,7 +8,7 @@ import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, urlencode
+from urllib.parse import urlsplit, urlencode, quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'st7789/gateway'))
 from desktop_runtime import discover
@@ -133,13 +133,23 @@ def sessions():
                 if row.get('workspace_id') == wid and row.get('session_id')]
         if binding.get('bound') and binding.get('session_id') not in {r['session_id'] for r in rows}:
             return {'status': 'restricted'}
+        if desktop and binding["bound"]:
+            sid = binding["session_id"]
+            detail = get("sessions/" + quote(sid, safe=""))
+            if detail.get("workspace_id") not in allowed or detail.get("session_id") != sid:
+                return {"status": "restricted"}
+            for row in rows:
+                if row["session_id"] == sid:
+                    for key in ("pending_input", "blank", "running"):
+                        if type(detail.get(key)) is bool:
+                            row[key] = detail[key]
         tasks = get("tasks")["items"] if binding["bound"] else []
         if desktop and discover()[3] != instance:
             return {'status': 'changing'}
         if binding != get("binding"):
             return {"status": "changing"}
         return {"status": "ok", "bound": binding.get("session_id"),
-                "items": [{k: r.get(k) for k in ("session_id", "title", "updated_at", "running")} for r in rows],
+                "items": [{k: r.get(k) for k in ("session_id", "title", "updated_at", "running", "pending_input", "blank")} for r in rows],
                 "tasks": [{k: t.get(k) for k in ("task_id", "status", "result_summary", "updated_at")}
                           for t in tasks if t.get("session_id") == binding.get("session_id")]}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):

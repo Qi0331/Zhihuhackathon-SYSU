@@ -119,6 +119,13 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.confirm.assert_not_called()
         self.assertFalse(any(entry[3] for entry in self.plugin.sent))
 
+    async def test_empty_task_list_can_have_manual_desktop_work(self):
+        self.tools.session = AsyncMock(return_value={'blank': False, 'running': True,
+                                      'pending_input': True, 'title': 'secret'})
+        result = await self.tools.read('qi_list_tasks', {})
+        self.assertEqual(result, {'items': [], 'session_state': {
+            'running': True, 'blank': False, 'pending_input': True}})
+
     async def test_decline_or_switch_back_during_confirmation(self):
         self.confirm.return_value = False
         self.assertEqual((await self.invoke())['code'], 'PERMISSION_DENIED')

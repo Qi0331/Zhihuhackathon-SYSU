@@ -14,6 +14,7 @@ from dsh_client import DshClient, DshError
 DEFINITIONS = json.loads(Path(__file__).with_name('dsh_tools.json').read_text(encoding='utf-8'))
 TOOLS = {item['name']: item for item in DEFINITIONS}
 INSTRUCTIONS = """
+qi_list_tasks 的 items 只包含小七提交的任务。桌面直接发起的工作看 session_state，pending_input 为真请用户在 DSH 处理，空闲不能证明完成。询问具体成果时读取当前会话交接摘要，不臆测。
 涉及 DSH 工作时用 qi_ 工具。先查询绑定及版本，按用户明确指定的目标操作，写操作需在电脑确认。
 切换后根据交接摘要说明状态。accepted 只表示受理，cancel_requested 只表示请求取消。
 提交前不要宣称已受理。qi_submit_task 返回 accepted 后，只用一句短话确认一次，已经说过就结束本轮。不要复述任务、再次查询或重提。进展和结果由系统主动播报。用户另行询问时再查。
@@ -224,12 +225,15 @@ class DshTools:
                     return {'bound': True, 'binding_version': before['binding_version'], 'restricted': True}
             return before
         check(sid, 'NO_BOUND_SESSION')
-        await self.session(sid)
+        session = await self.session(sid)
         if name == 'qi_handover_summary':
             check(sid == args['session_id'], 'PERMISSION_DENIED')
             data = await self.summary(sid)
         elif name == 'qi_list_tasks':
             data = {'items': [self.task(row, sid) for row in items(await self.http('GET', '/tasks'))]}
+            state = {k: session[k] for k in ('running', 'pending_input', 'blank') if type(session.get(k)) is bool}
+            if state:
+                data['session_state'] = state
         else:
             tid = args['task_id']
             data = self.task(await self.http('GET', '/tasks/' + segment(tid)), sid, tid)
