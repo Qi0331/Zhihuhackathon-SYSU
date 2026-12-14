@@ -13,6 +13,7 @@ import json
 from personal_memory import MEMORY_TOOL, INSTRUCTIONS, HELP, MemoryDialogue, OPT_OUT, observation_candidate, personal_statement
 from reminders import REMINDER_TOOL, NotifierResult, local_now
 import logging
+import re
 import secrets
 import struct
 from typing import Awaitable, Callable
@@ -60,6 +61,25 @@ class Reply:
     stop_requested: bool = False
     stopped: bool = False
     completed: bool = False
+    caption: str = ""
+    shown: str = ""
+    played: int = 0
+    received: int = 0
+    revealed: int = 0
+
+
+def stop_phrase(text: str, *, final: bool) -> bool:
+    """Require an explicit instruction, not VAD, a substring or a negation."""
+    words = re.sub(r"\s+", "", text).strip("，。！？,.!?、")
+    words = re.sub(r"^(?:你好)?(?:小七|小琪|小齐)[，,]?", "", words)
+    words = re.sub(r"^(?:请你|麻烦你|请)?(?:先)?", "", words)
+    # A lone partial 停 could still turn into 停车 or 停电.
+    if words == "停":
+        return final
+    return bool(re.fullmatch(
+        r"(?:停一下|停下|暂停一下|暂停|停一停|停停+|别说了|不要说了|别讲了|"
+        r"停止播放|停止播报|停止说话|停止|等一下|等一等|等会儿|打住|换个话题)"
+        r"(?:吧|了)?(?:[，。！、,.!].*)?", words))
 
 
 @dataclass
@@ -77,7 +97,11 @@ class Frame:
 class Bridge:
     def __init__(self, send_device: Send, send_moss: Send, *, credits: int = 8,
                  max_pending_frames: int = 500, echo_control=None, memory=None, reminders=None,
-                 knowledge=None, dsh=None, voice_id=None):
+                 knowledge=None, dsh=None, voice_id=None, timed_captions=False):
+        self.timed_captions = timed_captions
+        self.caption_reply = None
+        self.early_captions = OrderedDict()
+        self.memory_notice = False
         self.dsh = dsh
         self.output = None
         self.voice_id = voice_id
@@ -226,7 +250,9 @@ class Bridge:
         matches = result.get("matches", [])
         receipt = result.get("status", f"找到 {len(matches)} 条")
         logging.getLogger(__name__).info("Qi Mem %s | %s", "save" if request[0] == "observe" else request[0], receipt)
-        if self.listening and self.speech_turn == turn:
+        background = request[0] == "observe" and getattr(self.memory, "governed", False)
+        if self.listening and self.speech_turn == turn and not background:
+            self.memory_notice = True
             lines = [item["text"] for item in matches]
             await self.device_json({"type": "tts", "state": "sentence_start",
                                     "text": ("本地记忆：" + "；".join([receipt, *lines]))[:480]})
@@ -413,6 +439,47 @@ class Bridge:
     def _reply(self, data: dict) -> Reply | None:
         return self.replies.get(self._identity(data))
 
+    async def _show_caption(self, reply):
+        if (not reply.caption or not reply.played or reply is not self.caption_reply or
+                reply.stop_requested or reply.completed or self.memory_notice):
+            return
+        # MOSS supplies snapshots, not word timestamps. Advance only on real
+        # playout. Once duration is known, use the fraction actually heard.
+        size = len(reply.caption)
+        if reply.done:
+            target = (size * reply.played + reply.received - 1) // reply.received
+        else:
+            target = 1 + reply.played * 6 // RATE
+        reply.revealed = min(size, max(reply.revealed, target))
+        line = reply.caption[:reply.revealed][-18:]
+        if line != reply.shown:
+            reply.shown = line
+            await self.device_json(dict(type="tts", state="sentence_start",
+                                        epoch=reply.epoch, text=line))
+
+    async def _output_text(self, data):
+        text = data.get("text")
+        if not isinstance(text, str) or self.memory_notice:
+            return
+        reply = self.caption_reply
+        if 'run_id' in data or 'turn_id' in data:
+            key = data.get('run_id'), data.get('turn_id')
+            if not all(isinstance(x, str) and 0 < len(x) <= 256 for x in key):
+                return
+            reply = self.replies.get(key)
+            if not reply and self.timed_captions:
+                self.early_captions[key] = text[-4096:]
+                if len(self.early_captions) > 4:
+                    self.early_captions.popitem(last=False)
+                return
+        if reply and (reply is not self.caption_reply or reply.stop_requested or reply.completed):
+            return
+        if not self.timed_captions:
+            await self.device_json({'type': 'tts', 'state': 'sentence_start', 'text': text[-480:]})
+        elif reply:
+            reply.caption = text[-4096:]
+            await self._show_caption(reply)
+
     async def _start(self, data: dict) -> Reply:
         key = self._identity(data)
         if key in self.replies:
@@ -439,6 +506,8 @@ class Bridge:
         if blocked:
             reply.stop_requested = reply.stopped = True
             return reply
+        self.caption_reply = reply
+        reply.caption = self.early_captions.pop(key, "")
         if self._reminder_waiting and key == self._reminder_run:
             self._reminder_epochs[reply.epoch] = self._reminder_waiting
             self._reminder_waiting = None
@@ -470,6 +539,7 @@ class Bridge:
             if len(self.pending) + count > self.max_pending_frames:
                 raise ProtocolError('Playback backlog exceeds 10 seconds; ending session instead of dropping speech')
             chunk = Chunk(chunk_id, len(message) // 2)
+            reply.received += chunk.total_samples
             reply.chunks.append(chunk)
             for i in range(count):
                 self._frame += 1
@@ -528,6 +598,7 @@ class Bridge:
             self.speech_turn += 1
             self.transcribed = asyncio.Event()
             self.memory_result = None
+            self.memory_notice = False
             self.user_speaking = True
             if self.output:
                 await self.output.interrupt()
@@ -556,6 +627,7 @@ class Bridge:
             reply = self._reply(data)
             if reply:
                 reply.done = True
+                await self._show_caption(reply)
                 await self._finish_if_played(reply)
         elif action in ('response.audio.stop', 'response.interrupted'):
             reply = self._reply(data)
@@ -570,13 +642,21 @@ class Bridge:
                 self.output.control.input(action, data)
             text = data.get('text')
             if isinstance(text, str):
-                if (self.memory or self.dsh) and action == 'input.transcript.done' and self.listening:
+                final = action != 'input.transcript.updated'
+                stop = self.listening and stop_phrase(text, final=final)
+                reply = self.caption_reply
+                if stop and reply and not reply.completed and not reply.stop_requested:
+                    await self._stop(reply)
+                    logging.getLogger(__name__).info("Explicit speech interruption")
+                if stop and action == 'input.transcript.done' and not re.search(r'[，。！、,.!]\s*\w', text):
+                    self.final_text = text.strip()[:513]
+                    self.transcribed.set()
+                elif (self.memory or self.dsh) and action == 'input.transcript.done' and self.listening:
                     self.on_final_transcript(text)
-                await self.device_json({'type': 'stt', 'text': text[-480:]})
+                if not reply or reply.completed or reply.stop_requested:
+                    await self.device_json({'type': 'stt', 'text': text[-480:]})
         elif action in ('output.transcript.updated', 'output.transcript.done'):
-            text = data.get('text')
-            if isinstance(text, str) and self.memory_result is None:
-                await self.device_json({'type': 'tts', 'state': 'sentence_start', 'text': text[-480:]})
+            await self._output_text(data)
         elif action in ('error', 'session.closing'):
             # Do not forward arbitrary upstream error bodies or credentials.
             raise ProtocolError('MOSS closed or rejected the session; check API access and account status')
@@ -684,6 +764,8 @@ class Bridge:
                 raise ProtocolError('Playback receipt does not match a sent frame')
             self.inflight.pop(frame_id)
             frame.chunk.played_samples += samples
+            reply.played += samples
+            await self._show_caption(reply)
             if frame.chunk.played_samples == frame.chunk.total_samples and not frame.chunk.acknowledged:
                 frame.chunk.acknowledged = True
                 await self.moss_json({'action': 'playback.chunk.completed', 'run_id': reply.run_id,

@@ -2,7 +2,7 @@ import asyncio
 import json
 import struct
 import unittest
-from bridge import Bridge, HEADER, ProtocolError, configure_moss, KNOWLEDGE_TOOL
+from bridge import Bridge, HEADER, ProtocolError, configure_moss, KNOWLEDGE_TOOL, stop_phrase
 from mock_moss import MockMoss
 
 
@@ -31,6 +31,72 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
     def cloud_json(self):
         return [json.loads(msg) for msg in self.cloud if isinstance(msg, str)]
+
+    def captions(self):
+        return [json.loads(x) for x in self.device if isinstance(x, str)
+                and json.loads(x)['type'] == 'tts']
+
+    def test_explicit_stop_phrases(self):
+        for text in ("停", "小七，先停一下！", "停停停", "请别说了", "等一下，换个问题"):
+            self.assertTrue(stop_phrase(text, final=True), text)
+        for text in ("不要停", "别停下", "停车场在哪里", "请告诉我怎么停止", "停止提醒我喝水"):
+            self.assertFalse(stop_phrase(text, final=True), text)
+        self.assertFalse(stop_phrase("停", final=False))
+
+    async def test_local_stop_and_no_late_subtitles(self):
+        b = self.bridge
+        b.listening = b.timed_captions = True
+        await self.audio(32 * 480)
+        (_, epoch, frame), _ = self.frames()[0]
+        await self.event('input.speech.started')
+        await self.event('input.transcript.updated', text="不要停")
+        self.assertFalse(b.caption_reply.stop_requested)
+        await self.event('input.transcript.updated', text="停一下")
+        self.assertTrue(b.caption_reply.stop_requested)
+        self.assertFalse(b.pending)
+        await self.event('input.transcript.done', text="停一下。")
+        await self.event('response.audio.stop')
+        await self.event('response.interrupted')
+        stops = [x for x in self.device if isinstance(x, str) and json.loads(x)['type']=='audio.stop']
+        self.assertEqual(len(stops), 1)
+        await b.on_device(json.dumps(dict(type='playback.stopped', epoch=epoch, frame=frame, samples=120)))
+        self.assertEqual(self.cloud_json()[-1]['played_audio_ms'], 5)
+        await self.event('output.transcript.done', text="旧回复")
+        await self.audio(480, run="b")
+        await self.event('output.transcript.updated', text="迟到的旧回复")
+        self.assertFalse(self.captions())
+
+    async def test_subtitle_waits_for_verified_playback_and_flushes_before_end(self):
+        b = self.bridge
+        b.timed_captions = True
+        await self.event('output.transcript.updated', text='一二三四')
+        await self.audio(960)
+        await self.event('response.audio.done')
+        self.assertEqual(self.captions(), [])
+        for index, ((_, epoch, frame), _) in enumerate(self.frames()):
+            ack = json.dumps(dict(type='playback.frame', epoch=epoch, frame=frame, samples=480))
+            await b.on_device(ack)
+            await b.on_device(ack)
+            self.assertEqual(self.captions()[-1]['text'], ('一二','一二三四')[index])
+            self.assertEqual(self.captions()[-1]['epoch'], epoch)
+        await self.event('output.transcript.done', text="过期")
+        self.assertEqual(len(self.captions()), 2)
+        self.assertEqual(json.loads(self.device[-1])['type'], 'audio.end')
+
+    async def test_background_memory_does_not_replace_caption(self):
+        class Memory:
+            governed = True
+            def execute(self, request):
+                return {"status": "没有新增"}
+        b = self.bridge
+        b.memory = Memory()
+        b.listening = True
+        await self.event('input.speech.started')
+        await self.event('input.transcript.done', text="请数到十")
+        await asyncio.gather(*b.memory_tasks)
+        await self.audio(480)
+        await self.event('output.transcript.done', text="一二三")
+        self.assertEqual([m['text'] for m in self.captions()], ["一二三"])
 
     async def test_jitter_window_delays_ack_without_faking_playback(self):
         self.bridge.credits = 24

@@ -67,6 +67,7 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
         echo = PlaybackEchoControl(credits=credits)
     LOG.info('Gateway playback echo control: %s', 'active' if echo else 'bypass')
     bridge = Bridge(device.send, moss.send, credits=credits, echo_control=echo, memory=memory, reminders=reminders,
+                    timed_captions=hello.get("timed_captions") is True,
                     knowledge=knowledge, dsh=dsh, voice_id=session_id)
     if scheduler:
         scheduler.attach_bridge(bridge)
