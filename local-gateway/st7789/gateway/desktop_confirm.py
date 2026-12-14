@@ -41,7 +41,7 @@ def show(name, args, binding, workspace):
                               max(0, root.winfo_screenheight() // 2 - 245)))
     tk.Label(root, text='核对工作区、会话和操作内容。确认前请暂停说话。').pack(pady=10)
     details = ScrolledText(root, width=65, height=11, wrap='char')
-    detail = json.dumps({'操作': name, '工作区': workspace, '当前绑定': binding, '参数': args},
+    detail = json.dumps({'操作': name, '参数': args, '当前绑定': binding, '工作区': workspace},
                         indent=2, ensure_ascii=False)
     details.insert('1.0', ''.join(c if c.isprintable() or c == '\n' else ascii(c) for c in detail))
     details.configure(state='disabled')
@@ -84,10 +84,11 @@ def show(name, args, binding, workspace):
     root.update()
     root.deiconify()
     root.lift()
-    root.bell()
+    # A notification sound can re-enter the board microphone and invalidate the request.
     root.attributes('-topmost', True)
     field.focus_set()
     root.after(400, root.lift)
+    root.after(450, field.focus_set)
     if name == 'window_check':
         root.title('小七 · 窗口显示自检（无需操作）')
         root.after(3500, lambda: finish(1))

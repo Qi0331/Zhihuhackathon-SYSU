@@ -86,7 +86,12 @@ def gateway(port):
         h = read_local(f"http://127.0.0.1:{port}", "/health")
         if h.get("ok") is not True or h.get("protocol") != 1:
             raise ValueError()
-        return {k: h.get(k) for k in ("ok", "mode", "device", "voice", "memory", "desktop", "reports")}
+        result = {k: h.get(k) for k in ("ok", "mode", "device", "voice", "memory", "desktop", "reports")}
+        metrics = h.get('metrics') or {}
+        if (result['desktop'] and result['voice'] and metrics.get('approval_create') is True
+                and metrics.get('approval') in ('reading_back', 'waiting_answer')):
+            result['create_prompt'] = metrics['approval']
+        return result
     except (OSError, ValueError, AttributeError, http.client.HTTPException):
         return {"ok": False}
 

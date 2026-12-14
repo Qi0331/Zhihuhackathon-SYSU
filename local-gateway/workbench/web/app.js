@@ -191,11 +191,20 @@ function showSessions() {
   if (!tasks.children.length) {
     tasks.textContent = dsh.bound ? "小七还没有在这个会话提交任务" : "尚未绑定会话";
     if (device.desktop && dsh.bound) {
-      tasks.append(element("p", "桌面直接发起的工作，请在 DSH 对应会话查看结果。语音提交需在电脑确认，确认期间检测到新语音会取消本次请求。", "muted"));
+      tasks.append(element("p", "桌面直接发起的工作，请在 DSH 对应会话查看结果。等小七复述完，再说一次“确认执行”。说“取消”或超时都不会发出任务。", "muted"));
     }
   }
 }
+function showApproval(state) {
+  const line = $("createPrompt");
+  line.style.display = state ? "flex" : "none";
+  line.hidden = !state;
+  line.textContent = state === "waiting_answer"
+    ? "小七正在等你确认 · 在验收工作区新建并绑定一个会话？请对小七说“确认执行”或“取消”。"
+    : state === "reading_back" ? "即将新建并绑定一个验收会话，等小七复述结束后再回答。" : "";
+}
 function render() {
+  showApproval(device.create_prompt);
   const current = dsh.items?.find(s => s.session_id === dsh.bound);
   text("current",dsh.status === "ok" ? current?.title || dsh.bound || "尚未绑定会话" : "等待连接 DSH");
   const attention = dsh.tasks?.find(t => t.status === "waiting_user");

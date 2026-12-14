@@ -59,7 +59,7 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
             hello.get('input_rate') != 16000 or hello.get('output_rate') != 24000):
         raise ProtocolError('Firmware must use Qi PCM protocol v1, input 16 kHz, output 24 kHz')
     session_id = await configure_moss(moss, instructions, memory=memory is not None,
-                                      reminders=reminders is not None, knowledge=knowledge is not None, dsh=dsh is not None)
+                                      reminders=reminders is not None, knowledge=knowledge is not None, dsh=dsh if dsh is not None else False)
     credits = playback_window(hello)
     echo = None
     if echo_mode == 'auto' and hello.get('aec') is False:
@@ -143,6 +143,12 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
     if reports:
         from dsh_voice import SpeechOutput
         bridge.output = SpeechOutput(bridge, reports.outbox, lab)
+        if not lab and dsh and getattr(dsh, 'voice_approval', False):
+            from copy import copy
+            from desktop_voice import DesktopVoiceApproval
+            bridge.dsh = copy(dsh)
+            bridge.approval = DesktopVoiceApproval(bridge)
+            bridge.dsh.confirm = bridge.approval.confirm
         tasks.append(asyncio.create_task(reports.dispatch(bridge.output)))
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

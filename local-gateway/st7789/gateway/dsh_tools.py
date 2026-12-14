@@ -128,6 +128,8 @@ def configured_tools(device_token):
         client = DesktopClient((device_token, env.get('MOSS_API_KEY', ''), env.get('DEEPSEEK_API_KEY', '')))
         tools = DshTools(client, {client.workspace}, None)
         tools.confirm = tools.desktop_confirm
+        tools.voice_approval = True
+        tools.local_create_prompt = True
         return tools
     client = DshClient(env.get('QI_DSH_ORIGIN', ''), env.get('QI_DSH_API_TOKEN', ''),
                        (device_token, env.get('MOSS_API_KEY', ''), env.get('DEEPSEEK_API_KEY', '')))
