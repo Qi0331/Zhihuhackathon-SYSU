@@ -70,3 +70,12 @@ class SessionScopeTests(unittest.TestCase):
         result = server.sessions()
         self.assertEqual(result['bound'], 'allowed')
         self.assertNotIn('secret', str(result))
+
+
+    @patch.dict('os.environ', {'QI_DSH_DESKTOP': '1', 'QI_DSH_ORIGIN': 'http://127.0.0.1:1',
+                               'QI_DSH_API_TOKEN': 'fixture', 'QI_WORKSPACE_IDS': 'old'}, clear=True)
+    @patch('server.discover', side_effect=ValueError)
+    @patch('server.read_local')
+    def test_discovery_failure_does_not_fall_back(self, read, discover):
+        self.assertEqual(server.sessions(), {'status': 'unavailable'})
+        read.assert_not_called()

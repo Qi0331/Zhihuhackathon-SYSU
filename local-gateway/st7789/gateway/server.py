@@ -148,7 +148,9 @@ async def run(args) -> None:
         from dsh_tools import configured_tools
         try:
             dsh = configured_tools(token)
-        except ValueError:
+        except (ValueError, KeyError, TypeError, OSError):
+            if os.getenv('QI_DSH_DESKTOP') == '1':
+                raise SystemExit('桌面插件未就绪，请检查 DSH、验收工作区及本机端口。') from None
             LOG.warning('DSH disabled: check loopback origin, independent token and workspace allowlist')
     key = os.environ.get('MOSS_API_KEY', '').strip()
     if not args.mock and not key:
@@ -247,7 +249,9 @@ async def run(args) -> None:
             health = {'ok': True, 'mode': 'mock' if args.mock else 'moss', 'protocol': 1}
             if connection.remote_address[0] in ('127.0.0.1', '::1'):
                 health.update(memory=getattr(args, 'memory', None) or 'off',
-                              device=semaphore.locked(), voice=voice_ready.is_set())
+                              device=semaphore.locked(), voice=voice_ready.is_set(),
+                              desktop=bool(dsh and os.getenv('QI_DSH_DESKTOP') == '1'),
+                              reports=bool(reports and reports.ready.is_set()))
             return connection.respond(200, json.dumps(health))
         if request.path not in ('/', '/device'):
             return connection.respond(404, 'Not found\n')

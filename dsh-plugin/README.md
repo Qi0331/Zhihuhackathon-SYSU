@@ -1,5 +1,7 @@
 # 小七 DSH 插件
 
+[Windows 可见桌面接入、回退与 12 月 14 日验收记录](../local-gateway/DESKTOP_ACCEPTANCE.md) · 桌面绑定已验证，真实板端工作流待验。
+
 M2 bundle 在 DSH 宿主的 WebServer 提供工作区、会话创建与绑定、任务提交与状态、引导与排队取消、交接摘要及 L1 汇报。`/health` 检查宿主和存储，`/sync` 与 SSE 使用 `event_cursor` 对账。 [网关—DSH 插件接口 V1.0.2](../docs/protocols/LOCAL_GATEWAY_DSH_PLUGIN_API_V1.md) · [M2 交付与验证](../docs/dsh-plugin/11-m2-host-validation.md)
 
 默认不注册个人数据工具。设置 `QI_DSH_KNOWLEDGE_MEMORY=stub` 仅用于[M3 固定替身测试](../docs/dsh-plugin/13-m3-stub-validation.md)。连接本机 Qi Mem 请使用 [Q11 V1.0](../docs/protocols/DSH_KNOWLEDGE_MEMORY_Q11.md)。

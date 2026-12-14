@@ -44,7 +44,7 @@ async def workflow(tools):
     require({row['workspace_id'] for row in visible['items']} == tools.allowed, '白名单含未知工作区')
     snapshot = await tools.http('GET', '/sync')
     binding = await tools.binding()
-    require(binding['bound'], '未绑定，请在隔离实例先绑定测试会话')
+    require(binding['bound'], '未绑定，请在目标宿主选择已授权的测试会话')
     await tools.session(binding['session_id'])
     require(snapshot.get('binding') == binding and snapshot.get('binding_version') == binding['binding_version']
             and snapshot.get('capabilities') == caps and isinstance(snapshot.get('tasks'), list),

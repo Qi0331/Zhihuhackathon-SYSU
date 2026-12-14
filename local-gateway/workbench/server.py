@@ -4,10 +4,14 @@ import http.client
 import json
 import os
 import uuid
+import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, urlencode
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'st7789/gateway'))
+from desktop_runtime import discover
 
 WEB = Path(__file__).parent / "web"
 DEFAULT_STORE = Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi/memory/board.json"
@@ -82,7 +86,7 @@ def gateway(port):
         h = read_local(f"http://127.0.0.1:{port}", "/health")
         if h.get("ok") is not True or h.get("protocol") != 1:
             raise ValueError()
-        return {k: h.get(k) for k in ("ok", "mode", "device", "voice", "memory")}
+        return {k: h.get(k) for k in ("ok", "mode", "device", "voice", "memory", "desktop", "reports")}
     except (OSError, ValueError, AttributeError, http.client.HTTPException):
         return {"ok": False}
 
@@ -110,6 +114,13 @@ def sessions():
     origin = os.getenv("QI_DSH_ORIGIN")
     token = os.getenv("QI_DSH_API_TOKEN")
     allowed = {v.strip() for v in os.getenv('QI_WORKSPACE_IDS', '').split(',') if v.strip()}
+    desktop = os.getenv('QI_DSH_DESKTOP') == '1'
+    if desktop:
+        try:
+            origin, token, workspace, instance = discover()
+            allowed = {workspace}
+        except (ValueError, KeyError, TypeError, OSError):
+            return {'status': 'unavailable'}
     if not origin or not token or not allowed:
         return {"status": "unconfigured"}
     def get(route):
@@ -123,6 +134,8 @@ def sessions():
         if binding.get('bound') and binding.get('session_id') not in {r['session_id'] for r in rows}:
             return {'status': 'restricted'}
         tasks = get("tasks")["items"] if binding["bound"] else []
+        if desktop and discover()[3] != instance:
+            return {'status': 'changing'}
         if binding != get("binding"):
             return {"status": "changing"}
         return {"status": "ok", "bound": binding.get("session_id"),

@@ -14,6 +14,8 @@ import { observeQuestion } from './lib/followers.mjs';
 import { flashSummary } from './lib/flash.mjs';
 import { createKnowledgeMemoryClient, createKnowledgeMemoryTools } from './lib/knowledge-memory.mjs';
 
+import { connectDesktop, desktopOptions } from './lib/desktop.mjs';
+
 export const name = metadata.name;
 export const inject = ['webServer'];
 
@@ -55,19 +57,21 @@ async function jsonBody(req) {
 }
 
 export function apply(ctx) {
-  const paths = environmentPaths();
+  const desktop = desktopOptions();
+  let focus;
+  const paths = desktop ?? environmentPaths();
   let tokenDigest;
   let service;
   let store;
   let knowledgeTools;
   try {
     prepareStorage(paths);
-    const { token } = loadToken(paths.tokenFile, { create: true });
+    const { token } = loadToken(paths.tokenFile, { create: true, env: desktop ? {} : process.env });
     tokenDigest = digest(token);
     store = openStore(paths.dataDir);
     const warn = (message) => ctx.logger?.warn(message);
-    const client = createKnowledgeMemoryClient(process.env.QI_DSH_KNOWLEDGE_MEMORY, { controlToken: token, warn });
-    knowledgeTools = createKnowledgeMemoryTools({ client, binding: store.binding, agents: () => ctx.get('agents'), warn });
+    const client = !desktop && createKnowledgeMemoryClient(process.env.QI_DSH_KNOWLEDGE_MEMORY, { controlToken: token, warn });
+    knowledgeTools = desktop ? undefined : createKnowledgeMemoryTools({ client, binding: store.binding, agents: () => ctx.get('agents'), warn });
     const summarize = process.env.QI_DSH_FLASH_SUMMARY === '1'
       ? flashSummary(request => ctx.get('llm').stream(request), {
         observe: ({ decision, ms }) => {
@@ -75,9 +79,9 @@ export function apply(ctx) {
         },
       }) : undefined;
     service = createService({ store, controller: () => ctx.get('sessionController'),
-      lab: interactionLab(ctx, store),
+      desktop, lab: desktop ? undefined : interactionLab(ctx, store),
       workspaceController: () => ctx.get('workspaceController'), allowCwd: process.env.QI_DSH_ALLOW_CWD === '1',
-      onBindingChange: knowledgeTools?.reconcile,
+      onBindingChange: desktop ? () => focus?.open() : knowledgeTools?.reconcile,
       followerOptions: { experience: knowledgeTools, summarize } });
   } catch {
     knowledgeTools?.close();
@@ -85,7 +89,7 @@ export function apply(ctx) {
     store?.close();
     // An explicitly configured credential can still authenticate a diagnostic
     // request when storage cannot be initialized.
-    try { tokenDigest = digest(loadToken(paths.tokenFile).token); } catch { /* fail closed */ }
+    try { tokenDigest = digest(loadToken(paths.tokenFile, { env: desktop ? {} : process.env }).token); } catch { /* fail closed */ }
     ctx.logger?.warn('小七 DSH 插件配置不可用，请运行 doctor 检查。');
   }
 
@@ -121,6 +125,7 @@ export function apply(ctx) {
       }
       const body = bodyRoutes.has(`${req.method} ${route.path}`) ? await jsonBody(req) : undefined;
       const data = await service.route({ ...route, method: req.method, body, key: req.headers['idempotency-key'] });
+      if (desktop && route.path === '/sync') data.desktop_focused = focus?.focused() === true;
       send(200, { data });
     } catch (error) {
       if (res.headersSent || res.destroyed) { res.destroy(); return; }
@@ -146,6 +151,10 @@ export function apply(ctx) {
     }
     try {
       cleanups.push(ctx.webServer.register({ kind: 'prefix', path: basePath, auth: 'anonymous', handler }));
+      if (desktop && service) {
+        focus = connectDesktop(ctx, desktop, service, store);
+        cleanups.push(() => focus.close());
+      }
       if (service) cleanups.push(ctx.on?.('user-questions/request', (request, next) =>
         observeQuestion(request, next, service.observeQuestion), { global: true, prepend: true }));
       if (knowledgeTools) {

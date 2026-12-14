@@ -1,5 +1,7 @@
 # 小七（Qi）｜桌面语音 AI 助手
 
+[Windows 可见桌面接入、回退与 12 月 14 日验收记录](local-gateway/DESKTOP_ACCEPTANCE.md) · 桌面绑定已验证，真实板端工作流待验。
+
 ## [▶ 观看小七当前版本的演示视频（哔哩哔哩）](https://b23.tv/okMwX1E)
 
 [![小七实体设备与工作台界面，点击观看当前版本演示视频](docs/images/qi-demo-poster.png)](https://b23.tv/okMwX1E)

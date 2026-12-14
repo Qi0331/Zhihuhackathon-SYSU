@@ -259,6 +259,11 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len([row for row in self.plugin.sent if row[3]]), 1)
         self.assertIn('DUPLICATE_SUBMISSION', self.upstream[-1]['item']['output'])
 
+    async def test_confirmation_expired_never_posts(self):
+        self.confirm.side_effect = TimeoutError
+        self.assertEqual((await self.invoke())['code'], 'CONFIRMATION_EXPIRED')
+        self.assertFalse(any(entry[3] for entry in self.plugin.sent))
+
     async def test_offline_dsh_does_not_disable_chat(self):
         async def disconnect(reader, writer):
             writer.close()

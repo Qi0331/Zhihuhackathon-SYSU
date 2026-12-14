@@ -64,6 +64,9 @@ def decode(frame):
 
 @asynccontextmanager
 async def event_stream(client, after):
+    from desktop_runtime import DesktopClient
+    if isinstance(client, DesktopClient):
+        client, _ = await asyncio.to_thread(client.endpoint)
     origin = client.url.geturl().rstrip('/')
     headers = {'Accept': 'text/event-stream', 'Authorization': 'Bearer ' + client.token,
                'X-Request-ID': str(uuid4()), 'Last-Event-ID': cursor(after)}
@@ -184,7 +187,7 @@ class Reports:
                     if self.output:
                         await self.output.changed(snapshot.get('binding_version'))
                     self.ready.set()
-                    sync = False
+                    sync = reset = False
                 async for event in self.stream(self.tools.client, self.outbox.cursor()):
                     if self.outbox.enqueue(event):
                         if self.output and event['type'] in ('session.bound', 'session.unbound'):
@@ -201,6 +204,9 @@ class Reports:
                 LOG.warning('DSH checkpoint unavailable, retaining previous cursor')
             except (aiohttp.ClientError, OSError, DshError, ConnectionClosed):
                 LOG.warning('DSH stream unavailable, retaining checkpoint')
+            if os.getenv('QI_DSH_DESKTOP') == '1':
+                sync = True
+                self.ready.clear()
             await asyncio.sleep(delay)
             delay = min(15, delay * 2)
 
@@ -269,7 +275,9 @@ class Reports:
 async def reporting(tools, directory=None):
     base = directory or Path(os.getenv('LOCALAPPDATA', Path.home())) / 'XiaoQi' / 'reports'
     client = tools.client
-    scope = json.dumps([client.url.geturl(), client.token, sorted(tools.allowed)])
+    from desktop_runtime import DesktopClient
+    identity = 'desktop-v2' if isinstance(client, DesktopClient) else client.url.geturl()
+    scope = json.dumps([identity, client.token, sorted(tools.allowed)])
     try:
         store = Outbox(private_archive(base / (sha256(scope.encode()).hexdigest() + '.sqlite')))
     except (sqlite3.Error, OSError):

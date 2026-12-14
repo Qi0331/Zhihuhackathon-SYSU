@@ -191,7 +191,8 @@ function render() {
   const primary = mem.notes.filter(n => n.role === "Primary");
   text("count",["ok","empty"].includes(mem.status) ? primary.length : "—");
   text("latest",primary[0]?.title || memoryEmpty());
-  const pairs = [["板端网关",device.ok ? "在线" : "无法连接"],
+  const pairs = [["桌面语音联动",device.desktop ? (device.reports ? "已连接" : "等待事件流") : "未接入桌面"],
+    ["板端网关",device.ok ? "在线" : "无法连接"],
     ["小七设备",!device.ok ? "状态未知" : device.device == null ? "当前网关未上报" : device.device ? "已连接" : "未连接"],
     ["MOSS 语音",device.mode === "mock" ? "离线测试" : device.voice == null ? "状态未知" : device.voice ? "会话已建立" : "未建立"],
     ["DSH 插件",dshStates[dsh.status] || "读取中"],

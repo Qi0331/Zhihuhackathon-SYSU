@@ -122,6 +122,10 @@ async def _prompt(name, args, binding):
 
 def configured_tools(device_token):
     env = os.environ
+    if env.get('QI_DSH_DESKTOP') == '1':
+        from desktop_runtime import DesktopClient
+        client = DesktopClient((device_token, env.get('MOSS_API_KEY', ''), env.get('DEEPSEEK_API_KEY', '')))
+        return DshTools(client, {client.workspace}, terminal_confirm)
     client = DshClient(env.get('QI_DSH_ORIGIN', ''), env.get('QI_DSH_API_TOKEN', ''),
                        (device_token, env.get('MOSS_API_KEY', ''), env.get('DEEPSEEK_API_KEY', '')))
     allowed = {value.strip() for value in env.get('QI_WORKSPACE_IDS', '').split(',') if value.strip()}
@@ -222,6 +226,10 @@ class DshTools:
         return {'visible_tasks': len(tasks['items'])}
 
     async def write(self, name, args, key, current, handover):
+        from desktop_runtime import DesktopClient
+        desktop = isinstance(self.client, DesktopClient)
+        if desktop:
+            _, self.client.instance = await asyncio.to_thread(self.client.endpoint)
         before = await self.binding()
         sid = before['session_id']
         if 'expected_binding_version' in args:
@@ -233,12 +241,16 @@ class DshTools:
             await self.session(target)
         if 'task_id' in args:
             await self.read('qi_get_task', {'task_id': args['task_id']})
+        if desktop and scoped and name != 'qi_bind_session':
+            check((await self.http('GET', '/sync')).get('desktop_focused') is True, 'PERMISSION_DENIED')
         method, path, body = command(name, args)
         check(current(), 'CALL_ABORTED')
         check(await self.confirm(name, args.copy(), before.copy()) is True, 'PERMISSION_DENIED')
         if scoped:
             await self.session(target)
         check(await self.binding() == before, 'BINDING_VERSION_CONFLICT')
+        if desktop and scoped and name != 'qi_bind_session':
+            check((await self.http('GET', '/sync')).get('desktop_focused') is True, 'PERMISSION_DENIED')
         check(current(), 'CALL_ABORTED')
         try:
             raw = await self.http(method, path, body, key)

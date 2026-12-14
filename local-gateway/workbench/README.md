@@ -8,6 +8,6 @@
 
 传统 local 和 deepseek 模式默认读取 `board.json`，可用 `--memory-store` 指向自定义旧存档。离线查看旧存档时也需显式指定此参数。
 
-工作会话读取本机插件的 binding、sessions、tasks。通过启动进程的环境变量 QI_DSH_ORIGIN 和 QI_DSH_API_TOKEN 配置，只允许 loopback 地址。不要将令牌写入网页。列表显示插件返回的最近一页；筛选在本页内进行。真实 DSH 语音控制仍待任务 009 验收。工作台可用 `--space-port` 覆盖个人空间端口，默认是 `8766`。
+工作会话读取本机插件的 binding、sessions、tasks。[桌面验收模式](../DESKTOP_ACCEPTANCE.md)使用 QI_DSH_DESKTOP=1，从私有运行记录发现端口，不回落到隔离实例。其他模式需同时配置 QI_DSH_ORIGIN、QI_DSH_API_TOKEN 和 QI_WORKSPACE_IDS，只允许 loopback 地址。不要将令牌写入网页。列表显示插件返回的最近一页；筛选在本页内进行。真实 DSH 语音控制仍待任务 009 验收。工作台可用 `--space-port` 覆盖个人空间端口，默认是 `8766`。
 
 视觉参考 [Awesome Design MD 的 Apple 分析](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/apple/DESIGN.md)。交互图谱采用 [force-graph 1.52.1](https://github.com/vasturiano/force-graph)，许可随 web/force-graph-LICENSE 分发。
