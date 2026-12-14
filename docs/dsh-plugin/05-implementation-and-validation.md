@@ -47,7 +47,7 @@
 
 [M3 剩余任务与验收计划](15-m3-completion-plan.md) 以[真实模型自主检索](14-q11-validation.md#真实模型自主检索)为基线，列出检索对照、数据隔离、板端验收、经历候选、资料检索及联审交付六项工作。[M3-1 和 M3-2 复验](16-m3-retrieval-and-isolation.md)已覆盖相反偏好的工作产物与新会话撤权。默认目录文件隔离未通过，继续使用合成数据。
 
-替身阶段已完成。插件按 Agent 作用域注册工具，并通过真实宿主验证切换、解绑、Agent 重建、插件热重载、直接子代理授权和嵌套子代理隔离。[Q11 本机 Qi Mem 查询](14-q11-validation.md)已使用合成转写验证。[经历候选和软件交付](17-m3-experience-and-delivery.md)已完成本机回归，板端验收暂缓，资料库按[方案 B](36-knowledge-spaces-plan.md)完成 K0 / K1 本机验证。 [M3 替身验证](13-m3-stub-validation.md)
+替身阶段已完成。插件按 Agent 作用域注册工具，并通过真实宿主验证切换、解绑、Agent 重建、插件热重载、直接子代理授权和嵌套子代理隔离。[Q11 本机 Qi Mem 查询](14-q11-validation.md)已使用合成转写验证。[经历候选和软件交付](17-m3-experience-and-delivery.md)已完成本机回归，板端验收暂缓，资料库按[方案 B](36-knowledge-spaces-plan.md)完成 K0 / K1 本机验证和 [K2 / K3 隔离预览](39-knowledge-spaces-k2-k3.md)，待联审。 [M3 替身验证](13-m3-stub-validation.md)
 
 ### M4 软件集成与全语音联调
 

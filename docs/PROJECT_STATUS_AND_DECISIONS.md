@@ -5,9 +5,9 @@
 
 ## 2026-12-14 个人知识库方案 B
 
-用户已选定[个人资料与项目知识空间方案 B](dsh-plugin/35-knowledge-spaces-design.md)。通过知识空间显式授权工作区，维持原检索策略。M3-5 已恢复，[K0 / K1 记录](dsh-plugin/37-knowledge-spaces-k0-k1.md)覆盖主线对照、旧库迁移与本机服务层授权。默认继承权限的仿真文件仍可读，继续限用合成资料。工作台授权与 Q11 范围传递[待联审](protocols/changes/2026-12-14-knowledge-spaces-review.md)，DSH 资料能力保持关闭。M3-3 仍暂缓。
+用户已选定[个人资料与项目知识空间方案 B](dsh-plugin/35-knowledge-spaces-design.md)。通过知识空间显式授权工作区，维持原检索策略。M3-5 已恢复，[K0 / K1 记录](dsh-plugin/37-knowledge-spaces-k0-k1.md)覆盖主线对照、旧库迁移与本机服务层授权。默认继承权限的仿真文件仍可读，继续限用合成资料。工作台授权与 Q11 范围传递[待联审](protocols/changes/2026-12-14-knowledge-spaces-review.md)，DSH 资料预览默认关闭。M3-3 仍暂缓。
 
-[知识库存储权限复测](dsh-plugin/38-knowledge-storage.md)已验证新建私有目录、拒绝不安全旧库和未绑定 DSH 会话对 8 个合成样例文件的读写隔离。管理入口仍待鉴权，B13 未整体验收。
+[知识库存储权限复测](dsh-plugin/38-knowledge-storage.md)已验证新建私有目录、拒绝不安全旧库和未绑定 DSH 会话对 8 个合成样例文件的读写隔离。[K2 / K3](dsh-plugin/39-knowledge-spaces-k2-k3.md) 已在合成资料上验证两个管理入口、真实 DSH 宿主与离线模型替身、Chroma 查询和撤权。管理凭证、工作区范围与交付时点待联审，B13 的同权限进程隔离和完整 K4 未验收。
 
 ## 2026-12-13 M4 权限隔离与握手恢复
 

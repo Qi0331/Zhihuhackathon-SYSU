@@ -8,7 +8,7 @@
 
 首次使用个人记忆建议在 Windows 上使用 Python 3.13 和新的专用目录。旧目录 ACL 检查失败时应先核对权限，不会自动迁移存档。收到 MOSS 429 时网关会有限重试，等待超过预算会提示稍后再试。见[权限检查、重试和验证记录](../../docs/dsh-plugin/34-storage-and-moss-handshake.md)。
 
-开启资料库前请阅读[存储权限与复测](../../docs/dsh-plugin/38-knowledge-storage.md)。在 Windows 使用 Python 3.13+，通过 `-KnowledgeStore` 指定尚不存在的专用目录，由网关创建。旧目录权限不安全时仅停用资料库，不会改动原权限。管理入口尚未完成鉴权，仅限隔离合成样例。
+开启资料库前请阅读[存储权限与复测](../../docs/dsh-plugin/38-knowledge-storage.md)。在 Windows 使用 Python 3.13+，通过 `-KnowledgeStore` 指定尚不存在的专用目录，由网关创建。旧目录权限不安全时仅停用资料库，不会改动原权限。原生页和代理均需独立的 `QI_KNOWLEDGE_ADMIN_FILE`，配置与回退见 [K2 / K3 工作台与受控资料查询](../../docs/dsh-plugin/39-knowledge-spaces-k2-k3.md)。仅限隔离合成样例，工作区查询预览默认关闭。
 
 ## DSH 工作流工具
 

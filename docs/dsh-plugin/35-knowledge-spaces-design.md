@@ -1,6 +1,6 @@
 # 35 个人知识库与项目知识空间设计（方案 B）
 
-> 2026-12-14 · 用户已选定方案 B，暂不优化检索。本文是接入设计稿，数据结构、交互细节及新增接口待评审，知识服务内部已完成[K0 / K1 验证](37-knowledge-spaces-k0-k1.md)，跨模块接入待联审及联调。
+> 2026-12-14 · 用户已选定方案 B，暂不优化检索。本文是接入设计稿，数据结构、交互细节及新增接口待评审，知识服务内部已完成[K0 / K1 验证](37-knowledge-spaces-k0-k1.md)，[K2 / K3](39-knowledge-spaces-k2-k3.md) 已完成隔离预览验证，跨模块接口待联审。
 > [实施与验收计划](36-knowledge-spaces-plan.md) · [跨模块变更草案](../protocols/changes/2026-12-14-knowledge-spaces-review.md) · [现行 Q11 V1.0](../protocols/DSH_KNOWLEDGE_MEMORY_Q11.md)
 
 ## 1. 用户会看到什么
