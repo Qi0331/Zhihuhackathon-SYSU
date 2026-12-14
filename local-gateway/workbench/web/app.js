@@ -181,7 +181,13 @@ function showSessions() {
   }
   if (!list.children.length) list.textContent = term ? "没有匹配会话" : "暂无会话";
   for (const t of dsh.tasks) tasks.append(row(t.result_summary || t.task_id,taskStates[t.status] || "状态未知"));
-  if (!tasks.children.length) tasks.textContent = dsh.bound ? "暂无已记录任务" : "尚未绑定会话";
+  if (!tasks.children.length) {
+    tasks.textContent = dsh.bound ? "暂无已记录任务" : "尚未绑定会话";
+    if (device.desktop && dsh.bound) {
+      tasks.append(row("提交任务后请查看独立的「小七 · 确认桌面操作」窗口",
+        "按 Alt + Tab 查找，核对内容后 30 秒内输入窗口中的六位码。超时或语音打断后未发送，请先刷新核对。"));
+    }
+  }
 }
 function render() {
   const current = dsh.items?.find(s => s.session_id === dsh.bound);

@@ -62,6 +62,7 @@ export function createService({ store, controller, workspaceController = () => u
   let searchProbe;
   let inFlightGuidance;
   let closed = false;
+  let reportManual = true;
   let maintenanceFailed = false;
 
   function emit(type, sessionId, task, summary, seq, importance) {
@@ -69,6 +70,7 @@ export function createService({ store, controller, workspaceController = () => u
     const reporting = store.reporting();
     const needsUser = type === 'task.needs_user';
     const hasTask = task && type.startsWith('task.');
+    if (desktop && !reportManual && needsUser && !hasTask) return;
     store.append({
       type, occurred_at: now(), session_id: sessionId, task_id: hasTask ? task.task_id : null,
       level: importance ? 'L1' : needsUser ? 'L2' : null,
@@ -515,6 +517,7 @@ export function createService({ store, controller, workspaceController = () => u
 
   return {
     streams,
+    manual(enabled) { reportManual = enabled; },
     focus(sid) {
       return serialize(async () => {
         if (!desktop) throw new ApiError('CAPABILITY_UNAVAILABLE');

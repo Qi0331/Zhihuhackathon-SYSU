@@ -216,6 +216,8 @@ class Bridge:
             logging.getLogger(__name__).warning('Personal document search failed')
             result = {'error': '本机资料检索暂不可用'}
         if self.listening and self.speech_turn == turn:
+            if isinstance(getattr(self.dsh, 'stats', None), dict) and result.get('has_evidence'):
+                self.dsh.stats['knowledge_hits'] = self.dsh.stats.get('knowledge_hits', 0) + 1
             self.pending_results[call_id] = turn
             await self.moss_json({'action': 'conversation.item.create', 'item': {
                 'type': 'function_call_output', 'call_id': call_id,
@@ -400,6 +402,10 @@ class Bridge:
                         result = await control.cancel_prompt(args, call_id, current)
                     else:
                         result = await self.dsh.invoke(self.voice_id, call_id, name, args, current)
+                        if isinstance(getattr(self.dsh, 'stats', None), dict):
+                            stats = self.dsh.stats
+                            status = name + ('_ok' if result.get('ok') else '_failed')
+                            stats[status] = stats.get(status, 0) + 1
                         if (name == 'qi_submit_task' and current() and result.get('ok') is True
                                 and result.get('data', {}).get('status') == 'accepted'):
                             self.submitted_turn = turn
@@ -463,6 +469,8 @@ class Bridge:
         line = reply.caption[:reply.revealed][-18:]
         if line != reply.shown:
             reply.shown = line
+            if isinstance(getattr(self.dsh, 'stats', None), dict):
+                self.dsh.stats['captions'] = self.dsh.stats.get('captions', 0) + 1
             await self.device_json(dict(type="tts", state="sentence_start",
                                         epoch=reply.epoch, text=line))
 
@@ -606,6 +614,9 @@ class Bridge:
             if self.dsh_calls:
                 logging.getLogger(__name__).info('DSH invalidated by speech activity, playback=%s',
                                                  bool(self.inflight))
+            if self.dsh_calls and isinstance(getattr(self.dsh, 'stats', None), dict):
+                stats = self.dsh.stats
+                stats['speech_cancel'] = stats.get('speech_cancel', 0) + 1
             self.invalidate_calls()
             self.final_text = ''
             self.speech_turn += 1

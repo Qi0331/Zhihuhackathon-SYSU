@@ -62,6 +62,13 @@ async def verify(token_path, cloud=False):
     print('桌面白名单、绑定、焦点、事件心跳已核实。', flush=True)
     if cloud:
         try:
+            import tkinter
+            window = tkinter.Tk()
+            window.withdraw()
+            window.destroy()
+        except Exception:
+            raise LaunchError('无法创建本机确认窗口，检查 Python 的 Tk 组件和桌面权限。') from None
+        try:
             await check_moss(True)
         except Exception:
             raise LaunchError('MOSS 握手或工具配置失败，请检查网络、密钥和服务额度。') from None
@@ -135,9 +142,16 @@ def main():
     for name in ('QI_Q11_ORIGIN', 'QI_Q11_TOKEN_FILE', 'QI_DSH_ORIGIN', 'QI_DSH_API_TOKEN', 'QIMOSS_DEVICE_TOKEN'):
         os.environ.pop(name, None)
     try:
-        session = asyncio.run(verify(args.device, not args.check))
-        if not args.check:
+        while True:
+            session = asyncio.run(verify(args.device, not args.check))
+            if args.check:
+                break
             start(args.device, session)
+            if not sys.stdin.isatty() or not free(8765) or not free(8766):
+                break
+            choice = input('网关已退出。按 R 重新自检并复用本次密钥，直接回车结束本次测试。')
+            if choice.strip().lower() != 'r':
+                break
     except LaunchError as exc:
         print(str(exc))
         return 1

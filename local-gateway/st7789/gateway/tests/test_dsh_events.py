@@ -37,6 +37,15 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.box = Outbox(self.path)
         self.addCleanup(lambda: self.box.close())
 
+    async def test_replay_after_switching_back_uses_event_version_not_submission(self):
+        tools = SimpleNamespace(binding=AsyncMock(return_value=BOUND), session=AsyncMock(return_value={}))
+        service = Reports(tools, self.box)
+        self.box.enqueue(sample('old', binding_version_at_submit=2, binding_version_at_event=2))
+        self.assertIsNone(await service.prepare(self.box.pending(), None))
+        self.box.mark('old', 'obsolete')
+        self.box.enqueue(sample('new', binding_version_at_submit=2))
+        self.assertEqual(await service.prepare(self.box.pending(), None), ('结果', None))
+
     def test_policy(self):
         for notify in (True, False):
             for kind in ('task.completed', 'task.failed', 'task.cancelled', 'task.needs_user'):

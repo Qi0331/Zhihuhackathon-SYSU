@@ -75,9 +75,17 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
     LOG.info('Device connected; AEC reference configured: %s; playback window: %d', bool(hello.get('aec')), credits)
     if voice_ready is not None:
         voice_ready.set()
+    stats = getattr(dsh, 'stats', None)
+    if stats is not None:
+        stats['connections'] += 1
+        stats.update(aec=bool(hello.get('aec')), echo_control=bool(echo),
+                     echo_frames=0, filtered_frames=0, speech_during_playback=0)
+        stats['listening'] = False
+    first = receipt = None
     activity = {'last_receipt': asyncio.get_running_loop().time()}
 
     async def from_device():
+        nonlocal receipt
         recorded = 0
         async for message in device:
             if isinstance(message, str):
@@ -88,14 +96,41 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
                 part = message[:16000 * 2 * 60 - recorded]
                 record_mic.writeframesraw(part)
                 recorded += len(part)
+            frame = None
+            if stats is not None and isinstance(message, str) and isinstance(event, dict) and event.get('type') == 'playback.frame':
+                frame = bridge.inflight.get(event.get('frame'))
             await bridge.on_device(message)
+            if stats is not None and echo:
+                stats.update(echo_frames=echo.active_frames, filtered_frames=echo.filtered_frames)
+            if stats is not None and isinstance(message, str):
+                stats['listening'] = bridge.listening
+                if frame and frame.frame_id not in bridge.inflight:
+                    stats['frames'] += 1
+                    if receipt is not None and first is None:
+                        stats['first_receipt_ms'] = round((asyncio.get_running_loop().time() - receipt) * 1000)
+                        receipt = None
 
     async def from_moss():
+        nonlocal first, receipt
         async for message in moss:
             if isinstance(message, str):
                 event = json.loads(message)
                 if event.get('action') == 'response.audio.started':
                     activity['last_receipt'] = asyncio.get_running_loop().time()
+            if stats is not None:
+                if isinstance(message, str):
+                    action = event.get('action')
+                    if action == 'input.speech.started':
+                        first = receipt = None
+                        stats['speech'] += 1
+                        stats['speech_during_playback'] += int(bool(bridge.inflight))
+                    elif action == 'input.speech.stopped':
+                        first = receipt = asyncio.get_running_loop().time()
+                    elif action == 'response.interrupted':
+                        stats['interrupted'] += 1
+                elif first is not None:
+                    stats['first_audio_ms'] = round((asyncio.get_running_loop().time() - first) * 1000)
+                    first = None
             await bridge.on_moss(message)
 
     async def watchdog():
@@ -148,6 +183,8 @@ async def run(args) -> None:
         from dsh_tools import configured_tools
         try:
             dsh = configured_tools(token)
+            if os.getenv('QI_DSH_DESKTOP') == '1':
+                dsh.stats = dict(connections=0, speech=0, interrupted=0, frames=0, listening=False)
         except (ValueError, KeyError, TypeError, OSError):
             if os.getenv('QI_DSH_DESKTOP') == '1':
                 raise SystemExit('桌面插件未就绪，请检查 DSH、验收工作区及本机端口。') from None
@@ -252,6 +289,9 @@ async def run(args) -> None:
                               device=semaphore.locked(), voice=voice_ready.is_set(),
                               desktop=bool(dsh and os.getenv('QI_DSH_DESKTOP') == '1'),
                               reports=bool(reports and reports.ready.is_set()))
+                if getattr(dsh, 'stats', None) is not None:
+                    health['metrics'] = dict(dsh.stats, listening=voice_ready.is_set() and dsh.stats['listening'])
+                    health['delivery'] = reports.outbox.counts() if reports else {}
             return connection.respond(200, json.dumps(health))
         if request.path not in ('/', '/device'):
             return connection.respond(404, 'Not found\n')

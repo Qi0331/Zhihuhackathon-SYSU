@@ -125,7 +125,9 @@ def configured_tools(device_token):
     if env.get('QI_DSH_DESKTOP') == '1':
         from desktop_runtime import DesktopClient
         client = DesktopClient((device_token, env.get('MOSS_API_KEY', ''), env.get('DEEPSEEK_API_KEY', '')))
-        return DshTools(client, {client.workspace}, terminal_confirm)
+        tools = DshTools(client, {client.workspace}, None)
+        tools.confirm = tools.desktop_confirm
+        return tools
     client = DshClient(env.get('QI_DSH_ORIGIN', ''), env.get('QI_DSH_API_TOKEN', ''),
                        (device_token, env.get('MOSS_API_KEY', ''), env.get('DEEPSEEK_API_KEY', '')))
     allowed = {value.strip() for value in env.get('QI_WORKSPACE_IDS', '').split(',') if value.strip()}
@@ -141,6 +143,30 @@ class DshTools:
         self.allowed = frozenset(allowed)
         self.confirm = confirm
         self.lock = asyncio.Lock()
+
+    async def desktop_confirm(self, name, args, binding):
+        from desktop_confirm import ask
+        stats = getattr(self, 'stats', {})
+        def count(status):
+            key = 'confirm_' + status
+            stats[key] = stats.get(key, 0) + 1
+        count('requested')
+        try:
+            approved = await ask(name, args, binding, self.client.workspace)
+        except asyncio.CancelledError:
+            count('cancelled')
+            print('操作因语音、连接变化或撤回而失效，未发送。', flush=True)
+            raise
+        except TimeoutError:
+            count('expired')
+            print('确认超时，未发送。', flush=True)
+            raise
+        except OSError:
+            count('unavailable')
+            raise DshError('PERMISSION_DENIED') from None
+        count('approved' if approved else 'denied')
+        print('已确认，正在复核会话。' if approved else '已拒绝，未发送。', flush=True)
+        return approved
 
     async def binding(self):
         data = pick(await self.http('GET', '/binding'), BINDING)

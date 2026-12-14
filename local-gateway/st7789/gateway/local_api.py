@@ -68,6 +68,15 @@ def create_local_api(knowledge, reminders, *, owner_id="local-user", candidates=
 
         def _dispatch(self):
             if not self._allowed():
+                # Closing with a queued POST body can reset the connection on
+                # Windows before the caller receives 403. Never parse that body.
+                size = self.headers.get('Content-Length', '')
+                if size.isascii() and size.isdigit() and len(size) <= 7 and 0 < int(size) <= 65536:
+                    self.connection.settimeout(1)
+                    try:
+                        self.rfile.read(int(size))
+                    except OSError:
+                        pass
                 self._send(403, {"error": "只允许本机页面访问"})
                 return
             parsed = urlsplit(self.path)

@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openStore } from '../lib/store.mjs';
+import { desktopCommand } from '../lib/desktop.mjs';
 import { createService } from '../lib/service.mjs';
 
 test('desktop scopes lists, focus and stale task attempts to a single unarchived workspace', async t => {
@@ -37,6 +38,13 @@ test('desktop scopes lists, focus and stale task attempts to a single unarchived
   await service.focus('archived');
   assert.equal(store.binding().session_id, null);
   await service.focus('second');
+  const command = desktopCommand(service, store, { 'sync-view': true }, () => 'second');
+  const run = (id, rawInput) => command.handler({ agent: { id }, rawInput });
+  assert.equal((await run('private', 'unbind')).kind, 'error');
+  assert.equal((await run('second', 'set sync-view off')).kind, 'success');
+  assert.equal((await run('second', 'mode detailed')).kind, 'success');
+  assert.equal(store.reporting().mode, 'detailed');
+  assert.doesNotMatch((await run('second', 'status')).text, /second|private/);
   await assert.rejects(service.route({ method: 'POST', path: '/tasks', key: 'once',
     body: { instruction: 'synthetic', expected_binding_version: v } }),
     e => e.detail?.code === 'BINDING_VERSION_CONFLICT');

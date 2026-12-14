@@ -18,11 +18,12 @@ export function connectDesktop(ctx, options, service, store) {
   const file = join(options.dataDir, 'runtime.json');
   const instance = randomUUID();
   let workspace, command, last, timer, closed = false, active = false;
+  const settings = { 'click-bind': true, 'sync-view': true, 'manual-turns': true };
   const pending = new Set();
   const wake = () => { for (const finish of pending) finish(); };
   function open() {
     const binding = store.binding();
-    command = binding.session_id ? { sessionId: binding.session_id, version: binding.binding_version } : null;
+    command = settings['sync-view'] && binding.session_id ? { sessionId: binding.session_id, version: binding.binding_version } : null;
     wake();
   }
   async function initialize() {
@@ -77,7 +78,7 @@ export function connectDesktop(ctx, options, service, store) {
       if (sid !== null && (typeof sid !== 'string' || !sid || sid.length > 256)) throw Error();
       command = null;
       last = undefined;
-      last = await service.focus(sid);
+      last = settings['click-bind'] ? await service.focus(sid) : sid;
       return {};
     });
     const poll = register('poll', async (_, signal) => {
@@ -92,13 +93,60 @@ export function connectDesktop(ctx, options, service, store) {
         pending.add(finish);
         signal.addEventListener('abort', finish, { once: true });
       });
-      if (closed || signal.aborted || !command || command.version !== store.binding().binding_version) return null;
+      if (closed || signal.aborted || !settings['sync-view'] || !command || command.version !== store.binding().binding_version) return null;
       const next = command;
       command = null;
       return next;
     });
     scope.effect(() => () => { report(); poll(); wake(); });
   });
+  ctx.inject(['commands'], scope => {
+    const unregister = scope.commands.register(desktopCommand(service, store, settings, () => last));
+    scope.effect(() => unregister);
+  });
   return { open, focused: () => !!last && last === store.binding().session_id,
     close() { closed = true; clearInterval(timer); wake(); } };
+}
+
+// Local DSH slash commands never expose a session ID or submit a task.
+export function desktopCommand(service, store, settings, current) {
+  const hint = 'status | bind | unbind | mode brief|detailed | set click-bind|sync-view|manual-turns on|off|reset';
+  return {
+    name: 'qi',
+    description: '小七验收会话和汇报模式',
+    input: { hint },
+    async handler(invocation) {
+      const [action = 'status', key, value, extra] = String(invocation.rawInput || '').trim().split(/\s+/).filter(Boolean);
+      const ok = text => ({ kind: 'success', text });
+      const invalid = { kind: 'error', text: '请检查 /qi help、验收工作区和当前绑定。' };
+      const binding = store.binding();
+      const sid = invocation.agent?.id;
+      try {
+        if (action === 'help') return ok('/qi ' + hint);
+        if (action === 'status') return ok([
+          binding.session_id ? '已绑定' : '未绑定', '版本 ' + binding.binding_version,
+          current() && current() === binding.session_id ? '焦点一致' : '焦点未对齐', store.reporting().mode,
+          ...Object.entries(settings).map(([name, on]) => name + '=' + (on ? 'on' : 'off')),
+        ].join(' · '));
+        if (extra || !sid || sid !== current()) return invalid;
+        await service.route({ method: 'GET', path: '/sessions/:id', sessionId: sid });
+        if (binding.binding_version !== store.binding().binding_version || current() !== sid) return invalid;
+        if (action === 'set' && Object.hasOwn(settings, key) && ['on', 'off', 'reset'].includes(value)) {
+          settings[key] = value !== 'off';
+          if (key === 'manual-turns') service.manual(settings[key]);
+          return ok('本次桌面运行已更新 ' + key);
+        }
+        if (action === 'mode' && !value && ['brief', 'detailed'].includes(key)) {
+          await service.route({ method: 'PUT', path: '/reporting-mode', body: { mode: key }, key: randomUUID() });
+          return ok('汇报模式已切换为 ' + key);
+        }
+        if (key || !['bind', 'unbind'].includes(action)) return invalid;
+        const bind = action === 'bind';
+        if (!bind && sid !== binding.session_id) return invalid;
+        await service.route({ method: bind ? 'PUT' : 'POST', path: bind ? '/binding' : '/binding/unbind',
+          key: randomUUID(), body: { ...(bind ? { session_id: sid } : {}), expected_binding_version: binding.binding_version } });
+        return ok(bind ? '已绑定当前验收会话' : '已解除绑定，任务继续运行');
+      } catch { return invalid; }
+    },
+  };
 }
