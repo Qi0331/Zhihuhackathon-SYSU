@@ -25,7 +25,7 @@ assert.ok(!values.flash || (live && !values.rewrite && !values.progress), 'Run -
 assert.ok(!values.rewrite || (live && !values.progress), 'Run --rewrite only with --work-model');
 assert.ok(!progress || !(values.m1 || values.m2 || values.m3 || values.m4 || values.q11), 'Run --progress separately');
 const credentials = join(homedir(), '.dsh', '.credentials.yaml');
-assert.ok(!live || ((values.voice || progress) && existsSync(credentials)), '--work-model requires --m4 --voice, --progress, --flash or --rewrite and DSH login');
+assert.ok(!live || ((values.voice || progress || values.spaces) && existsSync(credentials)), '--work-model requires --m4 --voice, --progress, --flash, --rewrite or --spaces and DSH login');
 assert.ok(!values.voice || values.m4, '--voice requires --m4');
 const integration = values.m2 || values.m1 || values.m4;
 assert.ok(values['desktop-exe'] && values.bundle, 'Usage: node test/run-m0.mjs --desktop-exe <path> --bundle <tgz>');
@@ -42,7 +42,7 @@ const checkAccess = values['check-permissions'] || values['check-protected'];
 if (checkAccess) assert.ok(values.q11 && /^qi-access-[a-f0-9]{24}$/.test(process.env.QI_TEST_ACCESS), 'Use run-q11.py');
 const isolatedCwd = live || progress ? join(root, 'workspace') : checkAccess ? join(dirname(process.env.QI_TEST_Q11_FILE), 'workspace') : undefined;
 if (isolatedCwd) await mkdir(isolatedCwd);
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(DSH_|QI_DSH_|QI_Q11_|DEEPSEEK_|MOSS_|QIMOSS_)/i.test(key)));
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(DSH_|QI_DSH_|QI_Q11_|QI_KNOWLEDGE_|QI_TEST_SPACE_MODEL|DEEPSEEK_|MOSS_|QIMOSS_)/i.test(key)));
 Object.assign(env, {
   ELECTRON_RUN_AS_NODE: '1',
   DSH_HOME: join(root, 'home'),
@@ -55,6 +55,7 @@ if (values.m4) env.QI_DSH_M4 = '1';
 if (values.flash) env.QI_DSH_FLASH = '1';
 else if (values.rewrite) env.QI_DSH_REWRITE = '1';
 else if (progress) env.QI_DSH_PROGRESS = live ? 'live' : 'fixture';
+else if (live && values.spaces) env.QI_TEST_SPACE_MODEL = '1';
 else if (live) env.QI_DSH_M4_MODEL = '1';
 let mossKey;
 if (values.dialogue) {
@@ -127,7 +128,7 @@ await execute(executable, [...dshArgs, 'plugin', ...profile, 'add', bundle,
   '--store-dir', '.pnpm-store', '--node-linker', 'hoisted', '--ignore-scripts', '--offline'], 'Install bundle');
 const patch = join(root, 'native.patch.yml');
 const fixture = values.flash ? 'flash-host.mjs' : values.rewrite ? 'rewrite-host.mjs' : progress ? 'progress-host.mjs'
-  : live ? 'm4-model.mjs' : values.m3 ? 'm3-host.mjs' : integration ? 'm1-host.mjs' : 'native-contract.mjs';
+  : live && !values.spaces ? 'm4-model.mjs' : values.m3 ? 'm3-host.mjs' : integration ? 'm1-host.mjs' : 'native-contract.mjs';
 const isolate = { credentials: 'qi-m4-model' };
 await writeFile(patch, JSON.stringify([
   ...(live ? [{ id: 'deepseek-account', isolate }, { id: 'agent-instructions', disabled: true },
@@ -172,6 +173,14 @@ function launch() {
 async function stopHost() {
   if (!ended) host.child.kill();
   await host.closed;
+  if (values.spaces) {
+    const file = join(dirname(process.env.QI_TEST_Q11_FILE), 'granted');
+    if (existsSync(file)) {
+      const codes = JSON.parse(await readFile(file, 'utf8'));
+      const markers = [...codes, '紫色河马', '同步批次代号', '接口说明.md', '私人代号'];
+      assert.ok(!host.lines.some(line => markers.some(marker => line.includes(marker))), 'Knowledge markers in host diagnostics');
+    }
+  }
   if (!live && !progress && !values.spaces) await writeFile(join(root, `host-${launchNumber}.log`), `${host.lines.join('\n')}\n`);
 }
 
@@ -194,7 +203,7 @@ async function ready() {
 
 async function readM3(stage) {
   const path = join(root, `m3-${stage}.json`);
-  await waitFor(() => existsSync(path), `M3 fixture did not finish ${stage}`, 90_000);
+  await waitFor(() => existsSync(path), `M3 fixture did not finish ${stage}`, values.spaces && live ? 300_000 : 90_000);
   const result = JSON.parse(await readFile(path, 'utf8'));
   assert.equal(result.failure, undefined, result.failure);
   return result;
@@ -242,7 +251,7 @@ try {
     report = { samples: results.length, candidates: results.filter(row => row.candidate).length };
   } else if (values.spaces) {
     report = await readM3('initial');
-    assert.ok(report.scoped && report.revoked);
+    if (!report.scoped || !report.strict || !report.revoked || !report.denied) process.exitCode = 1;
   } else if (values.m3) {
     report = { initial: await readM3('initial') };
     for (const stage of ['restart', 'unconfigured']) {

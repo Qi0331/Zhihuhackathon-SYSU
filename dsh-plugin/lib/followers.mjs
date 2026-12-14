@@ -165,6 +165,7 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
     if (!turn?.taskId || data.interrupted || !Array.isArray(content) ||
         !content.some(part => part?.type === 'text' && typeof part.text === 'string' && part.text.trim())) return;
     turn.answered = true; // Existing experience evidence, independent of excerpt eligibility.
+    if (store.hasKnowledge(slot.id)) return;
     if (!turn.exclusive || turn.uncertainSource || data.turn !== turn.number || data.step !== turn.step ||
         !Number.isSafeInteger(turn.step) || Object.keys(turn.tools).length || Object.keys(turn.approvals).length) return;
     const binding = store.binding();
@@ -334,7 +335,7 @@ export function createFollowers({ store, controller, emit, accept, isGuiding, ex
         ['step/start', 'tool/call', 'tool/result', 'assistant/message'].includes(type)) {
       const binding = store.binding();
       if (binding.session_id !== id) delete turn.progress;
-      else if (!turn.uncertainSource || type !== 'assistant/message') evaluateProgress(turn, event, binding.binding_version,
+      else if (type !== 'assistant/message' || (!turn.uncertainSource && !store.hasKnowledge(id))) evaluateProgress(turn, event, binding.binding_version,
         summarize && type === 'assistant/message' && !data.interrupted ? publicText(data.message?.content, true) : undefined);
     }
     state.cursor = seq;

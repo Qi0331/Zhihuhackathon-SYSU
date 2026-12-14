@@ -55,6 +55,11 @@ export async function summarize({ host, sessionId, store, pending }) {
     }
   }
 
+  // Direct children can return evidence to their parent outside this snapshot.
+  if (store.hasKnowledge(sessionId)) {
+    lastAssistant = '';
+    unknowns.push('会话含授权资料，助手原文请在 DSH 中查看。');
+  }
   const tasks = store.tasks(sessionId, undefined, 20);
   const completed = completedTurns ? [`最近的会话记录中有 ${completedTurns} 轮正常结束。`] : [];
   const completedTasks = tasks.filter((task) => task.status === 'completed').length;

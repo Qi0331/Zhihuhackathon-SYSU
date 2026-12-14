@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { createService } from '../lib/service.mjs';
 import { flashSummary } from '../lib/flash.mjs';
 import { finalExcerpt, progressExcerpt } from '../lib/result-excerpt.mjs';
+import { summarize as handover } from '../lib/handover.mjs';
 import { openStore } from '../lib/store.mjs';
 import { createObservation, timing } from './fixtures/progress-observation.mjs';
 
@@ -94,6 +95,7 @@ async function replay(t, mode, trace, summarize) {
       const target = start + ms;
       while (Date.now() < target) t.mock.timers.tick(Math.min(target - Date.now(), 1000 - Date.now() % 1000));
       switch (kind) {
+        case 'evidence': store.markKnowledge('A'); break;
         case 'tick': await setImmediate(); break;
         case 'text': await event('assistant/message', { message: { content: [{ type: 'text', text: value }] } }); break;
         case 'message': await event('assistant/message', value); break;
@@ -397,5 +399,40 @@ test('only detailed mode notifies ordinary text, duplicates after cooldown are s
     assert.deepEqual(events.map(e => [e.type, e.summary, e.notify]), [
       ['task.progress', text, mode === 'detailed'], ['task.completed', '交付未执行。', true],
     ]);
+  }
+});
+
+test('knowledge-derived conclusions stay out of Flash, checkpoints, reports and task reads', async t => {
+  const inputs = [];
+  const { events, task } = await replay(t, 'detailed', [
+    [0, 'call', 'doc', 'qi_knowledge_search'], [1, 'evidence'], [2, 'result', 'doc'],
+    [3, 'step'], [4, 'text', '已找到合成私文。'], [5, 'step'], [6000, 'tick'],
+    [6001, 'text', '已确认合成私文。'], [6002, 'end'],
+  ], async text => { inputs.push(text); return text; });
+  assert.deepEqual(inputs, []);
+  assert.doesNotMatch(JSON.stringify([events, task]), /合成私文/);
+  assert.equal(task.status, 'completed');
+});
+
+test('knowledge protection survives reopen and removes derived handover text only from that session', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'qi-handover-'));
+  let store = openStore(dir);
+  try {
+    store.markKnowledge('A');
+    store.close();
+    store = openStore(dir);
+    const host = { async *follow() {
+      yield { type: 'snapshot', cursor: 2, records: [
+        { event: { type: 'user/message', data: { source: { kind: 'user' }, content: '整理样例' } } },
+        { event: { type: 'assistant/message', data: { message: { content: '下一步：检查合成私文' } } } },
+      ] };
+    } };
+    const summary = await handover({ host, sessionId: 'A', store });
+    assert.equal(summary.goal, '整理样例');
+    assert.doesNotMatch(JSON.stringify(summary), /合成私文/);
+    assert.deepEqual((await handover({ host, sessionId: 'B', store })).remaining, ['检查合成私文']);
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });

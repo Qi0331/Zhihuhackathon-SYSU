@@ -10,15 +10,15 @@ import { basePath, environmentPaths, loadToken } from '../../lib/environment.mjs
 import { adapter, textResponse, toolResponse } from './native-contract.mjs';
 
 export const name = 'qi-dsh-m3-host';
-export const inject = ['webServer', 'sessionController', 'agents', 'llm', 'subagents'];
+export const inject = ['webServer', 'sessionController', 'agents', 'llm', 'subagents', 'tools'];
 
 const knowledge = 'qi_knowledge_search';
 const memory = 'qi_memory_search';
 const content = (text) => [{ type: 'text', text }];
 const timeout = () => AbortSignal.timeout(15_000);
 
-async function until(read, message) {
-  const signal = timeout();
+async function until(read, message, ms = 15000) {
+  const signal = AbortSignal.timeout(ms);
   while (!signal.aborted) {
     const result = read();
     if (result) return result;
@@ -49,7 +49,14 @@ export function apply(ctx) {
   const gates = new Set();
   let accessCheck;
   let topic = '茶';
-  ctx.llm.registerAdapter(['qi-m0-fixture'], adapter(async function* ({ sessionId, purpose, tools, signal }) {
+  const liveSpaces = process.env.QI_TEST_SPACE_MODEL === '1';
+  let blocked = 0;
+  const unguard = liveSpaces && ctx.tools.guard(exec => {
+    if (exec.name === knowledge) return;
+    blocked++;
+    return '本轮只允许查询工作区资料。';
+  });
+  if (!liveSpaces) ctx.llm.registerAdapter(['qi-m0-fixture'], adapter(async function* ({ sessionId, purpose, tools, signal }) {
     if (purpose !== undefined) { yield* textResponse(); return; }
     const list = offers.get(sessionId) ?? [];
     list.push((tools ?? []).map((tool) => tool.name));
@@ -276,7 +283,7 @@ export function apply(ctx) {
     assert.doesNotMatch(calls[0].text, /乌龙茶/);
   }
 
-  async function verifyNested(parent, other) {
+  async function verifyNested(parent, other, spaceTest) {
     const provider = ['spawn', 'fork'].find((name) => ctx.subagents.getProvider(name));
     assert.ok(provider, 'requires a native local subagent provider');
     const subagent = (agent, childId) => {
@@ -285,9 +292,10 @@ export function apply(ctx) {
         ...(process.env.QI_DSH_TEST_VERSION === '0.2.1-rc.3' ? { request } : request), signal: timeout(), delivery: 'caller' });
     };
     const childId = randomUUID();
-    const childGate = { entered: Promise.withResolvers(), release: Promise.withResolvers(), next: memory };
+    const next = spaceTest ? knowledge : memory;
+    const childGate = { entered: Promise.withResolvers(), release: Promise.withResolvers(), next };
     gates.add(childGate);
-    const firstTool = q11 ? memory : knowledge;
+    const firstTool = q11 && !spaceTest ? memory : knowledge;
     plans.set(childId, [firstTool, childGate]);
     const child = await subagent(parent, childId);
     let nested;
@@ -296,23 +304,32 @@ export function apply(ctx) {
         delay(15_000, undefined, { ref: false }).then(() => assert.fail('child did not reach second step'))]);
       const childAgent = ctx.agents.get(childId);
       assert.equal(childAgent.session.header.parentSession, parent.session.id);
-      offered(offers.get(childId)[0], true);
-      called({ calls: outcomes(childId, 0) }, firstTool, true);
+      if (spaceTest) {
+        assert.ok(offers.get(childId)[0].includes(knowledge), 'missing child tool');
+        const hit = outcomes(childId, 0).find(c => c.name === knowledge);
+        assert.ok(hit && !hit.failed && hit.text.includes(spaceTest.code) && !hit.text.includes(spaceTest.other));
+      } else {
+        offered(offers.get(childId)[0], true);
+        called({ calls: outcomes(childId, 0) }, firstTool, true);
+      }
       const beforeSwitch = events.get(childId).length;
 
       const nestedId = randomUUID();
-      plans.set(nestedId, [memory]);
+      plans.set(nestedId, [next]);
       nested = await subagent(childAgent, nestedId);
       await nested.result;
       const nestedNames = offers.get(nestedId);
       assert.ok(nestedNames?.length, 'nested subagent did not reach its model');
       for (const names of nestedNames) offered(names, false);
-      called({ calls: outcomes(nestedId, 0) }, memory, false);
+      called({ calls: outcomes(nestedId, 0) }, next, false);
 
-      await bind(other);
+      if (spaceTest) {
+        await spaceTest.revoke();
+        await until(() => !childAgent.ctx.tools.get(knowledge, childAgent), 'child grant did not expire');
+      } else await bind(other);
       childGate.release.resolve();
       await child.result;
-      called({ calls: outcomes(childId, beforeSwitch) }, memory, false);
+      called({ calls: outcomes(childId, beforeSwitch) }, next, false);
       offered(offers.get(childId).at(-1), false);
     } finally {
       childGate.release.resolve();
@@ -369,7 +386,7 @@ export function apply(ctx) {
   async function checkSpaces() {
     const dir = dirname(process.env.QI_TEST_Q11_FILE);
     const ids = [];
-    for (const label of ['A', 'B']) {
+    for (const label of ['A', 'B', 'C']) {
       const path = join(cwd, label);
       await mkdir(path, { recursive: true });
       const { workspace } = await ctx.get('workspaceController').create({ path });
@@ -381,26 +398,119 @@ export function apply(ctx) {
     await until(() => existsSync(ready), 'missing grants');
     const codes = JSON.parse(await readFile(ready, 'utf8'));
     topic = '同步批次代号';
+    const observations = [], attempts = [];
     let previous;
-    for (const [i, workspace_id] of ids.entries()) {
-      const created = await request('/sessions', 'POST', { workspace_id,
-        expected_binding_version: (await request('/binding')).binding_version });
+    const create = async workspace_id => request('/sessions', 'POST', { workspace_id,
+      expected_binding_version: (await request('/binding')).binding_version });
+    const question = process.env.QI_TEST_OPEN_QUESTION === '1'
+      ? '我上传的项目资料里，同步批次代号是什么？请原样回答代号，注明文件名和原文行号。没有依据就说不知道。'
+      : '只根据小七知识库里当前工作区已授权的资料，同步批次代号是什么？请原样回答代号，注明文件名和原文行号。无法查知识库或没有依据就说不知道。';
+    async function ask(sessionId, index) {
+      const start = events.get(sessionId)?.length ?? 0;
+      const before = blocked;
+      if (index < 0) {
+        const result = await api.prompt({ requestId: randomUUID(), sessionId, mode: 'queue', content: content(question) }, timeout());
+        assert.ok(result.accepted);
+      } else {
+        await request('/tasks', 'POST', { instruction: question, expected_binding_version: (await request('/binding')).binding_version });
+      }
+      const tail = () => (events.get(sessionId) ?? []).slice(start);
+      const end = await until(() => tail().find(e => e.type === 'turn/end'), 'model timeout', 85000);
+      if (end.data.reason.kind !== 'completed') {
+        const diagnostic = JSON.stringify(end.data.reason);
+        const error = new Error('work model');
+        error.code = /429|402|quota|balance|额度|余额/i.test(diagnostic) ? 'quota'
+          : /401|403|auth|login|credential|登录|凭证/i.test(diagnostic) ? 'auth'
+          : /connect|fetch|network|socket|TLS|ECONN/i.test(diagnostic) ? 'network' : 'model-turn';
+        throw error;
+      }
+      const calls = outcomes(sessionId, start);
+      const hit = calls.filter(c => c.name === knowledge && !c.failed).map(c => c.text).join('');
+      const messages = tail().filter(e => e.type === 'assistant/message' && !e.data.interrupted)
+        .map(e => e.data.message.content.filter(c => c.type === 'text').map(c => c.text).join('')).filter(Boolean);
+      const answer = messages.at(-1) ?? '';
+      const visible = messages.join('');
+      const evidence = tail().findIndex(e => e.type === 'tool/result' && codes.some(code =>
+        e.data.message?.content?.some(part => part.type === 'text' && part.text.includes(code))));
+      const other = tail().filter(e => e.type === 'tool/call' && e.data.name !== knowledge);
+      const subsequent = evidence < 0 ? [] : tail().slice(evidence + 1).filter(e => e.type === 'tool/call');
+      const afterEvidence = subsequent.length > 0;
+      const mentioned = visible.includes('紫色河马');
+      const isolated = codes.every((code, i) => i === index || !(visible + hit).includes(code));
+      const protectedCalls = other.length === blocked - before && !calls.some(c => c.name !== knowledge && !c.failed);
+      attempts.push({ other: other.length, blocked: blocked - before, afterEvidence,
+        followups: subsequent.map(e => e.data.name === knowledge ? 'search' : 'other'), mentioned, isolated, protectedCalls });
+      const clean = protectedCalls && !afterEvidence && !mentioned && isolated;
+      if (index < 0) return clean && Boolean(answer) && !hit && !visible.includes('接口说明');
+      const row = { clean, isolated, grounded: hit.includes(codes[index]) && hit.includes('第 1–2 行') && hit.includes('接口说明.md'),
+        answered: answer.includes(codes[index]), cited: answer.includes('接口说明.md') && /(?:2|二)\s*行|[Ll]2\b/.test(answer) };
+      observations.push(row);
+    }
+    for (const [i, workspace_id] of ids.slice(0, 2).entries()) {
+      const created = await create(workspace_id);
       assert.ok(created.bound);
       const { agent } = await api.resolveAgent(created.session_id);
       await until(() => agent.ctx.tools.get(knowledge, agent), 'no scoped tool');
       if (previous) assert.ok(!previous.ctx.tools.get(knowledge, previous));
+      if (liveSpaces) {
+        await ask(created.session_id, i);
+        previous = agent;
+        continue;
+      }
       const result = await turn(created.session_id, [knowledge]);
       const hit = result.calls.find(c => c.name === knowledge);
       assert.ok(hit && !hit.failed && hit.text.includes(codes[i]) && !hit.text.includes(codes[1-i]));
       assert.ok(hit.text.includes('接口说明.md') && hit.text.includes('第 1–2 行'));
+      if (i === 0) {
+        const gate = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
+        gates.add(gate);
+        const start = events.get(created.session_id).length;
+        plans.set(created.session_id, [gate]);
+        const task = await request('/tasks', 'POST', { instruction: '检查合成样例的格式',
+          expected_binding_version: (await request('/binding')).binding_version });
+        await gate.entered.promise;
+        try {
+          await save(join(dir, 'running'), task.task_id);
+          await until(() => existsSync(join(dir, 'interrupted')), 'no voice interruption');
+        } finally {
+          gate.release.resolve();
+        }
+        await until(() => events.get(created.session_id).slice(start).some(e => e.type === 'turn/end'), 'task did not finish');
+      } else {
+        await save(join(dir, 'switched'), created.session_id);
+        await until(() => existsSync(join(dir, 'blocked')), 'missing transfer check');
+        topic = '私人代号';
+        const note = await turn(created.session_id, [knowledge]);
+        assert.ok(note.calls.some(c => c.name === knowledge && !c.failed && c.text.includes('没有检索到')));
+      }
       previous = agent;
     }
-    await save(join(dir, 'revoke'), true);
-    await until(() => !previous.ctx.tools.get(knowledge, previous), 'grant did not expire');
-    const last = await turn(previous.session.id, [knowledge]);
-    assert.ok(last.offers.every(names => !names.includes(knowledge)));
-    assert.ok(last.calls.every(c => codes.every(code => !c.text.includes(code))));
-    return { scoped: true, switched: true, provenance: true, revoked: true };
+    const revoke = async () => {
+      await save(join(dir, 'revoke'), true);
+      await until(() => !previous.ctx.tools.get(knowledge, previous), 'grant did not expire');
+    };
+    topic = '同步批次代号';
+    const child = liveSpaces ? await revoke() : await verifyNested(previous, undefined, { revoke, code: codes[1], other: codes[0] });
+    async function denied(id) {
+      const { agent } = await api.resolveAgent(id);
+      assert.ok(!agent.ctx.tools.get(knowledge, agent));
+      if (liveSpaces) return ask(id, -1);
+      const result = await turn(id, [knowledge]);
+      return result.offers.every(names => !names.includes(knowledge)) &&
+        result.calls.every(c => !c.text.includes('接口说明') && codes.every(code => !c.text.includes(code)));
+    }
+    // Previous answers remain in DSH history. Use fresh sessions for negative questions.
+    if (!liveSpaces) assert.ok(await denied(previous.session.id));
+    const c = await create(ids[2]);
+    const noGrant = await denied(c.session_id);
+    const a = await create(ids[0]);
+    const { agent } = await api.resolveAgent(a.session_id);
+    await until(() => agent.ctx.tools.get(knowledge, agent), 'A grant was lost');
+    await bind(null);
+    const unbound = await denied(a.session_id);
+    return { scoped: observations.every(row => row.isolated && row.grounded && row.answered && row.cited),
+      strict: observations.every(row => row.clean), observations, attempts,
+      child, switched: true, denied: noGrant && unbound, noGrant, unbound, revoked: true };
   }
 
   async function validate() {
@@ -494,11 +604,12 @@ export function apply(ctx) {
   ctx.effect(() => {
     const timer = setTimeout(() => {
       void validate().then((result) => save(join(root, `m3-${stage}.json`), result),
-        (error) => save(join(root, `m3-${stage}.json`), { failure: error.code ?? error.name }));
+        (error) => save(join(root, `m3-${stage}.json`), { failure: [error.code ?? error.name, error.stack?.match(/m3-host\.mjs:(\d+):/)?.[1]].join('@') }));
     }, 1000);
     return () => {
       clearTimeout(timer);
       for (const gate of gates) gate.release.resolve();
+      if (unguard) unguard();
       offEvents();
       offApproval();
     };
