@@ -14,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 from .index import KnowledgeIndex
+from .spaces import KnowledgeSpaces, Workspace, identity, invalidate
 from .parsers import MAX_BYTES, ParsedDocument, parse_document
 
 
@@ -25,10 +26,7 @@ def _now() -> str:
 
 
 def _owner(value: str) -> str:
-    owner = str(value).strip()
-    if not owner:
-        raise ValueError("owner_id 不能为空")
-    return owner
+    return identity(value)
 
 
 def _chunk_text(parsed: ParsedDocument, *, document_id: str, owner_id: str, version: int) -> list[dict[str, Any]]:
@@ -125,11 +123,15 @@ class KnowledgeBase:
             CREATE INDEX IF NOT EXISTS idx_documents_owner ON documents(owner_id, status);
             CREATE INDEX IF NOT EXISTS idx_chunks_document ON chunks(document_id, version);
         """)
+        self.spaces = KnowledgeSpaces(self.db, self._lock)
         self.index = index if index is not None else KnowledgeIndex(self.root / "chroma", model_name)
         self.reconcile()
 
     def close(self) -> None:
-        self.db.close()
+        with self._lock:
+            self.db.close()
+            if isinstance(self.index, KnowledgeIndex):
+                self.index.close()
 
     def _write_file(self, document_id: str, version: int, data: bytes) -> str:
         relative = f"files/{document_id}-v{version}.bin"
@@ -238,6 +240,7 @@ class KnowledgeBase:
             )]
             with self.db:
                 self.db.execute("UPDATE documents SET status='deleting' WHERE document_id=?", (document_id,))
+                invalidate(self.db, row["owner_id"])
             self.index.delete(chunk_ids)
             with self.db:
                 self.db.execute("DELETE FROM documents WHERE document_id=?", (document_id,))
@@ -269,6 +272,7 @@ class KnowledgeBase:
                         (label, parsed.filename, parsed.media_type, hashlib.sha256(data).hexdigest(), version, relative, _now(), document_id),
                     )
                     self.db.execute("DELETE FROM chunks WHERE document_id=? AND version<?", (document_id, version))
+                    invalidate(self.db, owner)
             except Exception:
                 try:
                     self.index.delete([item["chunk_id"] for item in chunks])
@@ -301,54 +305,78 @@ class KnowledgeBase:
             if document_id is not None:
                 self._ready(owner, document_id)
             candidates = self.index.search(question, owner, document_id)
-            terms = _query_terms(question)
-            results: list[tuple[int, float, dict[str, Any]]] = []
-            for candidate in candidates:
-                row = self.db.execute(
-                    """SELECT c.*, l.page, l.paragraph, d.title, d.filename, d.media_type, d.source_path, d.sha256
-                       FROM chunks c JOIN documents d ON d.document_id=c.document_id
-                       LEFT JOIN chunk_locations l ON l.chunk_id=c.chunk_id
-                       WHERE c.chunk_id=? AND c.owner_id=? AND d.owner_id=? AND d.status='ready'
-                         AND c.version=d.version""",
-                    (candidate["chunk_id"], owner, owner),
-                ).fetchone()
-                if row is None or (document_id is not None and row["document_id"] != document_id):
-                    continue
-                overlap = len(terms & _terms(row["text"]))
-                # 保守阈值：只共享常见的一个词组时不把片段当成充分证据。
-                if not terms or overlap * 5 < len(terms) * 3:
-                    continue
-                try:
-                    raw = (self.root / row["source_path"]).read_bytes()
-                except OSError:
-                    continue
-                if hashlib.sha256(raw).hexdigest() != row["sha256"]:
-                    continue
-                try:
-                    parsed = parse_document(row["filename"], raw)
-                except (ValueError, RuntimeError):
-                    continue
-                if parsed.text[row["start_char"]:row["end_char"]] != row["text"]:
-                    continue
-                if not any(span.start_char <= row["start_char"] and row["end_char"] <= span.end_char
-                           and span.page == row["page"] and span.paragraph == row["paragraph"]
-                           and (span.section is None or span.section == row["section"])
-                           for span in parsed.spans):
-                    continue
-                result = {
-                    "document_id": row["document_id"], "chunk_id": row["chunk_id"],
-                    "title": row["title"], "filename": row["filename"],
-                    "content": row["text"],
-                    "location": {
-                        "start_char": row["start_char"], "end_char": row["end_char"],
-                        "start_line": row["start_line"], "end_line": row["end_line"],
-                        "section": row["section"], "page": row["page"],
-                        "paragraph": row["paragraph"],
-                    },
-                }
-                results.append((overlap, float(candidate.get("distance") or 0), result))
-            results.sort(key=lambda item: (-item[0], item[1]))
-            return [item[2] for item in results[:top_k]]
+            return self._rank(owner, question, candidates, top_k, document_id=document_id)
+
+    def search_workspace(self, owner_id: str, workspace: Workspace, query: str, *,
+                         top_k: int = 5) -> list[dict[str, Any]]:
+        """Internal restricted path. The trusted caller resolves the workspace, never the model."""
+        owner = _owner(owner_id)
+        revision, versions = self.spaces.authorized(owner, workspace)
+        question = str(query).strip()
+        if not question or top_k < 1:
+            raise ValueError("检索问题不能为空，top_k 必须大于零")
+        # Allow revocation during the expensive embedding/index call.
+        candidates = self.index.search(question, owner, document_ids=frozenset(versions))
+        with self._lock:
+            if self.spaces.revision(owner) != revision:
+                raise PermissionError("资料授权已失效")
+            results = self._rank(owner, question, candidates, top_k, versions=versions)
+            if self.spaces.authorized(owner, workspace) != (revision, versions):
+                raise PermissionError("资料授权已失效")
+            return results
+
+    def _rank(self, owner, question, candidates, top_k, *, document_id=None, versions=None):
+        terms = _query_terms(question)
+        results: list[tuple[int, float, dict[str, Any]]] = []
+        for candidate in candidates:
+            row = self.db.execute(
+                """SELECT c.*, l.page, l.paragraph, d.title, d.filename, d.media_type, d.source_path, d.sha256
+                   FROM chunks c JOIN documents d ON d.document_id=c.document_id
+                   LEFT JOIN chunk_locations l ON l.chunk_id=c.chunk_id
+                   WHERE c.chunk_id=? AND c.owner_id=? AND d.owner_id=? AND d.status='ready'
+                     AND c.version=d.version""",
+                (candidate["chunk_id"], owner, owner),
+            ).fetchone()
+            if row is None or (document_id is not None and row["document_id"] != document_id):
+                continue
+            # Chroma is not authoritative, even if its metadata filter matched.
+            if versions is not None and versions.get(row["document_id"]) != row["version"]:
+                continue
+            overlap = len(terms & _terms(row["text"]))
+            # 保守阈值：只共享常见的一个词组时不把片段当成充分证据。
+            if not terms or overlap * 5 < len(terms) * 3:
+                continue
+            try:
+                raw = (self.root / row["source_path"]).read_bytes()
+            except OSError:
+                continue
+            if hashlib.sha256(raw).hexdigest() != row["sha256"]:
+                continue
+            try:
+                parsed = parse_document(row["filename"], raw)
+            except (ValueError, RuntimeError):
+                continue
+            if parsed.text[row["start_char"]:row["end_char"]] != row["text"]:
+                continue
+            if not any(span.start_char <= row["start_char"] and row["end_char"] <= span.end_char
+                       and span.page == row["page"] and span.paragraph == row["paragraph"]
+                       and (span.section is None or span.section == row["section"])
+                       for span in parsed.spans):
+                continue
+            result = {
+                "document_id": row["document_id"], "chunk_id": row["chunk_id"],
+                "title": row["title"], "filename": row["filename"],
+                "content": row["text"],
+                "location": {
+                    "start_char": row["start_char"], "end_char": row["end_char"],
+                    "start_line": row["start_line"], "end_line": row["end_line"],
+                    "section": row["section"], "page": row["page"],
+                    "paragraph": row["paragraph"],
+                },
+            }
+            results.append((overlap, float(candidate.get("distance") or 0), result))
+        results.sort(key=lambda item: (-item[0], item[1]))
+        return [item[2] for item in results[:top_k]]
 
     def reconcile(self) -> None:
         """启动时清理中断操作，并以 SQLite 生效 Chunk 重建缺失索引。"""
