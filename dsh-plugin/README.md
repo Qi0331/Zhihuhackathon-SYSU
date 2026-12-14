@@ -112,6 +112,8 @@ python -B dsh-plugin/test/run-q11.py --desktop-exe 'D:/dsh/DeepSeek Harness.exe'
 
 验证新建私有目录和已有受限目录时，将下方命令的 `--check-permissions` 替换为 `--check-protected`。两者分别验证不同的目录创建方式，见[复验结果及旧目录处理](../docs/dsh-plugin/34-storage-and-moss-handshake.md)。插件在 Windows 上依赖系统 Windows PowerShell 检查数据目录、控制凭证与 Q11 令牌的 ACL。
 
+设置 `QI_TEST_KNOWLEDGE_MODEL` 为本地测试模型目录后，`--check-protected` 会额外创建临时资料库并探测未绑定会话的读写权限。详见[复跑和判定](../docs/dsh-plugin/38-knowledge-storage.md)。
+
 在 Windows 上使用 Python 3.13+ 和上面的 bundle。该命令会在临时目录和 `LocalAppData` 新建并清理仿真文件，用离线模型替身请求真实 DSH 的 `pwsh` 打开只读句柄。不会检查现有用户文件。若出现审批请求，测试拒绝并记录，不能据此判定文件已隔离。
 
 ```powershell

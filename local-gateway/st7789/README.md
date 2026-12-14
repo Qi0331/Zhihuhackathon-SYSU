@@ -8,6 +8,8 @@
 
 首次使用个人记忆建议在 Windows 上使用 Python 3.13 和新的专用目录。旧目录 ACL 检查失败时应先核对权限，不会自动迁移存档。收到 MOSS 429 时网关会有限重试，等待超过预算会提示稍后再试。见[权限检查、重试和验证记录](../../docs/dsh-plugin/34-storage-and-moss-handshake.md)。
 
+开启资料库前请阅读[存储权限与复测](../../docs/dsh-plugin/38-knowledge-storage.md)。在 Windows 使用 Python 3.13+，通过 `-KnowledgeStore` 指定尚不存在的专用目录，由网关创建。旧目录权限不安全时仅停用资料库，不会改动原权限。管理入口尚未完成鉴权，仅限隔离合成样例。
+
 ## DSH 工作流工具
 
 [M4-7 至 M4-9 完整复跑、自检与上板清单](../../docs/dsh-plugin/21-m4-recovery-and-handoff.md) 包含首次安装两份 Python 依赖的命令。启动前运行 `python -B local-gateway/st7789/gateway/m4_check.py --audio`（仓库根目录，先配置测试实例并绑定）。默认只检查本机，`--moss` 另建真实会话，可能计费。握手间歇返回 429，默认文件隔离未通过。[阶段 4](../../docs/dsh-plugin/27-voice-comparison.md)在软件网关取得了真实 MOSS 音频，模拟设备回执与听者复述单独记录，实体设备仍待验。
