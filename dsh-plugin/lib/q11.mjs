@@ -60,7 +60,8 @@ export function createQ11Client(env, controlToken, timeoutMs = 5000) {
     .some((other) => other?.trim() === token));
   let paused = false;
 
-  const scopeKey = env.QI_KNOWLEDGE_SPACES === '1' && controlToken
+  const { QI_KNOWLEDGE_SPACES = '1' } = env;
+  const scopeKey = QI_KNOWLEDGE_SPACES === '1' && controlToken
     ? createHmac('sha256', controlToken).update('qi/knowledge/scope-preview').digest() : undefined;
   let scoped = false;
 

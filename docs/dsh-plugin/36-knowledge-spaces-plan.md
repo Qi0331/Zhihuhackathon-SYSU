@@ -1,6 +1,6 @@
 # 36 个人知识库与项目知识空间实施及验收计划
 
-> 2026-12-14 · M3-5 按方案 B 恢复规划。已完成本机合成资料的[K0 / K1 验证](37-knowledge-spaces-k0-k1.md)，[K2 / K3 工作台与受控检索](39-knowledge-spaces-k2-k3.md) 已完成本机隔离联调，预览默认关闭，正式接口待联审，[K4 前两轮](40-knowledge-spaces-k4.md)已执行，B11 与 B13 仍有限制，实板未验。检索优化、会话临时授权、目录及全文阅读不计入本轮交付。M3-3 板端共享记忆仍暂缓。
+> 2026-12-14 · M3-5 按方案 B 恢复规划。已完成本机合成资料的[K0 / K1 验证](37-knowledge-spaces-k0-k1.md)，[K2 / K3 工作台与受控检索](39-knowledge-spaces-k2-k3.md) 已完成本机隔离联调，预览默认开启，工作区仍需授权，正式接口待联审，[K4 前两轮](40-knowledge-spaces-k4.md)已执行，B11 与 B13 仍有限制，实板未验。检索优化、会话临时授权、目录及全文阅读不计入本轮交付。M3-3 板端共享记忆仍暂缓。
 > [设计](35-knowledge-spaces-design.md) · [接口联审稿](../protocols/changes/2026-12-14-knowledge-spaces-review.md) · [M3 原验收项](15-m3-completion-plan.md#m3-5-真实个人资料检索)
 
 ## 1. 实施顺序

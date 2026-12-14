@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { goalFromMessage, proposal, deliver } from '../lib/experience.mjs';
 import { prepareStorage } from '../lib/environment.mjs';
 import { uniqueWorkspace } from '../lib/service.mjs';
-import { WorkspaceDenied, createQ11Client } from '../lib/q11.mjs';
+import { KnowledgeDisabled, WorkspaceDenied, createQ11Client } from '../lib/q11.mjs';
 import { createKnowledgeMemoryClient, createKnowledgeMemoryTools } from '../lib/knowledge-memory.mjs';
 
 const knowledge = 'qi_knowledge_search';
@@ -196,10 +196,27 @@ test('Q11 rejects nonliteral origins, shared credentials and incomplete configur
   assert.ok(createKnowledgeMemoryClient('q11', { env: { ...env, QI_Q11_ORIGIN: 'http://[::1]:123' } }));
 });
 
+test('workspace preview defaults on only for paired hosts and respects explicit opt-out', async t => {
+  const server = await endpoint(t);
+  server.capabilities.knowledge_scope = 'workspace-preview';
+  for (const [setting, control, expected] of [[undefined, 'host', true], ['1', 'host', true],
+    ['0', 'host', false], ['', 'host', false], ['invalid', 'host', false], [undefined, undefined, false]]) {
+    const env = { ...server.env };
+    if (setting !== undefined) env.QI_KNOWLEDGE_SPACES = setting;
+    const client = createQ11Client(env, control);
+    const signal = AbortSignal.timeout(5000);
+    const caps = await client.capabilities(signal);
+    assert.equal(caps.knowledge_search, expected);
+    assert.equal(caps.memory_search, true);
+    if (!expected) await assert.rejects(client.access({ workspace: 'A', session: 'S', version: 1 }, signal), KnowledgeDisabled);
+  }
+  assert.ok(!server.paths.includes('/knowledge/access'));
+});
+
 test('Q11 reconciles capabilities and current binding on recovery, only forwards allowed data', async (t) => {
   const server = await endpoint(t);
   const f = fixture(createKnowledgeMemoryClient('q11', {
-    env: { ...server.env, QI_KNOWLEDGE_SPACES: '1' }, controlToken: 'test-host',
+    env: server.env, controlToken: 'test-host',
   }), 30, id => 'workspace-' + id);
   t.after(() => f.tools.close());
   const a = f.add(agent('a'));

@@ -122,7 +122,7 @@ async def run(root, kb):
     try:
         ready = await wait_for(root / "workspaces", proc)
         control = private_file(root / "host/api-token").read_text(encoding="ascii").strip()
-        env = dict(QI_Q11_ORIGIN=origin, QI_Q11_TOKEN_FILE=str(token), QI_KNOWLEDGE_SPACES="1",
+        env = dict(QI_Q11_ORIGIN=origin, QI_Q11_TOKEN_FILE=str(token),
                    QI_DSH_ORIGIN=ready["origin"], QI_DSH_API_TOKEN=control)
         host = configured_host(env)
         with (create_local_api(kb, None, port=0, admin_token=admin, host=host) as api,

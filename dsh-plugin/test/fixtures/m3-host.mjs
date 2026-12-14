@@ -517,7 +517,7 @@ export function apply(ctx) {
   }
 
   async function validate() {
-    if (process.env.QI_KNOWLEDGE_SPACES === '1' && process.env.QI_TEST_SPACES === '1') return checkSpaces();
+    if (process.env.QI_TEST_SPACES === '1') return checkSpaces();
     const identities = join(root, 'm3-sessions.json');
     if (stage !== 'initial') {
       const { a } = JSON.parse(await readFile(identities, 'utf8'));

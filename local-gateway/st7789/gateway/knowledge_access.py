@@ -55,7 +55,7 @@ class Host:
 
 
 def configured_host(env=os.environ, device_token=""):
-    if env.get("QI_KNOWLEDGE_SPACES") == "1":
+    if env.get("QI_KNOWLEDGE_SPACES", "1") == "1":
         try:
             return Host(DshClient(env["QI_DSH_ORIGIN"], env["QI_DSH_API_TOKEN"],
                                  [device_token, env.get("MOSS_API_KEY"), env.get("DEEPSEEK_API_KEY")]))

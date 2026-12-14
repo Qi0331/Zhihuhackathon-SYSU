@@ -22,8 +22,10 @@
 |---|---|
 | 网关和工作台 | `QI_KNOWLEDGE_ADMIN_FILE` 指向同一份独立的本机私有文件。启动时读取，支持 32–128 位随机字母、数字、下划线和短横线。未配置或无法验证时拒绝资料管理。仅在本机资料解锁框输入文件内容，锁定或刷新清除。轮换文件后重启两端 |
 | 网关 | `--knowledge --knowledge-store <独立目录>`，按需设置 `QI_KNOWLEDGE_MODEL`。`QI_DSH_ORIGIN` 和 `QI_DSH_API_TOKEN` 指向专用宿主。每个 profile 必须使用不同的控制凭证，轮换后旧授权不自动迁移。工作区选择不要求打开语音工作控制 |
-| 网关和 DSH 插件 | 双方显式设置 `QI_KNOWLEDGE_SPACES=1`，并配置相同的 `QI_Q11_ORIGIN`、`QI_Q11_TOKEN_FILE`。插件使用 `QI_DSH_KNOWLEDGE_MEMORY=q11`。Q11 令牌与宿主控制、模型、设备、管理凭证各自独立 |
+| 网关和 DSH 插件 | 工作区资料预览默认开启。双方配置相同的 `QI_Q11_ORIGIN`、`QI_Q11_TOKEN_FILE`。插件使用 `QI_DSH_KNOWLEDGE_MEMORY=q11`。Q11 令牌与宿主控制、模型、设备、管理凭证各自独立 |
 | 审核 | 普通启动、`--review-experiences`、`--q11-only --review-experiences` 共用已打开的知识库。审核仍需本地记忆及显式存档。仅审核模式不启动设备、工作台管理服务或 MOSS，可读取已授权的隔离库 |
+
+**升级注意**　两端未设置 `QI_KNOWLEDGE_SPACES` 时按 `1` 处理。若先前通过删除变量停用预览，升级前请显式改为 `0`，否则已有授权会重新生效。空字符串和其他无效值按关闭处理。预览不会自动启动资料库、启用 Q11、生成凭证或新增工作区授权。
 
 可用以下命令为新建的测试环境生成凭证文件。使用专用的私有目录，文件已存在时停止。命令不打印令牌。分别为工作台和网关设置同一个绝对路径，管理凭证不交给 DSH。
 
@@ -32,7 +34,7 @@ $env:QI_KNOWLEDGE_ADMIN_FILE = Join-Path $env:LOCALAPPDATA "QiKnowledgeLab\manag
 py -3.13 -c "import os,pathlib,secrets; f=pathlib.Path(os.environ['QI_KNOWLEDGE_ADMIN_FILE']); f.parent.mkdir(mode=0o700,parents=True,exist_ok=False); f.open('x',encoding='ascii').write(secrets.token_urlsafe(32))"
 ```
 
-管理身份是本机专用凭证的持有者。未验证多用户登录、同等系统权限进程、恶意浏览器扩展或端口被替换的场景。工作台原有记忆、提醒和候选入口保留原行为，不属于资料管理凭证的保护范围。请勿将管理页开放到局域网。
+管理身份是本机专用凭证的持有者。[K4 复测](40-knowledge-spaces-k4.md)发现同一 Windows 身份的普通进程可打开资料原文。未验证多用户登录、恶意浏览器扩展或端口被替换的场景。工作台原有记忆、提醒和候选入口保留原行为，不属于资料管理凭证的保护范围。请勿将管理页开放到局域网。
 
 ## 验证记录
 
@@ -70,4 +72,4 @@ python -B dsh-plugin/test/run-knowledge.py --desktop-exe $dsh --bundle $bundle
 python -B dsh-plugin/test/run-q11.py --desktop-exe $dsh --bundle $bundle --check-protected
 ```
 
-回退先取消双方的 `QI_KNOWLEDGE_SPACES`，重载插件、重启网关，确认资料工具已撤销。必要时停止两个管理入口，移除 `QI_KNOWLEDGE_ADMIN_FILE` 后重启。保留资料和授权的一致快照，本轮未新增 K1 以外的库表。禁止用旧版无管理鉴权的入口接管真实资料。管理与范围协议、最终放行语义仍需工作台、知识服务、网关和插件共同评审。
+回退先在双方设置 `QI_KNOWLEDGE_SPACES=0`，重载插件、重启网关，确认资料工具已撤销。必要时停止两个管理入口，移除 `QI_KNOWLEDGE_ADMIN_FILE` 后重启。保留资料和授权的一致快照，本轮未新增 K1 以外的库表。禁止用旧版无管理鉴权的入口接管真实资料。管理与范围协议、最终放行语义仍需工作台、知识服务、网关和插件共同评审。

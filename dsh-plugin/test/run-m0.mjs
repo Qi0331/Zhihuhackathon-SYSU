@@ -76,7 +76,6 @@ if (values.dialogue && !scripted) {
 }
 if (values.spaces) {
   assert.ok(values.q11 && !checkAccess && process.env.QI_TEST_Q11_FILE, 'Use run-knowledge.py');
-  env.QI_KNOWLEDGE_SPACES = '1';
   env.QI_DSH_DATA_DIR = join(dirname(process.env.QI_TEST_Q11_FILE), 'host');
 }
 if (values.q11) {

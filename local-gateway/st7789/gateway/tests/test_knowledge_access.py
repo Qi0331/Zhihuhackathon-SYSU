@@ -154,7 +154,7 @@ class ManagementTests(unittest.TestCase):
 class ScopedTests(Q11Fixture):
     def setUp(self):
         super().setUp()
-        self.env.update(QI_KNOWLEDGE_SPACES="1", QI_DSH_ORIGIN="http://127.0.0.1:1234",
+        self.env.update(QI_DSH_ORIGIN="http://127.0.0.1:1234",
                         QI_DSH_API_TOKEN=secrets.token_hex(32))
         self.host = Host(SimpleNamespace(token=self.env["QI_DSH_API_TOKEN"]))
         self.kb = KnowledgeBase(self.root / "test-db", index=UnfilteredIndex())
@@ -299,6 +299,21 @@ class ScopedTests(Q11Fixture):
                     self.assertNotIn(self.secret, output)
                     self.signed(stamp, query="sync", status=503)
                 self.assertEqual(cloud.await_count, 4)
+
+    async def test_preview_defaults_on_only_for_a_configured_host(self):
+        for extra, active in [({}, True), ({"QI_KNOWLEDGE_SPACES": "1"}, True),
+                              ({"QI_KNOWLEDGE_SPACES": "0"}, False), ({"QI_KNOWLEDGE_SPACES": ""}, False),
+                              ({"QI_KNOWLEDGE_SPACES": "invalid"}, False), ({"QI_DSH_API_TOKEN": ""}, False),
+                              ({"QI_DSH_ORIGIN": ""}, False)]:
+            with self.subTest(active=active, fields=list(extra)):
+                async with serve_q11(None, "", {**self.env, **extra}, knowledge=self.kb):
+                    caps = self.call("/capabilities")
+                    self.assertFalse(caps["knowledge_search"])
+                    self.assertEqual(caps.get("knowledge_scope"), "workspace-preview" if active else None)
+                    if active:
+                        self.signed(workspace="never-granted", status=409)
+                    else:
+                        self.signed(status=503)
 
     async def test_preview_rollback_restart_and_old_stamp(self):
         memory = SimpleNamespace(search_local=lambda _: {"matches": [{"text": "memory"}]})
