@@ -59,7 +59,7 @@
 - [产品架构 V1.1：模块、边界、控制闭环与架构图](docs/PRODUCT_ARCHITECTURE_V1.1.md)
 - [现阶段总览与决策记录（含过期信息替代对照）](docs/PROJECT_STATUS_AND_DECISIONS.md)
 - [个人知识库与主动记忆需求（v0.6）](docs/requirements/01-personal-knowledge-and-proactive-memory.md)
-- [知识空间方案 B](docs/dsh-plugin/35-knowledge-spaces-design.md) · [实施计划](docs/dsh-plugin/36-knowledge-spaces-plan.md) · [K0 / K1 本机验证](docs/dsh-plugin/37-knowledge-spaces-k0-k1.md) · [K2 / K3 工作台与受控查询验证](docs/dsh-plugin/39-knowledge-spaces-k2-k3.md)（隔离合成资料，默认关闭，待联审）
+- [知识空间方案 B](docs/dsh-plugin/35-knowledge-spaces-design.md) · [实施计划](docs/dsh-plugin/36-knowledge-spaces-plan.md) · [K0 / K1 本机验证](docs/dsh-plugin/37-knowledge-spaces-k0-k1.md) · [K2 / K3 工作台与受控查询验证](docs/dsh-plugin/39-knowledge-spaces-k2-k3.md) · [K4 前两轮验收](docs/dsh-plugin/40-knowledge-spaces-k4.md)（B11、B13 仍有限制，默认关闭，待联审）
 - [ESP32-S3 自研音频板方案（v0.3）](docs/hardware/01-esp32-s3-custom-audio-board.md)
 - [团队协作规范（v0.3，具体分工待定）](docs/development/TEAM_COLLABORATION_AND_DEVELOPMENT.md)
 - [跨模块接口规范导航](docs/protocols/README.md)

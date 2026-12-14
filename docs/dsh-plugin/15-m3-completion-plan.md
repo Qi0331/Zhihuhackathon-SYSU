@@ -2,7 +2,7 @@
 
 > 2026-12-12 · 计划 V0.1 · 基于 [Q11 V1.0](../protocols/DSH_KNOWLEDGE_MEMORY_Q11.md)、[架构 V1.1 §6](../PRODUCT_ARCHITECTURE_V1.1.md) 和[个人知识与记忆需求 §10](../requirements/01-personal-knowledge-and-proactive-memory.md)。以下顺序供实施使用，未指定人员、排期、模型、检索算法或上线阈值。
 
-**[M3-1 与 M3-2 本机复验](16-m3-retrieval-and-isolation.md)已完成。** 合成存档的相反偏好改变了周报顺序，严格检查仍有失败。未绑定命令工具能打开默认继承权限下的仿真文件，受限目录对照拒绝访问。个人数据启用仍受阻，[M3-4 和 M3-6 软件回归](17-m3-experience-and-delivery.md)已完成。M3-3 仍暂缓，M3-5 已完成服务层 K0 / K1 和 [K2 / K3 隔离预览](39-knowledge-spaces-k2-k3.md)，待联审。
+**[M3-1 与 M3-2 本机复验](16-m3-retrieval-and-isolation.md)已完成。** 合成存档的相反偏好改变了周报顺序，严格检查仍有失败。未绑定命令工具能打开默认继承权限下的仿真文件，受限目录对照拒绝访问。个人数据启用仍受阻，[M3-4 和 M3-6 软件回归](17-m3-experience-and-delivery.md)已完成。M3-3 仍暂缓，M3-5 已完成服务层 K0 / K1 和 [K2 / K3 隔离预览](39-knowledge-spaces-k2-k3.md)，[K4 前两轮](40-knowledge-spaces-k4.md)已执行，未开放真实资料，待联审。
 
 ## 1. 真实模型效果复核
 

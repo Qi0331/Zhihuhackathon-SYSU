@@ -4,7 +4,7 @@
 
 [设计](35-knowledge-spaces-design.md) · [计划和矩阵](36-knowledge-spaces-plan.md) · [K0 / K1](37-knowledge-spaces-k0-k1.md) · [文件隔离](38-knowledge-storage.md) · [接口联审稿](../protocols/changes/2026-12-14-knowledge-spaces-review.md)
 
-**结论**　K2 工作台与 K3 受控检索完成本机合成资料验证，待跨组联审。真实 DSH 只在隔离 profile 运行，工作模型为本地固定替身。真实工作模型、MOSS 语音、实体板和完整 K4 未验收。继续仅用合成资料。未改变检索算法、分块、向量模型、排序和原文核验。
+**结论**　K2 工作台与 K3 受控检索完成本机合成资料验证，待跨组联审。真实 DSH 只在隔离 profile 运行，工作模型为本地固定替身。本阶段未验证真实模型和实板，后续真实工作模型与 MOSS 语音结果见 [K4 前两轮](40-knowledge-spaces-k4.md)。继续仅用合成资料。未改变检索算法、分块、向量模型、排序和原文核验。
 
 ## 从工作台操作
 
