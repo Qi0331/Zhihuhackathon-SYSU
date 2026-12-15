@@ -53,13 +53,14 @@ def playback_window(hello):
 
 async def relay(device, moss, instructions: str, *, playback_timeout: float = 15, record_mic=None,
                 echo_mode='auto', memory=None, reminders=None, scheduler=None, knowledge=None,
-                dsh=None, reports=None, lab=False, voice_ready=None) -> None:
+                dsh=None, reports=None, lab=False, voice_ready=None, zhihu=None) -> None:
     hello = json.loads(await asyncio.wait_for(device.recv(), timeout=10))
     if (not isinstance(hello, dict) or hello.get('type') != 'hello' or hello.get('version') != 1 or
             hello.get('input_rate') != 16000 or hello.get('output_rate') != 24000):
         raise ProtocolError('Firmware must use Qi PCM protocol v1, input 16 kHz, output 24 kHz')
     session_id = await configure_moss(moss, instructions, memory=memory is not None,
-                                      reminders=reminders is not None, knowledge=knowledge is not None, dsh=dsh if dsh is not None else False)
+                                      reminders=reminders is not None, knowledge=knowledge is not None,
+                                      dsh=dsh if dsh is not None else False, zhihu=zhihu is not None)
     credits = playback_window(hello)
     echo = None
     if echo_mode == 'auto' and hello.get('aec') is False:
@@ -68,7 +69,7 @@ async def relay(device, moss, instructions: str, *, playback_timeout: float = 15
     LOG.info('Gateway playback echo control: %s', 'active' if echo else 'bypass')
     bridge = Bridge(device.send, moss.send, credits=credits, echo_control=echo, memory=memory, reminders=reminders,
                     timed_captions=hello.get("timed_captions") is True,
-                    knowledge=knowledge, dsh=dsh, voice_id=session_id)
+                    knowledge=knowledge, dsh=dsh, voice_id=session_id, zhihu=zhihu)
     if scheduler:
         scheduler.attach_bridge(bridge)
     await bridge.device_json({'type': 'hello', 'version': 1, 'session_id': session_id})
@@ -227,6 +228,8 @@ async def run(args) -> None:
             memory=PersonalMemoryLookup(memory) if memory else None)
         reminder_task = asyncio.create_task(reminder_scheduler.run())
         LOG.info("Reminders ready: %s", reminder_store.path)
+    from zhihu_search import configured
+    zhihu = None if args.mock else configured()
     knowledge = None
     if getattr(args, "knowledge", False):
         root = Path(os.environ.get("QI_MEM_ROOT") or HERE.parent / "qi-mem")
@@ -274,7 +277,7 @@ async def run(args) -> None:
                     async with connector.session(key, device=device, max_size=2 * 1024 * 1024,
                                                  max_queue=16, ping_interval=20, ping_timeout=20) as moss:
                         await relay(device, moss, args.instructions, memory=memory, dsh=dsh, reports=reports,
-                                    voice_ready=voice_ready,
+                                    voice_ready=voice_ready, zhihu=zhihu,
                                     reminders=reminder_service, scheduler=reminder_scheduler,
                                     knowledge=knowledge, echo_mode=getattr(args, "echo_control", "auto"))
             except MossRejected as exc:
@@ -301,6 +304,8 @@ async def run(args) -> None:
                               device=semaphore.locked(), voice=voice_ready.is_set(),
                               desktop=bool(dsh and os.getenv('QI_DSH_DESKTOP') == '1'),
                               reports=bool(reports and reports.ready.is_set()))
+                if zhihu:
+                    health['zhihu'] = dict(zhihu.stats)
                 if getattr(dsh, 'stats', None) is not None:
                     health['metrics'] = dict(dsh.stats, listening=voice_ready.is_set() and dsh.stats['listening'])
                     health['delivery'] = reports.outbox.counts() if reports else {}

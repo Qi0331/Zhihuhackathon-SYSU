@@ -146,6 +146,9 @@ bool MossProtocol::OpenAudioChannel() {
     cJSON_AddBoolToObject(root, "aec", codec->input_reference());
     cJSON_AddNumberToObject(root, "input_rate", 16000);
     cJSON_AddNumberToObject(root, "output_rate", 24000);
+    // The decode queue accepts 40 packets. Reserve space for cancellation.
+    cJSON_AddNumberToObject(root, "playback_window", 24);
+    cJSON_AddBoolToObject(root, "timed_captions", true);
     auto* json = cJSON_PrintUnformatted(root);
     bool sent = SendText(json); cJSON_free(json); cJSON_Delete(root);
     auto bits = sent ? xEventGroupWaitBits(events_, kReady | kFailed, pdFALSE, pdFALSE, pdMS_TO_TICKS(60000)) : 0;
@@ -190,6 +193,10 @@ void MossProtocol::HandleText(const char* data, size_t size) {
             epoch_ = 0;
             Board::GetInstance().GetAudioCodec()->StopRealtimeReply(epoch, false);
         }
+    } else if (type == "tts" && cJSON_GetObjectItem(root, "epoch")) {
+        // Timed captions are valid only while this exact reply is playing.
+        const auto epoch = Number(root, "epoch");
+        if (!ready_ || !epoch || epoch != epoch_) { cJSON_Delete(root); return; }
     } else if (type == "error") {
         SetError(std::string("MOSS: ") + String(root, "message"));
         xEventGroupSetBits(events_, kFailed);
