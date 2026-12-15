@@ -116,7 +116,18 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
     }
 
     multinet_ = esp_mn_handle_from_name(mn_name_);
+    if (multinet_ == nullptr) {
+        ESP_LOGE(TAG, "Failed to obtain multinet handle for model '%s'", mn_name_);
+        mn_name_ = nullptr;
+        return false;
+    }
     multinet_model_data_ = multinet_->create(mn_name_, duration_);
+    if (multinet_model_data_ == nullptr) {
+        ESP_LOGE(TAG, "Failed to create multinet model data for '%s'", mn_name_);
+        multinet_ = nullptr;
+        mn_name_ = nullptr;
+        return false;
+    }
     multinet_->set_det_threshold(multinet_model_data_, threshold_);
     esp_mn_commands_clear();
     for (int i = 0; i < commands_.size(); i++) {

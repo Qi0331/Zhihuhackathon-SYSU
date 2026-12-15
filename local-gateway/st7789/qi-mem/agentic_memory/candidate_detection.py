@@ -164,10 +164,13 @@ class LLMCandidateDetector:
                    if callable(structured) else self.controller._complete(
                        self.stage, prompt, temperature=0.0,
                    ))
-        except Exception:
-            # 候选发现失败不能中断对话；安全降级为“不新增长期记忆”。
-            return []
-        payload = _json_object(raw)
+        except Exception as exc:
+            # 由产品层标记本轮失败，避免把服务异常当成有效的空列表。
+            raise ValueError("候选记忆服务调用失败") from exc
+        try:
+            payload = _json_object(raw)
+        except (SyntaxError, ValueError) as exc:
+            raise ValueError("候选记忆 JSON 无效") from exc
         rows = payload.get("candidates")
         if not isinstance(rows, list):
             raise ValueError("候选记忆输出缺少 candidates 数组")
@@ -176,15 +179,16 @@ class LLMCandidateDetector:
         for row in rows:
             if not isinstance(row, dict):
                 raise ValueError("候选记忆数组成员必须是对象")
-            content = str(row.get("content") or "").strip()
-            reason = str(row.get("reason") or "").strip()
-            if not content or not reason:
+            content = row.get("content")
+            reason = row.get("reason")
+            if not isinstance(content, str) or not isinstance(reason, str) or not content.strip() or not reason.strip():
                 raise ValueError("候选记忆缺少 content 或 reason")
+            content, reason = content.strip(), reason.strip()
             kind = MemoryKind(str(row.get("kind")))
             origin = MemoryOrigin(str(row.get("origin")))
-            confidence = float(row.get("confidence"))
-            if not 0.0 <= confidence <= 1.0:
-                raise ValueError("候选记忆 confidence 超出范围")
+            confidence = row.get("confidence")
+            if type(confidence) not in (int, float) or not 0.0 <= confidence <= 1.0:
+                raise ValueError("候选记忆 confidence 必须是 0 到 1 之间的数值")
             raw_evidence = row.get("evidence_atom_ids")
             if not isinstance(raw_evidence, list) or not all(isinstance(item, str) for item in raw_evidence):
                 raise ValueError("evidence_atom_ids 必须是字符串数组")

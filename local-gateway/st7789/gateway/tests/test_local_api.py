@@ -51,6 +51,14 @@ class FakeKnowledge:
 
 
 class FakeCandidates:
+    def list_confirmed(self):
+        if self.status == "busy":
+            raise TimeoutError()
+        if self.status != "confirmed":
+            return []
+        return [dict(id="memory-1", kind="preference", content="喜欢简洁回答",
+                     created_at="2026-12-14T01:02:03+08:00")]
+
     def __init__(self):
         self.status = "pending"
 
@@ -97,6 +105,14 @@ class LocalApiTests(unittest.TestCase):
                 return response.status, json.load(response)
         except HTTPError as exc:
             return exc.code, json.load(exc)
+
+    def test_confirmed_list_is_local_and_reports_busy(self):
+        self.assertEqual(self.call("GET", "/api/memories", origin="http://example.com")[0], 403)
+        self.assertEqual(self.call("GET", "/api/memories"), (200, {"memories": []}))
+        self.assertEqual(self.call("POST", "/api/candidates/candidate-1/confirm", {})[0], 200)
+        self.assertEqual(self.call("GET", "/api/memories")[1]["memories"][0]["id"], "memory-1")
+        self.candidates.status = "busy"
+        self.assertEqual(self.call("GET", "/api/memories")[0], 503)
 
     def test_document_upload_search_replace_delete_and_source_location(self):
         def body(text):

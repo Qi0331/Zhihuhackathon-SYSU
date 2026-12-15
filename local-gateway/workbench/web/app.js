@@ -13,7 +13,7 @@ function row(left, right) {
   return box;
 }
 const taskStates = {running:"运行中",accepted:"已受理",queued:"排队中",waiting_user:"等待你决定",completed:"已完成",failed:"失败",cancel_requested:"已申请取消",cancelled:"已取消",unknown:"状态未知"};
-const dshStates = {ok:"已连接",unconfigured:"尚未配置",unavailable:"无法读取插件",changing:"绑定正在切换",error:"读取失败"};
+const dshStates = {restricted:"请在桌面选择已授权的工作会话",ok:"已连接",unconfigured:"尚未配置",unavailable:"无法读取插件",changing:"绑定正在切换",error:"读取失败"};
 let mem = {status:"loading",notes:[]}, device = {}, dsh = {};
 let selected = null, graph, signature, busy = false;
 const effect = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 400;
@@ -60,7 +60,8 @@ function showNotes() {
   for (const h of n.history) field("关系记录", [h.at,h.relation].filter(Boolean).join(" · "));
 }
 function memoryEmpty() {
-  return ({error:"存档读取失败",loading:"正在读取…"})[mem.status] || "暂无已保存的记忆";
+  return ({error:"存档读取失败",loading:"正在读取…",off:"记忆未启用",
+    unavailable:"记忆服务忙或未连接，稍后自动重试"})[mem.status] || "暂无已保存的记忆";
 }
 let localMode = false, hover = null, neighbors = new Map();
 const topicRules = [
@@ -188,13 +189,13 @@ function render() {
   const attention = dsh.tasks?.find(t => t.status === "waiting_user");
   text("taskLine",attention ? "有任务等待你决定" : dsh.status === "ok" ? "本次读取到 "+dsh.tasks.length+" 个绑定任务" : "连接本机插件后，这里会显示当前任务与进展。");
   const primary = mem.notes.filter(n => n.role === "Primary");
-  text("count",mem.status === "error" ? "—" : primary.length);
+  text("count",["ok","empty"].includes(mem.status) ? primary.length : "—");
   text("latest",primary[0]?.title || memoryEmpty());
   const pairs = [["板端网关",device.ok ? "在线" : "无法连接"],
     ["小七设备",!device.ok ? "状态未知" : device.device == null ? "当前网关未上报" : device.device ? "已连接" : "未连接"],
     ["MOSS 语音",device.mode === "mock" ? "离线测试" : device.voice == null ? "状态未知" : device.voice ? "会话已建立" : "未建立"],
     ["DSH 插件",dshStates[dsh.status] || "读取中"],
-    ["Qi Mem 模式",({local:"本地",deepseek:"DeepSeek",off:"未启用"})[device.memory] || "状态未知"]];
+    ["Qi Mem 模式",({local:"本地",deepseek:"DeepSeek",governed:"治理记忆",off:"未启用"})[device.memory] || "状态未知"]];
   $("quick").replaceChildren(...[pairs[0],pairs[1],pairs[3]].map(p => row(...p)));
   $("connections").replaceChildren(...pairs.map(p => row(...p)));
   if (!mem.notes.some(n => n.id === selected)) selected = mem.notes[0]?.id ?? null;
@@ -207,13 +208,17 @@ async function read(path,fallback) {
     return await r.json();
   } catch {return fallback;}
 }
+let refreshPending = false;
 async function refresh() {
-  if (busy) return;
+  if (busy) { refreshPending = true; return; }
   busy=true; $("refresh").disabled=true;
   try {
     [mem,device,dsh] = await Promise.all([read("memory",{status:"error",notes:[]}),read("gateway",{}),read("sessions",{status:"error"})]);
     render();text("stamp","上次检查 "+new Date().toLocaleTimeString("zh-CN"));
-  } finally {busy=false;$("refresh").disabled=false;}
+  } finally {
+    busy=false; $("refresh").disabled=false;
+    if (refreshPending) { refreshPending=false; refresh(); }
+  }
 }
 $("fit").onclick = () => graph?.zoomToFit(effect,35);
 $("search").oninput = showNotes; $("sessionSearch").oninput = showSessions;
@@ -229,7 +234,37 @@ const spaceNode = (tag, value, cls="") => element(tag, value, cls);
 async function spaceStatus(){try{const s=await spaceApi("/api/status");text("spaceStatus",s.knowledge||s.reminders||s.candidates?"本机个人空间已连接":"个人空间服务未启用");}catch(e){text("spaceStatus",e.message);}}
 async function spaceReminders(){const box=$("space-reminders-list");if(!box)return;box.replaceChildren();try{const r=await spaceApi("/api/reminders");for(const item of r.reminders){const card=spaceNode("article","","space-item"),head=spaceNode("div","","space-item-head");head.append(spaceNode("strong",item.text),spaceNode("span",item.status,"muted"));card.append(head,spaceNode("p",item.display,"muted"));if(item.status==="pending_confirmation"){const b=spaceNode("button","确认并启用");b.onclick=async()=>{await spaceApi(`/api/reminders/${item.id}/confirm`,{method:"POST"});spaceReminders();};card.append(b);}box.append(card);}if(!r.reminders.length)box.append(spaceNode("p","当前没有活动提醒。","muted"));}catch(e){box.append(spaceNode("p",e.message,"muted"));}}
 $("space-reminder").onsubmit=async e=>{e.preventDefault();const local=$("space-reminder-time").value;const d=new Date(local),m=-d.getTimezoneOffset(),sign=m>=0?"+":"-",a=Math.abs(m),due=`${local}:00${sign}${String(Math.floor(a/60)).padStart(2,"0")}:${String(a%60).padStart(2,"0")}`;try{await spaceApi("/api/reminders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:$("space-reminder-text").value.trim(),due_at:due})});e.target.reset();spaceReminders();}catch(err){text("spaceStatus",err.message);}};
-async function spaceCandidates(){const box=$("space-candidates-list");if(!box)return;box.replaceChildren();try{const r=await spaceApi("/api/candidates");if(!r.enabled){box.append(spaceNode("p","新版记忆治理尚未启用。","muted"));return;}for(const item of r.candidates){const card=spaceNode("article","","space-item");card.append(spaceNode("strong",item.content),spaceNode("p",item.reason||"未提供提取理由","muted"));const yes=spaceNode("button","确认记住"),no=spaceNode("button","不要记住");yes.onclick=async()=>{await spaceApi(`/api/candidates/${item.id}/confirm`,{method:"POST"});spaceCandidates();};no.onclick=async()=>{await spaceApi(`/api/candidates/${item.id}/reject`,{method:"POST"});spaceCandidates();};card.append(yes,no);box.append(card);}}catch(e){box.append(spaceNode("p",e.message,"muted"));}}
+async function spaceCandidates() {
+  const box = $("space-candidates-list");
+  if (!box) return;
+  box.replaceChildren();
+  try {
+    const r = await spaceApi("/api/candidates");
+    if (!r.enabled || !r.candidates.length) {
+      box.append(spaceNode("p",r.enabled ? "暂无待确认记忆" : "新版记忆治理尚未启用。","muted"));
+      return;
+    }
+    for (const item of r.candidates) {
+      const card = spaceNode("article","","space-item");
+      const yes = spaceNode("button","确认记住"), no = spaceNode("button","不要记住");
+      const error = spaceNode("p","","muted");
+      async function decide(action) {
+        yes.disabled = no.disabled = true;
+        try {
+          await spaceApi(`/api/candidates/${encodeURIComponent(item.id)}/${action}`,{method:"POST"});
+          await Promise.all([spaceCandidates(),refresh()]);
+        } catch (e) {
+          error.textContent = e.message;
+          yes.disabled = no.disabled = false;
+        }
+      }
+      yes.onclick = () => decide("confirm");
+      no.onclick = () => decide("reject");
+      card.append(spaceNode("strong",item.content),spaceNode("p",item.reason || "未提供提取理由","muted"),yes,no,error);
+      box.append(card);
+    }
+  } catch (e) { box.append(spaceNode("p",e.message,"muted")); }
+}
 document.querySelectorAll(".spaceTab").forEach(tab=>tab.onclick=()=>{document.querySelectorAll(".spaceTab").forEach(t=>t.classList.toggle("active",t===tab));document.querySelectorAll(".spacePanel").forEach(p=>p.classList.toggle("active",p.id==="space-"+tab.dataset.spaceTab));});
 $("space-refresh-reminders").onclick=spaceReminders;
 route(); refresh();setInterval(() => {if (!document.hidden) refresh();},6000);

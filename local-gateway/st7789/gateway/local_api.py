@@ -105,6 +105,17 @@ def create_local_api(knowledge, reminders, *, owner_id="local-user", candidates=
                                  "reminders": reminders is not None,
                                  "candidates": candidates is not None})
                 return
+            if self.command == "GET" and path == "/api/memories":
+                if candidates is None:
+                    self._send(503, {"error": "新版记忆治理未启用"})
+                    return
+                try:
+                    rows = candidates.list_confirmed()
+                except TimeoutError:
+                    self._send(503, {"error": "正在处理记忆，请稍后重试"})
+                    return
+                self._send(200, {"memories": rows})
+                return
             if path.startswith("/api/knowledge"):
                 if knowledge is None:
                     self._send(503, {"error": "资料库未启用"})
