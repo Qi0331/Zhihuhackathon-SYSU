@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { finalExcerpt } from '../lib/result-excerpt.mjs';
+import { finalExcerpt, progressExcerpt } from '../lib/result-excerpt.mjs';
 
 const excerpt = text => finalExcerpt([{ type: 'text', text }]);
+
+test('short integer answers are final only, without reproducing codes or tool output', () => {
+  assert.equal(excerpt('42'), '结果是42。');
+  assert.equal(excerpt('-7'), '结果是-7。');
+  assert.equal(excerpt('0'), '结果是0。');
+  for (const text of ['000', '1234', '654321', '密码 42', '42\n123', '验证码 42']) {
+    assert.equal(excerpt(text), undefined);
+  }
+  assert.equal(progressExcerpt([{ type: 'text', text: '42' }]), undefined);
+  assert.equal(finalExcerpt([{ type: 'tool-result', text: '42' }]), undefined);
+});
 
 test('selects complete statements of outcome, uncertainty and scope', () => {
   assert.equal(excerpt('## 工作结果\n- **47 项单测通过**。\n- 集成测试未运行，未部署。\n- 集成测试未运行，未部署。'),

@@ -11,6 +11,9 @@ from personal_memory import memory_root, PersonalMemory, MemoryDialogue, command
 
 class MemoryCommands(unittest.TestCase):
     def test_explicit_commands(self):
+        for prefix in ('请帮我', '请你帮我'):
+            self.assertEqual(command(prefix + '记住，我喜欢蓝色。'), ('save', '我喜欢蓝色'))
+            self.assertIsNone(command(prefix + '记住了吗？'))
         self.assertEqual(command("小七，请记住，我喜欢乌龙茶。"), ("save", "我喜欢乌龙茶"))
         self.assertEqual(command("把记忆我喜欢乌龙茶改成我喜欢红茶"), ("correct", "我喜欢乌龙茶", "我喜欢红茶"))
         for text in ("我喜欢乌龙茶", "不用记住密码", "查记忆。", ""):

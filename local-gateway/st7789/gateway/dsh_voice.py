@@ -38,6 +38,7 @@ class SpeechOutput:
     def idle(self):
         return (not self.closed and not self.active and not self.bridge.user_speaking
                 and not self.bridge._reminder_waiting
+                and not (self.bridge.approval and self.bridge.approval.expires)
                 and not (self.control and self.control.waiting())
                 and all(r.completed or r.stopped for r in self.bridge.replies.values()))
 
@@ -46,7 +47,7 @@ class SpeechOutput:
             self.outbox.mark(self.active.key, stage)
         LOG.info('Workflow speech %s %s', self.active.event[-12:], stage)
 
-    async def speak(self, text, version, key=None, prompt=None):
+    async def speak(self, text, version, key=None, prompt=None, *, pcm=None):
         if not self.idle():
             raise DshError('TOOL_BUSY')
         # Per-attempt ID prevents late audio from a failed attempt unlocking another prompt.
@@ -54,9 +55,18 @@ class SpeechOutput:
         self.active = speech = Speech(event, version, key, prompt)
         self.done.clear()
         try:
-            await self.bridge.moss_json({'action': 'response.create', 'event_id': event,
-                                         'response': {'speech': text, 'interrupt': False}},
-                                        current=lambda: self.active is speech)
+            if pcm:
+                speech.run = (event, 'local')
+                self.mark('accepted')
+                self.audio(speech.run)
+                if self.bridge.approval:
+                    kind = 'voice_local_report' if key else 'voice_local_readback' if prompt else 'voice_local_notice'
+                    self.bridge.approval.count(kind)
+                await self.bridge.play_local_prompt(speech.run, text, pcm)
+            else:
+                await self.bridge.moss_json({'action': 'response.create', 'event_id': event,
+                                             'response': {'speech': text, 'interrupt': False}},
+                                            current=lambda: self.active is speech)
             await asyncio.wait_for(self.done.wait(), 90)
         finally:
             if self.active is speech:
@@ -85,6 +95,11 @@ class SpeechOutput:
             await self.interrupt()
 
     async def changed(self, version):
+        approval = self.bridge.approval
+        if approval:
+            approval.discard()
+        if approval and approval.owner and approval.version != version:
+            approval.cancel()
         if self.control:
             self.control.changed(version)
         if self.active and self.active.version != version:
@@ -121,13 +136,17 @@ class SpeechOutput:
             self.abort()
             return
         self.mark('played')
-        if self.control and self.active.prompt:
+        if self.bridge.approval and self.active.prompt and self.active.prompt.get('desktop_write'):
+            self.bridge.approval.arm()
+        elif self.control and self.active.prompt:
             self.control.arm(self.active.prompt)
         self.active = None
         self.done.set()
 
     def close(self):
         self.closed = True
+        if self.bridge.approval:
+            self.bridge.approval.discard()
         self.abort()
         if self.control:
             self.control.reset()

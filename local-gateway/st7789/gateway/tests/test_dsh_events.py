@@ -37,6 +37,15 @@ class EventTests(unittest.IsolatedAsyncioTestCase):
         self.box = Outbox(self.path)
         self.addCleanup(lambda: self.box.close())
 
+    async def test_replay_after_switching_back_uses_event_version_not_submission(self):
+        tools = SimpleNamespace(binding=AsyncMock(return_value=BOUND), session=AsyncMock(return_value={}))
+        service = Reports(tools, self.box)
+        self.box.enqueue(sample('old', binding_version_at_submit=2, binding_version_at_event=2))
+        self.assertIsNone(await service.prepare(self.box.pending(), None))
+        self.box.mark('old', 'obsolete')
+        self.box.enqueue(sample('new', binding_version_at_submit=2))
+        self.assertEqual(await service.prepare(self.box.pending(), None), ('结果', None))
+
     def test_policy(self):
         for notify in (True, False):
             for kind in ('task.completed', 'task.failed', 'task.cancelled', 'task.needs_user'):
@@ -153,6 +162,21 @@ os._exit(42)
                 self.assertEqual(cursors, ['start', 'first', 'fresh'])
                 self.assertEqual(reports.outbox.counts(), {'pending': 2})
                 self.assertEqual(tools.http.await_count, 2)
+
+    async def test_local_report_rechecks_binding_after_synthesis(self):
+        from unittest.mock import patch
+        tools = SimpleNamespace(binding=AsyncMock(return_value=BOUND), session=AsyncMock(), local_prompt=True)
+        service = Reports(tools, self.box)
+        output = service.output = SimpleNamespace(idle=lambda: True, speak=AsyncMock(), control=None)
+        with patch('desktop_voice.prompt_audio', return_value=bytes(480)):
+            self.box.enqueue(sample('switched'))
+            tools.binding.side_effect = [BOUND, BOUND | dict(binding_version=6)]
+            await service.deliver(output, self.box.pending())
+            output.speak.assert_not_awaited()
+            self.box.enqueue(sample('latest'))
+            tools.binding.side_effect = None
+            await service.deliver(output, self.box.pending())
+            output.speak.assert_awaited_once_with('结果', 4, 'latest', None, pcm=bytes(480))
 
     async def test_binding_change_resolved_l2_and_voice_replacement(self):
         tools = SimpleNamespace(binding=AsyncMock(return_value=BOUND), session=AsyncMock(),
