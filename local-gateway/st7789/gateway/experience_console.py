@@ -86,9 +86,9 @@ async def review_loop(queue, ask=read_line, display=None):
                      "defer": "已暂缓。", "unmute": "已解除冷却。"}[action])
 
 
-async def run_review(memory, device_token):
+async def run_review(memory, device_token, knowledge=None):
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise SystemExit("请在本机交互终端审核经历。")
     queue = ExperienceQueue(memory)
-    async with serve_q11(memory, device_token, review=queue):
+    async with serve_q11(memory, device_token, review=queue, knowledge=knowledge):
         await review_loop(queue)

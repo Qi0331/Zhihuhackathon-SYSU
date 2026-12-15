@@ -55,6 +55,25 @@ function acceptedView(task) {
   return { task_id: task.task_id, session_id: task.session_id, binding_version: task.binding_version_at_submit, status: 'accepted' };
 }
 
+export function uniqueWorkspace(snapshot, sessionId) {
+  if (!id(sessionId) || !Array.isArray(snapshot?.items) || !Array.isArray(snapshot.archivedSessionIds)
+      || snapshot.archivedSessionIds.includes(sessionId)) return;
+  const ids = new Set();
+  let found;
+  for (const { workspaceId, sessionIds } of snapshot.items) {
+    if (!id(workspaceId) || workspaceId.trim() !== workspaceId || !Array.isArray(sessionIds)
+        || ids.has(workspaceId)) return;
+    ids.add(workspaceId);
+    for (const member of sessionIds) {
+      if (member === sessionId) {
+        if (found) return;
+        found = workspaceId;
+      }
+    }
+  }
+  return found;
+}
+
 export function createService({ store, controller, workspaceController = () => undefined, allowCwd = false,
   onBindingChange, followerOptions, streamOptions, lab }) {
   const streams = eventStreams(store, streamOptions);
@@ -508,6 +527,9 @@ export function createService({ store, controller, workspaceController = () => u
 
   return {
     streams,
+    async knowledgeWorkspace(sessionId) {
+      return uniqueWorkspace(await readWorkspaces(), sessionId);
+    },
     observeQuestion: (request) => followers.observe(request),
     async status() {
       try {

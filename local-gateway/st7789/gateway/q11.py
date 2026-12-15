@@ -17,13 +17,16 @@ import threading
 from urllib.parse import urlsplit
 
 from experiences import Conflict, SOURCE, validate_candidate
-from private_storage import private_file
+from private_storage import UnsafeStorage, private_file
+from knowledge_access import configured_host
+from knowledge_scope import Scope, PREVIEW
 
 BASE = "/api/qi/v1/personal"
 LOG = logging.getLogger("xiaoqi-moss")
 ERRORS = {
     "IDEMPOTENCY_CONFLICT": (409, "幂等键冲突"),
     "INVALID_ARGUMENT": (400, "参数无效"),
+    "WORKSPACE_DENIED": (409, "工作区未授权或授权已失效"),
     "AUTH_REQUIRED": (401, "需要有效凭证"),
     "ACCESS_DENIED": (403, "拒绝访问"),
     "CAPABILITY_UNAVAILABLE": (503, "该操作未启用"),
@@ -72,7 +75,8 @@ class Listener(ThreadingHTTPServer):
     daemon_threads = False  # Drain readers before releasing the gateway's archive lock.
     allow_reuse_address = os.name != "nt"
 
-    def __init__(self, address, token, memory, review=None):
+    def __init__(self, address, token, memory, review=None, scope=None):
+        self.scope = scope
         self.review = review
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
         self.authorization = ("Bearer " + token).encode("ascii")
@@ -115,17 +119,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail("AUTH_REQUIRED")
         if "Transfer-Encoding" in self.headers or len(self.headers.get_all("Content-Length", [])) > 1:
             return self.fail("INVALID_ARGUMENT")
+        scope = self.server.scope
         memory = self.server.memory
         review = self.server.review
         if self.command == "GET" and self.path == BASE + "/capabilities" and self.headers.get("Content-Length", "0") == "0":
             return self.reply(200, {"version": "1.0", "memory_search": memory is not None,
-                                    "knowledge_search": False, "experience_submit": review is not None})
+                                    "knowledge_search": False, "experience_submit": review is not None,
+                                    **({"knowledge_scope": PREVIEW} if scope else {})})
         if self.command != "POST":
             return self.fail("INVALID_ARGUMENT")
         candidate = self.path == BASE + "/experience-candidates"
-        if self.path == BASE + "/knowledge/search" or (candidate and review is None):
+        access = self.path == BASE + "/knowledge/access"
+        knowledge = access or self.path == BASE + "/knowledge/search"
+        if (knowledge and not scope) or (candidate and review is None):
             return self.fail("CAPABILITY_UNAVAILABLE")
-        if not candidate and self.path != BASE + "/memory/search":
+        if not knowledge and not candidate and self.path != BASE + "/memory/search":
             return self.fail("INVALID_ARGUMENT")
         try:
             length = self.headers.get("Content-Length", "")
@@ -139,6 +147,10 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8"), object_pairs_hook=tuple)
             if len(raw) != size:
                 raise ValueError
+            if access:
+                if body != ():
+                    raise ValueError
+                return self.scoped(scope, raw, None)
             if candidate:
                 keys = self.headers.get_all("Idempotency-Key", [])
                 item = validate_candidate(body, keys)
@@ -157,6 +169,8 @@ class Handler(BaseHTTPRequestHandler):
             query.encode("utf-8")
         except (ValueError, RecursionError, TimeoutError):
             return self.fail("INVALID_ARGUMENT")
+        if knowledge:
+            return self.scoped(scope, raw, query.strip())
         if memory is None:
             return self.fail("CAPABILITY_UNAVAILABLE")
         try:
@@ -165,11 +179,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail("SERVICE_UNAVAILABLE")
         self.reply(200, result)
 
+    def scoped(self, scope, raw, query):
+        try:
+            result = scope.read(self.headers, self.path, raw, query)
+        except UnsafeStorage:
+            return self.fail("SERVICE_UNAVAILABLE")
+        except PermissionError:
+            return self.fail("WORKSPACE_DENIED")
+        except Exception:
+            return self.fail("SERVICE_UNAVAILABLE")
+        self.reply(200, result)
+
     do_GET = do_POST = dispatch
 
 
 @asynccontextmanager
-async def serve_q11(memory, device_token, env=os.environ, *, review=None):
+async def serve_q11(memory, device_token, env=os.environ, *, review=None, knowledge=None):
     origin, file = env.get("QI_Q11_ORIGIN"), env.get("QI_Q11_TOKEN_FILE")
     if review is not None and (memory is None or review.memory is not memory or not origin or not file):
         raise ValueError("Review requires a configured Q11 listener for the same archive")
@@ -180,7 +205,9 @@ async def serve_q11(memory, device_token, env=os.environ, *, review=None):
         reserved = [device_token, *(env.get(key, "").strip() for key in
                                    ("QI_DSH_API_TOKEN", "MOSS_API_KEY", "DEEPSEEK_API_KEY"))]
         address, token = configuration(origin or "", file or "", reserved)
-        listener = Listener(address, token, memory, review)
+        host = configured_host(env, device_token) if knowledge is not None else None
+        scope = Scope(knowledge, host) if host and getattr(knowledge, "spaces", None) else None
+        listener = Listener(address, token, memory, review, scope)
     except (OSError, ValueError):
         if review is not None:
             raise ValueError("Review requires an available Q11 listener") from None

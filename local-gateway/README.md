@@ -121,5 +121,7 @@ API Key 由调用方提供的本地环境变量读取。`.env.example` 是空密
 第一批记录：10 项离线测试通过。本批使用 Node.js 22.16.0 和 TypeScript 5.8.3 编译，新增 6 项测试通过（包括本地鉴权头验证）。任务 003 已重新执行全部 25 项测试，全部通过（Node.js 22.16.0 / TypeScript 5.8.3）；未在目标 Node.js 版本、全新依赖安装或真实 MOSS 连接上验证。
 
 ## 本地工作台
+[资料管理鉴权与工作区授权预览](../docs/dsh-plugin/39-knowledge-spaces-k2-k3.md)（本机合成资料已验证，待联审）
+
 [运行说明](workbench/README.md) · [从 Windows 启动](workbench/启动工作台.cmd)
 

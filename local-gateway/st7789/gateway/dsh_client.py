@@ -58,6 +58,10 @@ class DshClient:
         finally:
             conn.close()
 
+    def workspaces(self):
+        """Blocking read for the local management HTTP worker only."""
+        return self._send("GET", "/workspaces", None, None)
+
     async def request(self, method, path, body=None, key=None):
         raw = None if body is None else json.dumps(body, ensure_ascii=False).encode()
         if raw and len(raw) > 65536:

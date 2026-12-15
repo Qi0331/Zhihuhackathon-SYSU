@@ -1,18 +1,24 @@
-"""Read-only workbench for the local Qi gateways. Python 3.10+."""
+"""Local Qi workbench with an authenticated document management proxy."""
 import argparse
 import http.client
 import json
 import os
 import uuid
+import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, urlencode
 
 WEB = Path(__file__).parent / "web"
+GATEWAY = WEB.parents[1] / "st7789" / "gateway"
+sys.path.insert(0, str(GATEWAY))
+from knowledge_access import authenticated, management_token
 DEFAULT_STORE = Path(os.getenv("LOCALAPPDATA", Path.home())) / "XiaoQi/memory/board.json"
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css"), "/kanshan.gif": ("kanshan.gif", "image/gif"),
+          "/library.js": (GATEWAY / "pages/library.js", "text/javascript"),
+          "/library.css": (GATEWAY / "pages/library.css", "text/css"),
           "/graph.js": ("graph.js", "text/javascript")}
 
 
@@ -66,7 +72,7 @@ def request_local(origin, method, path, body=b"", headers=None):
             or u.fragment):
         raise ValueError("Invalid local origin")
     client = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
-    conn = client(u.hostname, u.port, timeout=2.5)
+    conn = client(u.hostname, u.port, timeout=30)
     try:
         request_headers = {"Content-Type": "application/json", **(headers or {})}
         conn.request(method, path, body=body, headers=request_headers)
@@ -134,6 +140,8 @@ def sessions():
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10
+
     def log_message(self, *args):
         pass
 
@@ -173,18 +181,43 @@ class Handler(BaseHTTPRequestHandler):
         """Proxy the local personal-space API without exposing its storage to JS."""
         if self.headers.get("X-Qi-Workbench") != "1" or self.headers.get("Sec-Fetch-Site") == "cross-site":
             return self.send_error(403)
+        host = self.headers.get("Host")
+        port = self.server.server_port
+        if (host not in (f"127.0.0.1:{port}", f"localhost:{port}")
+                or len(self.headers.get_all("Host")) != 1
+                or self.headers.get_all("Origin", []) not in ([], ["http://" + host])
+                or any(k in self.headers for k in ("Forwarded", "X-Forwarded-For", "Transfer-Encoding"))
+                or len(self.headers.get_all("Content-Length", [])) > 1):
+            return self.send_error(403)
         parsed = urlsplit(self.path)
-        target = parsed.path[len("/api/space"):] or "/"
+        if not parsed.path.startswith("/api/space/api/"):
+            return self.send_error(404)
+        target = parsed.path[len("/api/space"):]
+        headers = {"Content-Type": self.headers.get("Content-Type", "application/json")}
+        if target.startswith("/api/knowledge"):
+            if len(self.headers.get_all("If-Match", [])) > 1:
+                return self.send_error(400)
+            token = getattr(self.server, "admin_token", None)
+            if not authenticated(self.headers, token):
+                return self.send_error(401 if token else 503)
+            headers["Authorization"] = self.headers["Authorization"]
+            if "If-Match" in self.headers:
+                headers["If-Match"] = self.headers["If-Match"]
+        elif target.split("/")[2] not in ("status", "reminders", "candidates"):
+            return self.send_error(404)
         if parsed.query:
             target += "?" + parsed.query
-        length = int(self.headers.get("Content-Length", "0"))
+        value = self.headers.get("Content-Length", "0")
+        if not value.isdecimal() or len(value) > 8:
+            return self.send_error(400)
+        length = int(value)
         if length > 7 * 1024 * 1024:
             return self.send_error(413)
         body = self.rfile.read(length) if length else b""
         try:
             status, content_type, payload = request_local(
                 f"http://127.0.0.1:{self.server.space_port}", self.command, target, body,
-                {"Content-Type": self.headers.get("Content-Type", "application/json")},
+                headers,
             )
         except (OSError, ValueError, http.client.HTTPException):
             status, content_type, payload = 503, "application/json; charset=utf-8", json.dumps(
@@ -224,6 +257,7 @@ if __name__ == "__main__":
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.admin_token = management_token()
         server.store, server.gateway_port, server.space_port = args.memory_store, args.gateway_port, args.space_port
         url = f"http://127.0.0.1:{server.server_port}/"
         print(url, flush=True)

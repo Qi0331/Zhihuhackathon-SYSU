@@ -4,6 +4,8 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import contextlib
+from knowledge_access import HostUnavailable, StaleEdit, authenticated, change, snapshot
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -11,14 +13,18 @@ from urllib.parse import parse_qs, urlsplit
 MAX_REQUEST_BYTES = 7 * 1024 * 1024
 PAGE = Path(__file__).parent / "pages" / "index.html"
 ASSETS = {"/app.css": ("text/css; charset=utf-8", PAGE.parent / "app.css"),
+          "/library.js": ("text/javascript; charset=utf-8", PAGE.parent / "library.js"),
+          "/library.css": ("text/css; charset=utf-8", PAGE.parent / "library.css"),
           "/app.js": ("text/javascript; charset=utf-8", PAGE.parent / "app.js")}
 
 
 def create_local_api(knowledge, reminders, *, owner_id="local-user", candidates=None,
-                     port=8766):
+                     port=8766, admin_token=None, host=None):
     """只绑定回环地址；调用方负责关闭知识库和提醒存储。"""
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10
+
         def log_message(self, format, *args):
             pass
 
@@ -27,7 +33,11 @@ def create_local_api(knowledge, reminders, *, owner_id="local-user", candidates=
             origin = self.headers.get("Origin")
             expected = {f"127.0.0.1:{self.server.server_port}",
                         f"localhost:{self.server.server_port}"}
-            return host in expected and (origin is None or origin in {f"http://{item}" for item in expected})
+            return (host in expected and len(self.headers.get_all("Host")) == 1
+                    and not any(k in self.headers for k in ("Forwarded", "X-Forwarded-For", "Transfer-Encoding"))
+                    and len(self.headers.get_all("Content-Length", [])) <= 1
+                    and self.headers.get("Sec-Fetch-Site") != "cross-site"
+                    and self.headers.get_all("Origin", []) in ([], ["http://" + host]))
 
         def _send(self, status, payload, content_type="application/json; charset=utf-8"):
             body = (payload if isinstance(payload, bytes) else
@@ -37,7 +47,7 @@ def create_local_api(knowledge, reminders, *, owner_id="local-user", candidates=
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(body)
 
@@ -65,6 +75,16 @@ def create_local_api(knowledge, reminders, *, owner_id="local-user", candidates=
             except (ValueError, binascii.Error) as exc:
                 raise ValueError("文件内容编码无效") from exc
             return name, data, body.get("title")
+
+        @contextlib.contextmanager
+        def _edit(self):
+            values = self.headers.get_all("If-Match", [])
+            if len(values) != 1 or not values[0].isdecimal():
+                raise StaleEdit
+            with knowledge.management_edit(owner_id, int(values[0])) as current:
+                if not current:
+                    raise StaleEdit
+                yield
 
         def _dispatch(self):
             if not self._allowed():
@@ -100,6 +120,16 @@ def create_local_api(knowledge, reminders, *, owner_id="local-user", candidates=
                 if knowledge is None:
                     self._send(503, {"error": "资料库未启用"})
                     return
+                if not admin_token:
+                    return self._send(503, {"error": "未配置独立的资料管理凭证"})
+                if not authenticated(self.headers, admin_token):
+                    return self._send(401, {"error": "请核对资料管理凭证"})
+                if path == "/api/knowledge/spaces":
+                    if self.command == "GET":
+                        return self._send(200, snapshot(knowledge, owner_id, host))
+                    if self.command == "POST":
+                        return self._send(200, change(knowledge, owner_id, host, self._body()))
+                    return self._send(405, {"error": "不支持此操作"})
                 parts = path.split("/")
                 if path == "/api/knowledge" and self.command == "GET":
                     self._send(200, {"documents": knowledge.list_documents(owner_id)})
@@ -113,9 +143,12 @@ def create_local_api(knowledge, reminders, *, owner_id="local-user", candidates=
                     self._send(200, knowledge.get_document(owner_id, parts[3]))
                 elif len(parts) == 4 and parts[3] and self.command == "PUT":
                     name, data, title = self._file(self._body())
-                    self._send(200, knowledge.replace_bytes(owner_id, parts[3], name, data, title=title))
+                    with self._edit():
+                        result = knowledge.replace_bytes(owner_id, parts[3], name, data, title=title)
+                    self._send(200, result)
                 elif len(parts) == 4 and parts[3] and self.command == "DELETE":
-                    knowledge.delete_document(owner_id, parts[3])
+                    with self._edit():
+                        knowledge.delete_document(owner_id, parts[3])
                     self._send(200, {"status": "deleted"})
                 else:
                     self._send(404, {"error": "接口不存在"})
@@ -175,11 +208,18 @@ def create_local_api(knowledge, reminders, *, owner_id="local-user", candidates=
         def _handle(self):
             try:
                 self._dispatch()
-            except (ValueError, KeyError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                self._send(400, {"error": str(exc)})
-            except (PermissionError, FileNotFoundError) as exc:
-                self._send(404, {"error": str(exc)})
+            except StaleEdit:
+                self._send(409, {"error": "资料或授权已变更，请刷新后重新核对"})
+            except HostUnavailable:
+                self._send(503, {"error": "工作区离线，未保存新增授权"})
+            except (ValueError, TypeError, KeyError):
+                self._send(400, {"error": "请核对文件、空间和请求参数"})
+            except (PermissionError, FileNotFoundError):
+                self._send(403, {"error": "无权访问或目标不可用"})
             except Exception:
                 self._send(500, {"error": "本地服务处理失败，请查看网关日志"})
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    class LocalServer(ThreadingHTTPServer):
+        daemon_threads = False  # server_close waits for readers before KnowledgeBase.close
+
+    return LocalServer(("127.0.0.1", port), Handler)

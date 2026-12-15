@@ -25,7 +25,7 @@ python -c "import os,sys,secrets; sys.path.insert(0,'local-gateway/st7789/gatewa
 2. 在已配置上述两项的 DSH 启动环境中另设 `$env:QI_DSH_KNOWLEDGE_MEMORY = 'q11'`，启动宿主并绑定会话。可请求调用 `qi_memory_search`，唯一参数为 `query`。无需设备在线或正在对话。即使网关开启 DeepSeek 增强，Q11 查询也只使用本地检索。
 3. 插件启动时发现能力，之后每隔约 5 秒复核。断线、超时或响应异常会撤下工具，恢复后重新核对当前绑定。401/403 暂停访问，修正配置后重载插件。更换凭证要重启网关并重载插件。关闭适配请移除模式变量并重启宿主。真实服务故障不会回退到替身。
 
-仅当前绑定主会话及直接子代理有权调用。当前网关只给模型开放记忆查询。经历候选由插件内部提交，需单独启用本机审核。资料检索未开放。见[本机验证记录](../docs/dsh-plugin/14-q11-validation.md)。
+仅当前绑定主会话及直接子代理有权调用。记忆查询按配置开放。经历候选由插件内部提交，需单独启用本机审核。工作区资料检索预览默认开启，按 [K2 / K3 隔离配置](../docs/dsh-plugin/39-knowledge-spaces-k2-k3.md) 配对并授权后可用。需要关闭时在两端设置 `QI_KNOWLEDGE_SPACES=0` 并重启，记忆查询不受影响。仅用合成资料，待联审。见[本机验证记录](../docs/dsh-plugin/14-q11-validation.md)和 [K4 验收及复跑](../docs/dsh-plugin/40-knowledge-spaces-k4.md)。实测同一 Windows 身份下的普通进程可打开合成原文。会话或直接子代理收到授权摘录后，该会话不再将助手自由文本用于进度、完成汇报和交接，重启后仍保留此限制。
 
 ### 工作经历候选审核
 
@@ -111,6 +111,8 @@ python -B dsh-plugin/test/run-q11.py --desktop-exe 'D:/dsh/DeepSeek Harness.exe'
 ### 未绑定会话文件权限复验
 
 验证新建私有目录和已有受限目录时，将下方命令的 `--check-permissions` 替换为 `--check-protected`。两者分别验证不同的目录创建方式，见[复验结果及旧目录处理](../docs/dsh-plugin/34-storage-and-moss-handshake.md)。插件在 Windows 上依赖系统 Windows PowerShell 检查数据目录、控制凭证与 Q11 令牌的 ACL。
+
+设置 `QI_TEST_KNOWLEDGE_MODEL` 为本地测试模型目录后，`--check-protected` 会额外创建临时资料库并探测未绑定会话的读写权限。详见[复跑和判定](../docs/dsh-plugin/38-knowledge-storage.md)。
 
 在 Windows 上使用 Python 3.13+ 和上面的 bundle。该命令会在临时目录和 `LocalAppData` 新建并清理仿真文件，用离线模型替身请求真实 DSH 的 `pwsh` 打开只读句柄。不会检查现有用户文件。若出现审批请求，测试拒绝并记录，不能据此判定文件已隔离。
 

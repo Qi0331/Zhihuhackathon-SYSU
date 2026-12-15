@@ -39,6 +39,8 @@ export function openStore(dataDir) {
     db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
     const readState = db.prepare('SELECT value FROM state WHERE key = ?');
     const writeState = db.prepare('UPDATE state SET value = ? WHERE key = ?');
+    // Session history can still contain evidence after revocation, restart or a binding switch.
+    const markKnowledge = db.prepare("INSERT OR IGNORE INTO state VALUES (?, 'true')");
     const readTask = db.prepare('SELECT value FROM tasks WHERE id = ?');
     const findTask = db.prepare('SELECT value FROM tasks WHERE request = ?');
     const listTasks = db.prepare(`SELECT value FROM tasks WHERE session = ? AND status NOT IN ('rejected', 'submitting')
@@ -89,6 +91,8 @@ export function openStore(dataDir) {
         return value;
       },
       binding, reporting,
+      markKnowledge: id => markKnowledge.run('knowledge:' + id),
+      hasKnowledge: id => Boolean(readState.get('knowledge:' + id)),
       setBinding: (value) => writeState.run(JSON.stringify(value), 'binding'),
       setReporting: (value) => writeState.run(JSON.stringify(value), 'reporting'),
       task: (id) => parse(readTask.get(id)),
