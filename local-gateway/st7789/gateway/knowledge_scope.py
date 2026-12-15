@@ -9,19 +9,18 @@ import time
 
 OWNER = "local-user"
 PREVIEW = "workspace-preview"
-_PATH = re.compile(r"[a-z]:[\\/]|\\|file:|(?:^|[^\w]|[\u3400-\u9fff])/(?:[\w.-]+/|[\w.-]+\.\w+)", re.I)
 
 
 def label(value, limit=256):
     if (not isinstance(value, str) or not value.strip() or len(value) > limit
-            or re.search(r"[\\/\x00-\x1f]|file:", value, re.I)):
+            or re.search(r"[\x00-\x1f]", value)):
         raise ValueError
     return value
 
 
 def safe_source(row):
     text = row["content"]
-    if not isinstance(text, str) or not text.strip() or len(text) > 2000 or _PATH.search(text):
+    if not isinstance(text, str) or not text.strip() or len(text) > 2000:
         raise ValueError
     loc = row.get("location") or {}
     if loc.get("section") is not None:
@@ -31,7 +30,10 @@ def safe_source(row):
 
 def excerpt(row):
     title, text, loc = safe_source(row)
-    value = {"document_id": label(row["document_id"], 512), "title": title, "text": text}
+    document_id = label(row["document_id"], 512)
+    if re.search(r"[\\/]|file:", document_id, re.I):
+        raise ValueError
+    value = {"document_id": document_id, "title": title, "text": text}
     parts = [loc["section"]] if loc.get("section") else []
     for key, unit in (("page", "页"), ("paragraph", "段"), ("start_line", "行")):
         n = loc.get(key)

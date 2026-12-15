@@ -464,6 +464,7 @@ export function apply(ctx) {
       const hit = result.calls.find(c => c.name === knowledge);
       assert.ok(hit && !hit.failed && hit.text.includes(codes[i]) && !hit.text.includes(codes[1-i]));
       assert.ok(hit.text.includes('接口说明.md') && hit.text.includes('第 1–2 行'));
+      assert.ok(hit.text.includes('同步/接口') && hit.text.includes('POST /memory/search ws://localhost:8765/device'));
       if (i === 0) {
         const gate = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
         gates.add(gate);

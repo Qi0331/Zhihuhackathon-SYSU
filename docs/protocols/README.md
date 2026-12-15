@@ -19,7 +19,7 @@ V1.0.1 与 V1.0.2 已于 2026-12-06 确认并合订到规范正文。Q20 会话�
 
 ## 待评审
 
-[知识空间与工作区授权联审稿](changes/2026-12-14-knowledge-spaces-review.md)涉及可信范围、管理身份、撤权与兼容。现行 Q11 V1.0 不变，工作区资料查询仅在隔离预览验证。预览默认开启，仍需配对和显式授权。
+[知识空间与工作区授权联审稿](changes/2026-12-14-knowledge-spaces-review.md)涉及可信范围、管理身份、撤权与兼容。现行 Q11 V1.0 不变，工作区资料查询仅在隔离预览验证。预览默认开启，仍需配对和显式授权。[资料路径处理变更](../dsh-plugin/40-knowledge-spaces-k4.md#资料路径处理变更)待联审。
 
 [M4 原生待决答复与语音确认](changes/2026-12-12-m4-interactions-review.md) 为差异与联审材料，尚未确认或注册。继续使用 V1.0.2，见 [M4 宿主与工具验证](../dsh-plugin/19-m4-workflow-validation.md)。 新增路径只在[隔离实验](../dsh-plugin/20-m4-voice-validation.md)中验证。
 

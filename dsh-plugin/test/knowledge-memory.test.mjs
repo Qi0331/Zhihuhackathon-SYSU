@@ -250,7 +250,16 @@ test('Q11 reconciles capabilities and current binding on recovery, only forwards
   const result = await b.tools.get(knowledge).execute(query, { agent: b });
   assert.match(result, /摘录.*测试手册.*第 3 页/);
   assert.doesNotMatch(result, /hidden/);
-  server.respond = () => ({ stamp: 'a'.repeat(64), matches: [{ text: '不应披露', title: 'C:/private', document_id: 'id' }] });
+  const technical = { text: 'POST /memory/search https://example.org ws://localhost:8765/device C:\\demo\\test.txt',
+    title: '开发/API', location: 'file:///demo · 第 3 行' };
+  server.respond = () => ({ stamp: 'a'.repeat(64), matches: [
+    { ...technical, document_id: 'id', source_path: 'internal.bin' },
+    { text: '普通段落', title: '说明', document_id: 'second' },
+  ] });
+  const mixed = await b.tools.get(knowledge).execute(query, { agent: b });
+  assert.deepEqual(mixed.split('\n').slice(1).map(line => JSON.parse(line)),
+    [technical, { text: '普通段落', title: '说明' }]);
+  server.respond = () => ({ stamp: 'a'.repeat(64), matches: [{ text: '不应披露', title: '非法\u0000标题', document_id: 'id' }] });
   await assert.rejects(b.tools.get(knowledge).execute(query, { agent: b }), { message: '知识与记忆服务暂不可用。' });
   assert.equal(b.tools.size, 0);
   f.bind('a');

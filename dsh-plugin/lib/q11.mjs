@@ -20,7 +20,7 @@ function field(value, limit) {
 
 function label(value) {
   const text = field(value, 256);
-  check(!/[\\/\u0000-\u001f]|file:/i.test(text));
+  check(!/[\u0000-\u001f]/.test(text));
   return text;
 }
 
@@ -30,12 +30,12 @@ function formatMatches(body, knowledge) {
   const lines = body.matches.map((item) => {
     const text = field(item.text, 2000);
     if (knowledge) {
-      check(!/(?:[a-z]:[\\/]|\\|file:|(?:^|[^\w])\/(?:[\w.-]+\/|[\w.-]+\.\w+))/i.test(text));
       field(item.document_id, 512);
       return JSON.stringify({ text, title: label(item.title),
         ...(item.location !== undefined && { location: label(item.location) }) });
     }
     let source = label(item.source);
+    check(!/[\\/]|file:/i.test(source));
     if (item.time !== undefined) {
       const time = field(item.time, 64);
       check(/T\d\d:\d\d.*(?:Z|[+-]\d\d:\d\d)$/i.test(time) && Number.isFinite(Date.parse(time)));

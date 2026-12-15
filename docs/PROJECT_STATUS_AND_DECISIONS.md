@@ -7,6 +7,8 @@
 
 用户已选定[个人资料与项目知识空间方案 B](dsh-plugin/35-knowledge-spaces-design.md)。通过知识空间显式授权工作区，维持原检索策略。M3-5 已恢复，[K0 / K1 记录](dsh-plugin/37-knowledge-spaces-k0-k1.md)覆盖主线对照、旧库迁移与本机服务层授权。默认继承权限的仿真文件仍可读，继续限用合成资料。工作台授权与 Q11 范围传递[待联审](protocols/changes/2026-12-14-knowledge-spaces-review.md)，2026-12-14 用户确认 DSH 资料预览默认开启。配对后沿用已有授权，不自动授权新资料或工作区。设置 `QI_KNOWLEDGE_SPACES=0` 可关闭预览。M3-3 仍暂缓。
 
+2026-12-15 用户要求[移除知识库摘录的路径拦截](dsh-plugin/40-knowledge-spaces-k4.md#资料路径处理变更)。文档自带的路径可进入模型和会话历史。内部存储元数据仍不对外提供。
+
 [知识库存储权限复测](dsh-plugin/38-knowledge-storage.md)已验证新建私有目录、拒绝不安全旧库和未绑定 DSH 会话对 8 个合成样例文件的读写隔离。[K2 / K3](dsh-plugin/39-knowledge-spaces-k2-k3.md) 已在合成资料上验证两个管理入口、真实 DSH 宿主与离线模型替身、Chroma 查询和撤权。[K4 前两轮](dsh-plugin/40-knowledge-spaces-k4.md)已验证真实 DeepSeek 的同名文档引用和真实 MOSS-Live 的模拟设备查询。B11 存在命中后追加调用，B13 同一 Windows 身份的普通进程可打开合成原文。继续限隔离合成资料，实板未验，管理凭证、工作区范围与交付时点待联审。
 
 ## 2026-12-13 M4 权限隔离与握手恢复

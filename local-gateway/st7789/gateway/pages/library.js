@@ -128,7 +128,7 @@
       tabs.append(b);
     }
     panel.replaceChildren(group(tabs, group(button("刷新", () => refresh()), button("锁定", lock))),
-      node("p", "仅用合成资料验证。摘录可能进入 MOSS 或 DSH 模型与会话历史，撤权无法收回已交付内容。"));
+      node("p", "仅用合成资料验证。文档中的路径会随摘录、标题或章节名进入 MOSS 或 DSH 模型与会话历史，撤权无法收回已交付内容。"));
     if (tab === "我的资料") documents();
     else if (tab === "知识空间") spaces();
     else grants();
