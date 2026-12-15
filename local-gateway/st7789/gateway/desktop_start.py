@@ -69,7 +69,8 @@ async def verify(token_path, cloud=False):
         except Exception:
             raise LaunchError('无法创建本机确认窗口，检查 Python 的 Tk 组件和桌面权限。') from None
         try:
-            await check_moss(True)
+            from zhihu_search import configured
+            await check_moss(True, zhihu=configured() is not None)
         except Exception:
             raise LaunchError('MOSS 握手或工具配置失败，请检查网络、密钥和服务额度。') from None
         print('MOSS 配置通过。', flush=True)
@@ -83,7 +84,7 @@ async def verify(token_path, cloud=False):
 
 def web_environment():
     return {k: v for k, v in os.environ.items() if not k.upper().startswith(
-        ('MOSS_', 'DEEPSEEK_', 'QIMOSS_', 'QI_Q11_', 'QI_DSH_API_', 'QI_DSH_ORIGIN'))}
+        ('ZHIHU_', 'QI_ZHIHU_', 'MOSS_', 'DEEPSEEK_', 'QIMOSS_', 'QI_Q11_', 'QI_DSH_API_', 'QI_DSH_ORIGIN'))}
 
 
 def start(token_path, session):

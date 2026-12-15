@@ -98,7 +98,7 @@ class Frame:
 class Bridge:
     def __init__(self, send_device: Send, send_moss: Send, *, credits: int = 8,
                  max_pending_frames: int = 500, echo_control=None, memory=None, reminders=None,
-                 knowledge=None, dsh=None, voice_id=None, timed_captions=False):
+                 knowledge=None, dsh=None, voice_id=None, timed_captions=False, zhihu=None):
         self.timed_captions = timed_captions
         self.caption_reply = None
         self.early_captions = OrderedDict()
@@ -116,6 +116,10 @@ class Bridge:
         self.memory = memory
         self.reminders = reminders
         self.knowledge = knowledge
+        self.zhihu = zhihu
+        self.zhihu_seen = set()
+        self.zhihu_turn = None
+        self.zhihu_calls = {}
         self.memory_tasks = set()
         self.memory_order = asyncio.Lock()
         self.memory_writes = set()
@@ -192,6 +196,48 @@ class Bridge:
         self.memory_tasks.add(task)
         task.add_done_callback(self.finish_memory_task)
 
+    def start_zhihu(self, data):
+        call = data.get('call_id')
+        if (not self.listening or not self.speech_turn or not isinstance(call, str)
+                or not 0 < len(call) <= 256 or call in self.zhihu_seen or len(self.zhihu_seen) >= 4096):
+            return
+        self.zhihu_seen.add(call)
+        turn, ready = self.speech_turn, self.transcribed
+        duplicate = self.zhihu_turn == turn
+        self.zhihu_turn = turn
+
+        def current():
+            return self.listening and turn == self.speech_turn and call in self.zhihu_calls
+
+        async def run():
+            try:
+                await asyncio.wait_for(ready.wait(), 3)
+                if not current():
+                    return
+                if duplicate:
+                    result = {'error': '本轮已请求知乎搜索，请勿重复。'}
+                elif self.user_speaking or (self.approval and self.approval.owner):
+                    result = {'error': '请说完问题，或先处理正在确认的操作。'}
+                else:
+                    result = await self.zhihu.search(self.final_text)
+            except TimeoutError:
+                result = {'error': '未收到完整的知乎问题。'}
+            if current():
+                if not duplicate:
+                    self.pending_results[call] = turn
+                await self.moss_json({'action': 'conversation.item.create', 'item': {
+                    'type': 'function_call_output', 'call_id': call,
+                    'output': json.dumps(result, ensure_ascii=False)}}, current=current)
+
+        def done(task):
+            self.zhihu_calls.pop(call, None)
+            self.finish_memory_task(task)
+
+        task = asyncio.create_task(run())
+        self.zhihu_calls[call] = task
+        self.memory_tasks.add(task)
+        task.add_done_callback(done)
+
     def start_knowledge_call(self, data):
         call_id = data.get('call_id')
         if not self.listening or not isinstance(call_id, str) or not call_id:
@@ -267,6 +313,11 @@ class Bridge:
         if self.transcribed.is_set():
             return
         self.final_text = text.strip()[:513]
+        if self.zhihu:
+            from zhihu_search import spoken_query
+            if spoken_query(self.final_text):
+                self.transcribed.set()
+                return
         if not self.memory:
             self.transcribed.set()
             return
@@ -359,6 +410,8 @@ class Bridge:
 
     def invalidate_calls(self, preserve=None):
         self.pending_results.clear()
+        for task in self.zhihu_calls.values():
+            task.cancel()
         for task in self.dsh_calls.values():
             if task is not preserve:
                 task.cancel()
@@ -397,6 +450,10 @@ class Bridge:
                         if self.approval and (self.approval.answer_turn == turn or self.approval.owner):
                             raise DshError('DUPLICATE_SUBMISSION')
                         await asyncio.wait_for(ready.wait(), 3)
+                        if self.zhihu:
+                            from zhihu_search import spoken_query
+                            if spoken_query(self.final_text):
+                                raise DshError('CALL_ABORTED')
                         if self.approval and self.approval.owns_turn() and not direct:
                             raise DshError('DUPLICATE_SUBMISSION')
                         if not turn or not self.final_text or self.user_speaking or not current():
@@ -633,6 +690,8 @@ class Bridge:
         elif action == 'response.function_call_arguments.done':
             if self.reminders and data.get('name') == REMINDER_TOOL['name']:
                 self.start_reminder_call(data)
+            elif self.zhihu and data.get('name') == 'search_zhihu':
+                self.start_zhihu(data)
             elif self.knowledge and data.get('name') == KNOWLEDGE_TOOL['name']:
                 self.start_knowledge_call(data)
             elif self.memory and data.get('name') == MEMORY_TOOL['name']:
@@ -641,15 +700,22 @@ class Bridge:
                 self.start_dsh(data)
             else:
                 await self.choose_face(data)
-        elif self.dsh and action == 'response.done':
+        elif (self.dsh or self.zhihu) and action == 'response.done':
             response = data.get('response')
             if isinstance(response, dict) and isinstance(response.get('output'), list):
                 for item in response['output']:
                     if isinstance(item, dict) and item.get('type') == 'function_call':
-                        self.start_dsh(item)
-        elif self.dsh and action == 'response.function_call.cancel_requested':
+                        if self.zhihu and item.get('name') == 'search_zhihu':
+                            self.start_zhihu(item)
+                        elif self.dsh:
+                            self.start_dsh(item)
+        elif (self.dsh or self.zhihu) and action == 'response.function_call.cancel_requested':
             call_id = data.get('call_id')
             if isinstance(call_id, str) and 0 < len(call_id) <= 256:
+                if self.zhihu and len(self.zhihu_seen) < 4096:
+                    self.zhihu_seen.add(call_id)
+                if call_id in self.zhihu_calls:
+                    self.zhihu_calls[call_id].cancel()
                 if len(self.dsh_seen) < 4096:
                     self.dsh_seen.add(call_id)
                 self.pending_results.pop(call_id, None)
@@ -748,7 +814,7 @@ class Bridge:
                 if stop and action == 'input.transcript.done' and not re.search(r'[，。！、,.!]\s*\w', text):
                     self.final_text = text.strip()[:513]
                     self.transcribed.set()
-                elif (self.memory or self.dsh) and action == 'input.transcript.done' and self.listening:
+                elif (self.memory or self.dsh or self.zhihu) and action == 'input.transcript.done' and self.listening:
                     self.on_final_transcript(text)
                 if not reply or reply.completed or reply.stop_requested:
                     await self.device_json({'type': 'stt', 'text': text[-480:]})
@@ -847,7 +913,7 @@ class Bridge:
                 raise ProtocolError('listen.enabled must be boolean')
             if enabled != self.listening:
                 self.listening = enabled
-                if (self.memory or self.dsh) and not enabled:
+                if (self.memory or self.dsh or self.zhihu) and not enabled:
                     self.invalidate_calls()
                     if self.approval:
                         self.approval.discard()
@@ -910,7 +976,7 @@ class Bridge:
             self._changed.set()
 
 
-async def configure_moss(ws, instructions: str, memory=False, reminders=False, knowledge=False, dsh=False) -> str:
+async def configure_moss(ws, instructions: str, memory=False, reminders=False, knowledge=False, dsh=False, zhihu=False) -> str:
     """Wait for each configuration acknowledgement before the device can upload."""
     async def exchange(message: dict, expected: str) -> dict:
         await ws.send(json.dumps(message, ensure_ascii=False))
@@ -934,6 +1000,10 @@ async def configure_moss(ws, instructions: str, memory=False, reminders=False, k
         tools.append(REMINDER_TOOL)
     if knowledge:
         tools.append(KNOWLEDGE_TOOL)
+    if zhihu:
+        from zhihu_search import TOOL as search_tool, INSTRUCTIONS as search_instructions
+        tools.append(search_tool)
+        instructions += search_instructions
     if dsh:
         from dsh_tools import DEFINITIONS, INSTRUCTIONS as workflow
         if getattr(dsh, 'voice_approval', False):
@@ -957,7 +1027,8 @@ async def configure_moss(ws, instructions: str, memory=False, reminders=False, k
                     + ('\n用户询问个人上传资料时调用 search_personal_documents；只引用返回的原文片段及位置。'
                        '若 has_evidence 为 false，不要编造资料来源。' if knowledge else '')
                     + '\n遇到难题或日常逗乐，先调用一次 show_expression 再自然回答。'
-                    '与个人资料无关的普通问答直接回答。表情仅供屏幕显示，勿念出标签、解释选图或重复调用。',
+                    + ('未明确要求工具的普通问答直接回答。' if zhihu else '与个人资料无关的普通问答直接回答。')
+                    + '表情仅供屏幕显示，勿念出标签、解释选图或重复调用。',
                     'tools': tools}}, 'session.updated')
     media = await exchange({'action': 'media.configure', 'input_audio': {'format': 'pcm16'},
                             'output_audio': {'format': 'pcm16', 'sample_rate': RATE},

@@ -97,14 +97,14 @@ async def check_q11(env=os.environ):
             require(caps.get('version') == '1.0' and caps.get('memory_search') is True, 'Q11 查询未启用')
 
 
-async def check_moss(memory):
+async def check_moss(memory, *, zhihu=False):
     key = os.environ.get('MOSS_API_KEY', '').strip()
     require(key, '缺少 MOSS_API_KEY')
     require(all(key != os.environ.get(name, '').strip() for name in
                 ('QI_DSH_API_TOKEN', 'QIMOSS_DEVICE_TOKEN', 'DEEPSEEK_API_KEY')), 'MOSS_API_KEY 必须独立配置')
     try:
         async with MossConnector().session(key, proxy=None) as ws:
-            await configure_moss(ws, '小七工作流自检', memory=memory, dsh=True)
+            await configure_moss(ws, '小七工作流自检', memory=memory, dsh=True, zhihu=zhihu, knowledge=zhihu, reminders=zhihu)
     except MossRejected as error:
         raise CheckFailed(f'{error.hint} {error.info}') from None
 
